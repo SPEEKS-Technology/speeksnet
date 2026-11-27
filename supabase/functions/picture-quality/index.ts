@@ -2421,22 +2421,40 @@ async function applyReorder(scope: Scope, store: string, productId: string) {
   const l = (await fetchListings(shop, token, [productId]))[0];
   if (!l) return json({ error: "listing not found in Shopify" }, 404);
   const sheet = (await loadSheets()).find(s => s.slug === r.sheet_slug) || null;
-  if (r.stamp !== await stampFor(l, sheet)) {
-    return json({ error: "photos changed", detail: "The photos changed after this was checked, so the suggested order no longer fits. Press Check Again." }, 409);
-  }
   const order: number[] = r.reorder.suggested;
-  if (order.length !== l.photos.length || order.some(n => !l.photos[n - 1]?.mediaId)) {
-    return json({ error: "the suggested order does not match this listing's photos" }, 409);
+  let reordered: Listing;
+  if (r.stamp !== await stampFor(l, sheet)) {
+    // ⚠️ ALREADY PUT IN THAT ORDER BY HAND (2026-11-27). Stores were told the
+    // photos were out of order, fixed it themselves in Shopify, then pressed
+    // Fix The Order For Me — and got "the photos changed", which read as their
+    // fix being wrong. If undoing the suggested move on the LIVE photos gives
+    // back exactly the photos that were checked, the listing already stands in
+    // the suggested order: record it done, and touch nothing in Shopify.
+    const before: Listing["photos"] = new Array(l.photos.length);
+    if (order.length === l.photos.length) order.forEach((n, i) => { before[n - 1] = l.photos[i]; });
+    const byHand = order.length === l.photos.length && before.every(Boolean)
+      && r.stamp === await stampFor({ ...l, photos: before }, sheet);
+    if (!byHand) {
+      // `code` lets each screen word it for its own buttons: the Picture
+      // Quality queue has Check Again, the store's Fix Queue has I Fixed It.
+      return json({ error: "photos changed", code: "photos-changed",
+        detail: "The photos changed after this was checked, so the suggested order no longer fits. Press Check Again." }, 409);
+    }
+    reordered = l;
+  } else {
+    if (order.length !== l.photos.length || order.some(n => !l.photos[n - 1]?.mediaId)) {
+      return json({ error: "the suggested order does not match this listing's photos" }, 409);
+    }
+    const moves = order.map((n, i) => ({ id: l.photos[n - 1].mediaId, newPosition: String(i) }));
+    const res = await gql(shop, token, `mutation($id: ID!, $moves: [MoveInput!]!) {
+        productReorderMedia(id: $id, moves: $moves) { job { id } mediaUserErrors { field message } } }`,
+      { id: productId, moves });
+    const errs = res?.productReorderMedia?.mediaUserErrors || [];
+    if (errs.length) return json({ error: "shopify refused the reorder", detail: errs.map((e: any) => e.message).join("; ") }, 422);
+    // The stamp moves to the NEW order, so the sweep does not pay to re-grade a
+    // listing whose only change is the one we just made.
+    reordered = { ...l, photos: order.map(n => l.photos[n - 1]) };
   }
-  const moves = order.map((n, i) => ({ id: l.photos[n - 1].mediaId, newPosition: String(i) }));
-  const res = await gql(shop, token, `mutation($id: ID!, $moves: [MoveInput!]!) {
-      productReorderMedia(id: $id, moves: $moves) { job { id } mediaUserErrors { field message } } }`,
-    { id: productId, moves });
-  const errs = res?.productReorderMedia?.mediaUserErrors || [];
-  if (errs.length) return json({ error: "shopify refused the reorder", detail: errs.map((e: any) => e.message).join("; ") }, 422);
-  // The stamp moves to the NEW order, so the sweep does not pay to re-grade a
-  // listing whose only change is the one we just made.
-  const reordered = { ...l, photos: order.map(n => l.photos[n - 1]) };
   // Done only when nothing else is waiting: a Fix row keeps its real problems,
   // and a Quick Fix with a deletion still to approve keeps that (renumbered).
   const moved = renumberRow({ ...r, reorder: null }, n => { const i = order.indexOf(n); return i < 0 ? null : i + 1; });
