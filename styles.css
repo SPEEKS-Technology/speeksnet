@@ -28765,3 +28765,50 @@ div.lr-part-note { margin-top: 6px; }
     /* Two 190px buttons don't fit a phone: share the row, still one size. */
     #prjFormModal .prj-form-btn { min-width: 0; flex: 1 1 0; }
 }
+
+/* Full Listing Review takes over from the Spot Check (2026-11-30): how many
+   reviews are ready, on Today and on each store pill; the photo check's word
+   on each listing; the guide under the photos. */
+.lr-store-ns { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 4px 0 2px; max-width: 420px; }
+.lr-store-n { min-height: 30px; border-radius: 8px; border: 1px solid var(--cb-line); background: var(--cb-card); color: var(--cb-ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.lr-store-n b { font-size: 13px; font-weight: 800; margin-left: 3px; }
+.lr-store-n:hover { background: #f7f9fb; }
+.lr-store-n-off { color: var(--cb-muted); }
+.lr-store-n-off b { font-weight: 700; }
+.lr-fr-stores { grid-template-columns: repeat(5, 76px); }
+.lr-filter-n { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 3px; border-radius: 999px; background: var(--cb-sage-tint); color: #178048; font-size: 11px; font-weight: 800; }
+.lr-filter-on .lr-filter-n { background: rgba(255,255,255,.18); color: #fff; }
+.lr-filter-n-off { background: transparent; color: inherit; opacity: .6; }
+.lr-c-dim { background: #eef1f4; color: var(--cb-muted); }
+.lr-guide-h { display: block; margin-top: 14px; }
+/* In the review the description scrolls once it is long (Ethan, 2026-11-30:
+   "maybe have a scrollbar once the description gets too long"); the
+   read-only View Listing keeps it open in full. */
+.lr-lv:not(.lr-lv-view) .lr-desc-body { max-height: 480px; overflow-y: auto; padding-right: 6px; }
+/* Start with Clear N Missed under it (0215). */
+.lr-job-acts { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.lr-clear-missed { font-size: 12px; white-space: nowrap; }
+/* "OVL · Top 10 By Price" on the left (Ethan, 2026-11-30); Clear Missed on the right. */
+.lr-fr-list .lr-list-h .lr-sort { margin-left: 0; }
+.lr-fr-list .lr-list-h .lr-clear-missed { margin-left: auto; }
+/* Full Listing Review photos (2026-11-30): the photo being flagged is outlined
+   red, not black — it is a flag. Zoom is its own corner button, so flagging
+   never takes the zoom away. */
+.lr-ph-cell { position: relative; flex: 0 0 auto; display: inline-flex; }
+.lr-ph-flag { outline: 3px solid #d1443b; outline-offset: 2px; }
+.lr-ph-zoom { position: absolute; right: 4px; bottom: 4px; z-index: 2; width: 24px; height: 24px; padding: 0; border-radius: 12px; border: 1px solid rgba(27,31,36,.15);
+    background: rgba(255,255,255,.92); color: #1b1f24; font-size: 14px; line-height: 1; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.lr-ph-zoom:hover { background: #fff; border-color: #1b1f24; }
+/* The guide row in a full review (2026-11-30): the listing photos' own button,
+   same size, with the shot's name under it. ⤢ bottom-right of the picture;
+   Missing / If Needed bottom-left. */
+.lr-gcell { flex-direction: column; align-items: center; width: 76px; }
+.lr-gcell .lr-ph-zoom { top: 48px; bottom: auto; }
+.lr-glab { display: block; width: 76px; margin-top: 4px; font-size: 10px; font-weight: 700; line-height: 1.3; color: var(--cb-muted); text-align: center; overflow-wrap: anywhere; }
+.lr-gph-cond { border-style: dashed; }
+.lr-gph-cond img { opacity: .75; }
+.lr-gph-none { font-size: 9.5px; font-weight: 800; line-height: 1.25; color: var(--cb-faint, #9aa4b0); text-transform: uppercase; padding: 6px; }
+.lr-gtag { position: absolute; left: 4px; bottom: 4px; z-index: 1; padding: 1px 5px; border-radius: 6px; font-size: 9px; font-weight: 800;
+    background: rgba(255,255,255,.92); color: var(--cb-muted); border: 1px solid var(--cb-line); }
+.lr-gtag-miss { background: #d1443b; color: #fff; border-color: #d1443b; }
+.lr-guide-row { align-items: flex-start; }

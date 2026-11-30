@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Full Listing Review Preview</title>
+<link rel="stylesheet" href="../styles.css?v=preview">
+<style>
+  /* Top padding stands in for the app's nav + SPEEKS Connect header, which sit
+     above #ecBody on operations.html. Without it, Your Review (sticky, top:150px)
+     is pushed below the other two columns — only in this preview. */
+  body { background:#f1f5f9; padding:110px 16px 20px; font-family:-apple-system,'Segoe UI',Roboto,sans-serif; }
+  .pv-wrap { width:100%; box-sizing:border-box; max-width:1500px; margin:0 auto; } /* styles.css makes body a flex row */
+  .pv-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .pv-bar button { font-weight:800; font-size:13px; padding:8px 14px; border-radius:8px; border:1.5px solid #cbd5e1; background:#fff; cursor:pointer; }
+  .pv-bar span { font-size:12px; color:#64748b; }
+  .pv-card { background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:18px; box-sizing:border-box; width:100%; overflow:visible !important; } /* as .ws-panel.ec-panel */
+  .pv-card #ecBody { box-sizing:border-box; width:100%; overflow:visible; } /* as .ws-panel.ec-panel .ws-scroll on operations.html */
+</style>
+<script>
+  // Throwaway preview (prototypes/ is never linked from the app). The REAL
+  // speeks.js and styles.css draw it; the data is made up, and every network
+  // call is answered here, so nothing reaches Supabase or Shopify.
+  sessionStorage.setItem('speeksUnlocked', 'true');
+  sessionStorage.setItem('speeksUserRole', 'District Manager');
+  sessionStorage.setItem('speeksUserName', 'Preview');
+  sessionStorage.setItem('speeksUserStore', 'ALL');
+  var PG = 'https://ejzaqmyxxrkmxvzbjeuo.supabase.co/storage/v1/object/public/picture-guide/';
+  function g(label, path, cond) { return { label: label, cond: cond || null, img: PG + encodeURIComponent(path) }; }
+  var IPHONE = [g('Lock Screen', '1795638342717_752421_IMG_9546.jpeg'), g('Settings About Page', '1795638366105_108495_IMG_9553.jpeg'),
+    g('Battery Health', '1795638372718_343883_IMG_9552.jpeg'), g('Screen Off', '1795638382316_526300_IMG_9554.jpeg'),
+    g('Back of Phone', '1795638386550_373633_IMG_9547.jpeg'), g('Top Side of Phone', '1795638389775_563937_IMG_9550.jpeg'),
+    g('Bottom Side of Phone', '1795638392269_468853_IMG_9551.jpeg'), g('Side of Phone', '1795638395166_343291_IMG_9548.jpeg'),
+    g('Opposite Side of Phone', '1795638398557_167888_IMG_9549.jpeg')];
+  // The listing's own photos: the guide's, with Battery Health left out and two swapped.
+  var PHOTOS = [0, 1, 4, 3, 5, 6, 7, 8].map(function (i) { return { thumb: IPHONE[i].img, url: IPHONE[i].img }; });
+  var STORES = { OVL: 4, LEE: 3, WSP: 2, MPL: 5, BAL: 0 };
+  var TITLES = ['Apple iPhone 13 Pro 256GB Graphite Unlocked', 'Apple iPhone 14 128GB Midnight Unlocked', 'Samsung Galaxy S23 Ultra 512GB',
+    'Dell Latitude 7420 14" i7-1185G7 16GB 512GB', 'Nintendo Switch OLED White Console Only', 'Sony WH-1000XM5 Wireless Headphones',
+    'Apple iPad Air 5th Gen 64GB WiFi', 'Lenovo ThinkPad T14 Gen 2 Ryzen 7', 'Microsoft Surface Pro 8 i5 8GB 256GB', 'Canon EOS R10 Body'];
+  var PQ = ['pass', 'pass', null, 'flag', 'pass', null, 'pass', 'flag', null, 'pass'];
+  function listFor(st) {
+    var items = [];
+    for (var k = 0; k < 10; k++) items.push({ productId: 'gid://shopify/Product/' + st + k, title: TITLES[k], price: 1299 - k * 97,
+      lister: ['Zach Marchesano', 'Rorie Lane', 'Colin Hamilton'][k % 3], createdAt: '2026-11-29T15:00:00Z', day: '2026-11-29',
+      thumb: PHOTOS[k % PHOTOS.length].thumb, pq: PQ[k],
+      reviewed: k >= STORES[st] + 1 && k < 10 ? (k % 4 === 0 ? { result: 'back' } : { result: 'good' }) : null });
+    if (st === 'OVL') items.unshift({ productId: 'gid://shopify/Product/OVLm', title: 'Apple MacBook Air M2 13" 8GB 256GB', price: 849,
+      lister: 'Rorie Lane', createdAt: '2026-11-28T15:00:00Z', day: '2026-11-28', missed: true, thumb: PHOTOS[2].thumb, pq: 'pass' });
+    items[0].reviewed = null;
+    return items;
+  }
+  var LISTING = { store: 'OVL', productId: 'gid://shopify/Product/OVL0', title: 'Apple iPhone 13 Pro 256GB Graphite Unlocked', handle: 'iphone-13-pro',
+    sku: 'MO01-8812A', price: 1299, createdAt: '2026-11-29T15:00:00Z', lister: 'Zach Marchesano', photos: PHOTOS,
+    guide: IPHONE, sheet: 'iPhone', shop: 'paymore-overland-park.myshopify.com', already: {},
+    descriptionHtml: '<p><b>Apple iPhone 13 Pro — 256GB — Graphite — Unlocked</b></p><p>Battery health 89%. Fully tested and working. Light scratches on the frame.</p><ul><li>Phone</li><li>USB-C to Lightning cable</li></ul><p>Not included: box, charging brick.</p>' };
+  function answer(url) {
+    if (!/listing-review/.test(url)) return { success: true, data: [] };
+    var v = (url.match(/[?&]view=([^&]+)/) || [])[1];
+    var st = decodeURIComponent((url.match(/[?&]store=([^&]+)/) || [])[1] || 'OVL');
+    if (v === 'today') {
+      var stores = Object.keys(STORES).map(function (s) { return { store: s, toFix: [12, 7, 4, 15, 2][Object.keys(STORES).indexOf(s)], fixedToday: 3, sentBack: s === 'MPL' ? 2 : 0, fullLeft: STORES[s] }; });
+      return { day: '2026-11-30', stores: stores, fullLeft: 14, fullMissed: 3, fullPassed: 6, confirm: 3,
+        listers: [{ lister: 'Zach Marchesano', store: 'OVL', listed: 22, checkerFlags: 4, ethanSendBacks: 1, rate: 23 },
+                  { lister: 'Colin Hamilton', store: 'LEE', listed: 18, checkerFlags: 2, ethanSendBacks: 0, rate: 11 }],
+        checkers: { photos: { checked: 14, misses: 2 } }, spotNotes: 1 };
+    }
+    if (v === 'full-list') return { items: listFor(st) };
+    if (v === 'listing') return LISTING;
+    if (v === 'confirm') return { items: [], shops: {} };
+    if (v === 'flags') return { rows: [], checkers: {}, through: '2026-11-29' };
+    if (v === 'spot') return { stores: {} };
+    return {};
+  }
+  window.fetch = function (url) {
+    var body = answer(String(url));
+    return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(body); },
+      text: function () { return Promise.resolve(JSON.stringify(body)); } });
+  };
+</script>
+<script src="../speeks.js?v=preview" defer></script>
+</head>
+<body>
+<div class="pv-wrap">
+  <div class="pv-bar">
+    <button onclick="pvShow('today')">Today</button>
+    <button onclick="pvShow('full')">Full Listing Review</button>
+    <span>Preview with made-up listings — the real page code and styles, nothing is saved.</span>
+  </div>
+  <div class="pv-card cb-panel"><div class="cb-scroll ws-scroll" id="ecBody"></div></div>
+</div>
+<script>
+  function pvShow(m) {
+    if (m === 'full') { frOpen('OVL'); setTimeout(function () { frPick('gid://shopify/Product/OVL0'); }, 50); }
+    else lrSetMode('today');
+  }
+  window.addEventListener('load', function () {
+    window._jumpFeatureVisible = function () { return true; };
+    window._ecSyncChrome = function () {};
+    window.ecRender = function () { document.getElementById('ecBody').innerHTML = _dmHtml(); };
+    _ecView = 'cats';
+    _spLoad().then(function () { lrSetMode('today'); });
+  });
+</script>
+</body>
+</html>

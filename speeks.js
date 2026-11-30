@@ -145,7 +145,7 @@ const _SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXB
         // listing-review saves a test account's full-review loop into
         // listing_review_cards_test and never writes a flag; any other action
         // from a test PIN is still refused there.
-        { path: '/functions/v1/listing-review', actions: ['full-review', 'mark-fixed', 'undo-fixed', 'notes-seen', 'confirm', 'send-back', 'mine-seen'] },
+        { path: '/functions/v1/listing-review', actions: ['full-review', 'full-clear', 'mark-fixed', 'undo-fixed', 'notes-seen', 'confirm', 'send-back', 'mine-seen'] },
     ];
     function isReadPost(url, init) {
         let action = '';
@@ -45741,7 +45741,7 @@ const FEATURE_CATALOG = [
     // FIX_DEFAULT_ROLES in picture-quality, FIX_ROLES in shopify-recat; SPOT_ROLES
     // in listing-review.
     { key: 'ec-view-fix-queue',        label: 'SPEEKS Connect · Fix Queue', tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo', 'manager', 'owner-manager', 'assistant-manager'] },  // ASMs: full reviews only their own (server fullHidden, 2026-11-24)
-    { key: 'ec-view-spot-check',       label: 'SPEEKS Connect · Spot Check & Flag Rates', tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo'] },
+    { key: 'ec-view-spot-check',       label: 'SPEEKS Connect · DM Listing Review & Flag Rates', tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo'] },
     // FULL LISTING REVIEW (0197): the DM only for now (Ethan, 2026-11-21).
     // ⚠️ Must match FULL_ROLES in listing-review.
     { key: 'ec-view-full-review',      label: 'SPEEKS Connect · Full Listing Review', tab: 'widgets', group: 'Operations', def: ['district-manager'] },
@@ -68010,12 +68010,12 @@ function _lhTabCounts() {
     // Quality and Categories for whoever holds the queue but not the Spot Check.
     // The DM keeps the old tabs beside the new ones.
     const fqN = (_fqData?.open || []).length + ((_fqData?.noPhotos || []).length);
-    const spN = _spData ? Object.values(_spData.stores || {}).reduce((n, s) => n + (s.items || []).filter(i => i.result === 'pending').length, 0)
+    const spN = _tdData ? (_tdData.fullLeft || 0)
         + ((_cfData?.items || []).length) : null;
     const fixTabs = [
         { v: 'fix', label: 'Fix Queue', on: _lrMayFix() && !!(_fqData || _fqErr), html: () => _fqHtml(), n: fqN,
           bad: !!_fqErr || (_fqData?.noPhotos || []).length > 0 },
-        { v: 'spot', label: 'Spot Check', on: _lrMaySpot(), html: () => _dmHtml(), n: spN, bad: false },
+        { v: 'spot', label: 'Listing Review', on: _lrMaySpot(), html: () => _dmHtml(), n: spN, bad: false },
         { v: 'flags', label: 'Flag Rates', on: _lrMaySpot(), html: () => _flHtml(), n: null, bad: false },
     ];
     if (fixTabs[0].on && !_lrMaySpot()) return [fixTabs[0]];
@@ -69720,18 +69720,13 @@ let _fqFilter = 'all';   // 'all' | 'photos' | 'title' | 'category'
 let _fqWaitView = false; // the right side lists the ones waiting on tonight
 let _tdData = null;      // ?view=today
 let _tdNotes = null;     // rule notes waiting on Claude
-let _spData = null;      // ?view=spot — every store's daily ten
 let _cfData = null;      // ?view=confirm — re-graded and passed
 let _flData = null;      // ?view=flags
 let _spErr = null;
 let _spLoading = false;
-let _lrMode = 'today';   // DM: 'today' | 'spot' | 'confirm' | 'listers' | 'store' | 'tools'
-const _spSkipped = new Set();  // passed over this session, so the next one shows
+let _lrMode = 'today';   // DM: 'today' | 'full' | 'confirm' | 'listers' | 'store' | 'tools'
 const _cfSkipped = new Set();
 let _flWeek = null;
-// Send Back, held here and not read off the DOM: ecRender replaces the subtree
-// on every state change, and a half-ticked form would be lost.
-const _spForm = new Map();
 
 async function _lrFetch(path) {
     const pin = sessionStorage.getItem('speeksUserPin') || '';
@@ -69794,9 +69789,10 @@ function _spEnsure() {
 async function _spLoadNow() {
     _spLoading = true;
     try {
-        const [td, sp, cf, fl] = await Promise.all([_lrFetch('?view=today'), _lrFetch('?view=spot'),
+        // No ?view=spot: the Spot Check is retired (2026-11-30).
+        const [td, cf, fl] = await Promise.all([_lrFetch('?view=today'),
             _lrFetch('?view=confirm'), _lrFetch('?view=flags&weeks=4')]);
-        _tdData = td; _spData = sp; _cfData = cf; _flData = fl; _spErr = null;
+        _tdData = td; _cfData = cf; _flData = fl; _spErr = null;
     } catch (e) { _spErr = e.message || String(e); }
     _spLoading = false;
     // The notes count is the notes tool's own two reads, best-effort: a failure
@@ -70343,6 +70339,26 @@ function _lrLinks(shop, pid, handle, store) {
 }
 const _LR_BACK = `<button type="button" class="lr-back-btn" onclick="lrSetMode('today')"><span aria-hidden="true">‹</span> Back</button>`;
 
+// Full Listing Review on Today: how many are waiting, in all and per store
+// (each store opens that store's list). Ready = the daily ten not reviewed yet,
+// plus earlier days' picks still unreviewed (shown as Missed in the list).
+function _frReadyOf(st) { return (((_tdData && _tdData.stores) || []).find(x => x.store === st) || {}).fullLeft || 0; }
+function _tdFullJob(t) {
+    const ready = t.fullLeft || 0, missed = t.fullMissed || 0;
+    const per = _LR_STORES.filter(s => t.stores.some(x => x.store === s)).map(s => {
+        const n = _frReadyOf(s);
+        return `<button type="button" class="lr-store-n${n ? '' : ' lr-store-n-off'}" onclick="frOpen('${s}')">${s} <b>${n}</b></button>`;
+    }).join('');
+    // No "N Missed · N Passed" line under the counts (Ethan, 2026-11-30: "No need
+    // for the line under the stores totals"). Missed days get a Clear button.
+    return `<div class="lr-job ${ready ? 'lr-job-go' : 'lr-job-off'}"><div class="lr-job-t"><span class="lr-k${ready ? ' lr-k-go' : ''}">Full Listing Review</span>
+        <b>${ready ? `${ready} Review${ready === 1 ? '' : 's'} Ready For You` : 'All Caught Up'}</b>
+        <div class="lr-store-ns">${per}</div>
+        ${ready ? '' : '<span>Tomorrow’s Top 10 Arrive At 6am.</span>'}</div>
+      <div class="lr-job-acts"><button type="button" class="lr-btn lr-btn-go lr-btn-lg" onclick="frOpen()">${ready ? 'Start' : 'Open'}</button>
+        ${missed ? `<button type="button" class="lr-link lr-clear-missed" onclick="frClearMissed(true)">Clear ${missed} Missed</button>` : ''}</div></div>`;
+}
+
 function _tdHtml() {
     if (_spErr) return `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load Today</span><span class="lh-why">${_ecEsc(_spErr)}</span></div>`;
     if (!_tdData) { _spEnsure(); return '<div class="status-message">Loading…</div>'; }
@@ -70354,7 +70370,7 @@ function _tdHtml() {
           <span class="lr-tile-h"><b>${s}</b>${x.sentBack ? `<span class="lr-bad">${x.sentBack} Sent Back</span>` : ''}</span>
           <span class="lr-big">${x.toFix}</span><span class="lr-k">To Fix</span>
           <span class="lr-line"><span>Fixed Today</span><b>${x.fixedToday}</b></span>
-          <span class="lr-line"><span>Spot Check Left</span><b>${x.spotLeft}</b></span>
+          <span class="lr-line"><span>Reviews Ready</span><b>${x.fullLeft || 0}</b></span>
         </button>`;
     }).join('');
     const bar = r => r >= 50 ? 'lr-bar-bad' : r >= 25 ? 'lr-bar-warn' : 'lr-bar-good';
@@ -70370,19 +70386,18 @@ function _tdHtml() {
     const spotN = t.spotNotes || 0;
     return `<div class="lr-today">
       <div class="lr-today-h"><h2>Today</h2><span>${_ecEsc(day)}</span></div>
-      <div class="lr-jobs${_lrMayFull() ? ' lr-jobs-3' : ''}">
-        <div class="lr-job ${t.spotLeft ? 'lr-job-go' : 'lr-job-off'}"><div class="lr-job-t"><span class="lr-k${t.spotLeft ? ' lr-k-go' : ''}">Your Spot Check</span>
-            <b>${t.spotLeft ? `${t.spotLeft} Listing${t.spotLeft === 1 ? '' : 's'} To Look At` : 'All Caught Up'}</b>
-            <span>${t.spotLeft ? 'Each store’s highest-price listings the photo check passed. Agree, or send it back.' : 'Tomorrow’s Picks Arrive at 6am.'}</span></div>
-          <button type="button" class="lr-btn lr-btn-go lr-btn-lg" ${t.spotLeft ? '' : 'disabled'} onclick="lrSetMode('spot')">Start</button></div>
+      <!-- ⚠️ TWO JOBS, NOT THREE (Ethan, 2026-11-30). The Spot Check is gone:
+           he went back to full reviews of every store's daily ten (0202), which
+           covered the same high-priced listings twice. Its audit of the photo
+           check rides on the full review now. The card leads with how many
+           reviews are waiting ("I will want to know how many listing reviews
+           are ready for me at a given time"). -->
+      <div class="lr-jobs">
+        ${_lrMayFull() ? _tdFullJob(t) : ''}
         <div class="lr-job${t.confirm ? '' : ' lr-job-off'}"><div class="lr-job-t"><span class="lr-k">Confirm Fixes</span>
             <b>${t.confirm} Fix${t.confirm === 1 ? '' : 'es'} To Confirm</b>
             <span>Stores fixed these — some passed the photo recheck, the rest are yours to check by eye. Confirm, or send back.</span></div>
           <button type="button" class="lr-btn lr-btn-ghost lr-btn-lg" ${t.confirm ? '' : 'disabled'} onclick="lrSetMode('confirm')">Review</button></div>
-        ${_lrMayFull() ? `<div class="lr-job lr-job-full"><div class="lr-job-t"><span class="lr-k lr-k-full">Full Listing Review</span>
-            <b>Review Any Listing</b>
-            <span>The whole listing as a shopper sees it. Send notes back on any part of it.</span></div>
-          <button type="button" class="lr-btn lr-btn-full-go lr-btn-lg" onclick="frOpen()">Open</button></div>` : ''}
       </div>
       <div class="lr-tiles">${tiles}</div>
       <div class="lr-bottom">
@@ -70408,35 +70423,9 @@ function _tdHtml() {
     </div>`;
 }
 
-// ---- the DM: Spot Check and Confirm Fixes, one listing at a time ----------------
-function _spQueue() {
-    const out = [];
-    for (const st of _LR_STORES) {
-        const s = (_spData?.stores || {})[st];
-        for (const it of (s?.items || [])) out.push({ ...it, store: st });
-    }
-    return out;
-}
-// ⚠️ ONE RUN, EVERY STORE (Ethan, 2026-11-19: "mash all of them together …
-// tell me which store I'm working on, and 1 of 6, 2 of 6 … let me keep going
-// until I'm done. And then … take me back"). The header names the store and
-// where this listing sits in that store's picks; the last answer goes back to
-// Today, where the Spot Check card greys out until tomorrow's picks.
-function _spWhere(all, it) {
-    const mine = all.filter(i => i.store === it.store);
-    return `<span class="lr-where"><b>${_ecEsc(it.store)}</b> · ${mine.indexOf(it) + 1} Of ${mine.length}</span>`;
-}
+// ---- the DM: Confirm Fixes, one listing at a time ----------------------------------
 // Nothing left: straight back to Today rather than an "all done" page.
-function _lrDoneBack() { setTimeout(() => { if (_lrMode === 'spot' || _lrMode === 'confirm') lrSetMode('today'); }, 0); return '<div class="status-message">Loading…</div>'; }
-function _spFormOf(id) {
-    if (!_spForm.has(id)) _spForm.set(id, { open: false, missing: new Set(), order: false,
-                                             photos: new Map(), sel: null, note: '' });
-    return _spForm.get(id);
-}
-// ⚠️ THE SPOT CHECK IS PICTURES ONLY, FOR NOW (Ethan, 2026-11-19: "keep that
-// just for pictures … I do want to bridge this out to full listing review" —
-// later, after a cleanup). Titles, categories and the listing's fields were
-// on it for a day and came off.
+function _lrDoneBack() { setTimeout(() => { if (_lrMode === 'confirm') lrSetMode('today'); }, 0); return '<div class="status-message">Loading…</div>'; }
 // TWO KINDS OF PHOTO PROBLEM. The photo check looks at the guide shots and
 // their order. _SP_EYE it does not look at yet, so a send-back made ONLY of
 // these skips the paid overnight recheck (it could not see them) and comes
@@ -70444,24 +70433,18 @@ function _spFormOf(id) {
 // check, and goes to Claude as an idea for a new rule.
 const _SP_EYE = ['Angle', 'Framing', 'Dirty Table'];
 
-// ⚠️ PER PHOTO, NOT PER LISTING (Ethan, 2026-11-19: "if photo 3 has the wrong
-// angle and dirty table, but picture 4 only has dirty table, they would … want
-// to give different notes back to the store"). In Send Back mode a tap on a
-// listing photo SELECTS it — its problems and its own note go on that photo —
-// and a tap on a guide picture marks that shot missing. Outside Send Back the
-// same taps open the photo viewer, as before.
-
 // THE GUIDE, PICTURED (Ethan, 2026-11-18: "I like the guide order having the
 // pictures like before") — the Picture Quality strip's look (.pq-gph): the
 // example photo, its slot number, its name, and "If Needed" on a conditional
-// shot. `mark` (Send Back mode): {id, missing} — a tap marks the shot missing.
+// shot. `mark` (Full Listing Review): {missing, fn} — a tap calls fn(on, label) to mark the shot missing,
+// and a ⤢ in the corner zooms (Ethan, 2026-11-30: "I need to be able to zoom in on the guide photos too").
 function _lrGuideStrip(guide, mark, showMissing) {
-    return `<div class="pq-strip pq-guide lr-guide-strip${mark ? ' lr-guide-mark' : ''}">${guide.map((g, i) => {
-        const miss = (mark && mark.missing.has(g.label)) || (showMissing && showMissing.has(String(g.label).toLowerCase()));
-        const tap = mark ? ` onclick="spTick(${mark.id},'missing',${!miss},${_ecEsc(JSON.stringify(g.label))})"`
-            : ` onclick="openAuditPhotoLightbox(this.src, [...this.closest('.pq-guide').querySelectorAll('img.pq-gimg')].map(x => x.src))"`;
-        return `<span class="pq-ph pq-gph${g.cond ? ' pq-gph-cond' : ''}${miss ? ' pq-gph-miss' : ''}" title="${_ecEsc(g.label + (g.cond ? ' — only if: ' + g.cond : '') + (mark ? (miss ? ' — tap to unmark' : ' — tap if this shot is missing') : ''))}"${mark ? tap.replace('this.src', '') : ''}>
-        ${g.img ? `<img loading="lazy" src="${_ecEsc(g.img)}" alt="${_ecEsc(g.label)}" class="pq-gimg"${mark ? '' : tap}>`
+    if (mark) return _lrGuideMarkStrip(guide, mark);
+    return `<div class="pq-strip pq-guide lr-guide-strip">${guide.map((g, i) => {
+        const miss = showMissing && showMissing.has(String(g.label).toLowerCase());
+        const tap = ` onclick="openAuditPhotoLightbox(this.src, [...this.closest('.pq-guide').querySelectorAll('img.pq-gimg')].map(x => x.src))"`;
+        return `<span class="pq-ph pq-gph${g.cond ? ' pq-gph-cond' : ''}${miss ? ' pq-gph-miss' : ''}" title="${_ecEsc(g.label + (g.cond ? ' — only if: ' + g.cond : ''))}">
+        ${g.img ? `<img loading="lazy" src="${_ecEsc(g.img)}" alt="${_ecEsc(g.label)}" class="pq-gimg"${tap}>`
           : '<span class="pq-noimg">No Example Photo</span>'}
         <span class="pq-n">${i + 1}</span>
         ${miss ? '<span class="pq-tag pq-tag-miss">Missing</span>' : g.cond ? '<span class="pq-tag">If Needed</span>' : ''}
@@ -70469,85 +70452,26 @@ function _lrGuideStrip(guide, mark, showMissing) {
       </span>`;
     }).join('')}</div>`;
 }
-
-// The listing's photos in Send Back mode: a tap selects one; a photo with
-// problems marked wears a red count.
-function _spTagStrip(it, f) {
-    return `<div class="lr-strip lr-strip-tap">${(it.photos || []).map((p, k) => {
-        const n = k + 1, m = f.photos.get(n), marks = m ? m.tags.size + (m.note ? 1 : 0) : 0;
-        return `<button type="button" class="lr-ph lr-ph-big lr-ph-tap${f.sel === n ? ' lr-ph-sel' : ''}${marks ? ' lr-ph-marked' : ''}"
-            onclick="spPickPhoto(${it.id}, ${n})" aria-label="Photo ${n}${marks ? ' — marked' : ''}">
-          <img loading="lazy" src="${_ecEsc(p.thumb)}" alt=""><span class="lr-n">${n}</span>
-          ${marks ? `<span class="lr-ph-badge">${m.tags.size || '✎'}</span>` : ''}</button>`;
+// THE GUIDE IN A FULL REVIEW, built like the listing's own photo row (Ethan,
+// 2026-11-30: "make the photo a button like the current pictures and not have
+// the cursor be the magnifying glass … the guide photo row and the current
+// photo row have the pictures as the same size"). Same .lr-ph button, same
+// size, same ⤢ corner zoom; a tap marks the shot missing (red edge + tag) and a
+// second tap unmarks it. The shot's name sits under it.
+function _lrGuideMarkStrip(guide, mark) {
+    const all = _ecEsc(JSON.stringify(guide.filter(x => x.img).map(x => x.img)));
+    return `<div class="lr-strip lr-strip-tap lr-guide-row">${guide.map((g, i) => {
+        const miss = mark.missing.has(g.label);
+        return `<span class="lr-ph-cell lr-gcell"><button type="button" class="lr-ph lr-ph-tap${miss ? ' lr-ph-marked' : ''}${g.cond ? ' lr-gph-cond' : ''}"
+            onclick="${mark.fn}(${!miss},${_ecEsc(JSON.stringify(g.label))})" aria-pressed="${miss}"
+            title="${_ecEsc(g.label + (g.cond ? ' — only if: ' + g.cond : '') + (miss ? ' — tap to unmark' : ' — tap if this shot is missing'))}">
+            ${g.img ? `<img loading="lazy" src="${_ecEsc(g.img)}" alt="${_ecEsc(g.label)}">` : '<span class="lr-gph-none">No Example Photo</span>'}
+            <span class="lr-n">${i + 1}</span>
+            ${miss ? '<span class="lr-gtag lr-gtag-miss">Missing</span>' : g.cond ? '<span class="lr-gtag">If Needed</span>' : ''}</button>
+          ${g.img ? `<button type="button" class="lr-ph-zoom" title="Zoom in" aria-label="Zoom in on ${_ecEsc(g.label)}"
+            onclick="openAuditPhotoLightbox(${_ecEsc(JSON.stringify(g.img))}, ${all})">⤢</button>` : ''}
+          <span class="lr-glab">${_ecEsc(g.label)}</span></span>`;
     }).join('')}</div>`;
-}
-
-function _spScreenHtml() {
-    if (!_spData) { _spEnsure(); return '<div class="status-message">Loading…</div>'; }
-    const all = _spQueue();
-    const left = all.filter(i => i.result === 'pending');
-    const it = left.find(i => !_spSkipped.has(i.id)) || left[0] || null;
-    if (!it) return _lrDoneBack();
-    const head = `<div class="lr-screen-h">${_LR_BACK}
-        <h2>Spot Check</h2>${_spWhere(all, it)}<span class="lr-dim">${all.length - left.length} Of ${all.length} Done</span></div>`;
-    const f = _spForm.get(it.id);
-    const open = !!(f && f.open);
-    const tick = (on, call, lab) => `<button type="button" class="lr-tick${on ? ' lr-tick-on' : ''}" onclick="${call}">${_ecEsc(lab)}${on ? ' ✕' : ''}</button>`;
-    let form = '';
-    if (open) {
-        const sel = f.sel ? f.photos.get(f.sel) || { tags: new Set(), note: '' } : null;
-        const selPhoto = f.sel ? (it.photos || [])[f.sel - 1] : null;
-        const marked = [...f.photos.entries()].filter(([, m]) => m.tags.size || m.note).sort((a, b) => a[0] - b[0]);
-        form = `<div class="lr-form">
-        ${sel ? `<div class="lr-photo-ed">
-            <div class="lr-photo-ed-h"><b>Photo ${f.sel}</b><span class="lr-dim">What’s Wrong With This Photo?</span></div>
-            ${selPhoto ? _lrStepStage(`<button type="button" class="lr-photo-zoom" title="Zoom in"
-                onclick="openAuditPhotoLightbox(${_ecEsc(JSON.stringify(selPhoto.url || selPhoto.thumb))}, ${_ecEsc(JSON.stringify((it.photos || []).map(p => p.url || p.thumb)))})">
-                <img src="${_ecEsc(selPhoto.url || selPhoto.thumb)}" alt="Photo ${f.sel}"><span class="lr-zoom-tag">⤢ Zoom</span></button>`, f.sel, (it.photos || []).length, `spPickPhoto.bind(null, ${it.id})`) : ''}
-            <div class="lr-ticks">${_SP_EYE.map(x => tick(sel.tags.has(x), `spPhotoTag(${it.id},${f.sel},${_ecEsc(JSON.stringify(x))})`, x)).join('')}</div>
-            <textarea class="lr-note" rows="2" placeholder="Note for photo ${f.sel}, e.g. shoot it straight on, not from above"
-              oninput="spPhotoNote(${it.id}, ${f.sel}, this.value)">${_ecEsc(sel.note || '')}</textarea>
-            <div class="lr-acts"><button type="button" class="lr-btn lr-btn-ghost lr-btn-sm" onclick="spPickPhoto(${it.id}, null)">Done With Photo ${f.sel}</button>
-              ${sel.tags.size || sel.note ? `<button type="button" class="lr-btn lr-btn-ghost lr-btn-sm" onclick="spClearPhoto(${it.id}, ${f.sel})">Clear Photo ${f.sel}</button>` : ''}</div>
-          </div>` : `<div class="lr-tap-hint">Tap a photo to mark what’s wrong with it. Tap a guide picture that’s missing.</div>`}
-        ${marked.length || f.missing.size ? `<div class="lr-tgroup"><span class="lr-tlab">Marked So Far</span><div class="lr-marked">
-            ${marked.map(([n, m]) => `<button type="button" class="lr-mk${f.sel === n ? ' lr-mk-on' : ''}" onclick="spPickPhoto(${it.id}, ${n})">
-                <b>Photo ${n}</b><span>${_ecEsc([...m.tags].join(', ') || 'Note')}${m.note ? ' — “' + _ecEsc(m.note.length > 60 ? m.note.slice(0, 60) + '…' : m.note) + '”' : ''}</span></button>`).join('')}
-            ${[...f.missing].map(sh => `<button type="button" class="lr-mk lr-mk-miss" onclick="spTick(${it.id},'missing',false,${_ecEsc(JSON.stringify(sh))})"
-                title="Tap to unmark"><b>Missing</b><span>${_ecEsc(sh)} ✕</span></button>`).join('')}
-          </div></div>` : ''}
-        <div class="lr-tgroup"><span class="lr-tlab">The Whole Listing</span><div class="lr-ticks">
-          ${tick(f.order, `spTick(${it.id},'order',${!f.order})`, 'Wrong Order')}
-        </div></div>
-        <label class="lr-tlab" for="spNote${it.id}">Note For The Store</label>
-        <textarea id="spNote${it.id}" class="lr-note" rows="2" placeholder="For the whole listing — e.g. switch the picture table when it starts to get dirty"
-          oninput="spNote(${it.id}, this.value)">${_ecEsc(f.note)}</textarea>
-        <button type="button" class="lr-btn lr-btn-main lr-btn-full" ${_fqBusy.has('sp' + it.id) ? 'disabled' : ''} onclick="spGrade(${it.id})">Send Back To ${_ecEsc(it.store)}</button>
-      </div>`;
-    }
-    const shop = (_spData.shops || {})[it.store] || '';
-    return head + `<div class="lr-one">
-      <section class="lr-one-main">
-        <span class="lr-k lr-k-go">Passed The Photo Check · #${it.rank} By Price At ${_ecEsc(it.store)}</span>
-        <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(it.title || '')}</h3>
-          <span class="lr-meta">${_ecEsc(it.sku || '—')}${it.lister ? ` · ${_ecEsc(it.lister)}` : ''}${it.sheet ? ` · ${_ecEsc(it.sheet)} guide` : ''}</span>
-</div>
-          <div class="lr-head-r"><span class="lr-price">${_fqMoney(it.price)}</span>${_lrLinks(shop, it.productId, it.handle, it.store)}</div></div>
-        ${it.gone ? '<div class="lr-off">No longer on Shopify — sold or deleted. Agree to move on.</div>' : ''}
-        <span class="lr-k">Photos${open ? ' — Tap One To Mark It' : ''}</span>${open ? _spTagStrip(it, f) : _lrPhotos(it.photos, [], true)}
-        ${(it.guide || []).length ? `<span class="lr-k">Guide Order${open ? ' — Tap A Missing Shot' : ''}</span>${_lrGuideStrip(it.guide, open ? { id: it.id, missing: f.missing } : null)}`
-          : it.shots.length ? `<span class="lr-k">Guide Order</span><div class="lr-guide">${it.shots.map((s, i) => `<span>${i + 1} ${_ecEsc(s)}</span>`).join('<span>·</span>')}</div>` : ''}
-      </section>
-      <aside class="lr-one-side">
-        <b class="lr-ask">Did The Checks Get This Right?</b>
-        <div class="lr-pair">
-          <button type="button" class="lr-btn lr-btn-go" ${_fqBusy.has('sp' + it.id) ? 'disabled' : ''} onclick="spAgree(${it.id})">Agree</button>
-          <button type="button" class="lr-btn lr-btn-no${open ? ' lr-btn-no-on' : ''}" onclick="spOpen(${it.id})">Send Back</button>
-        </div>
-        ${form}
-        <button type="button" class="lr-link lr-skip" onclick="spSkip(${it.id})">Skip For Now ›</button>
-      </aside>
-    </div>`;
 }
 
 function _cfScreenHtml() {
@@ -70568,13 +70492,19 @@ function _cfScreenHtml() {
             ? `<span class="lr-k">Fixed By The Store — Ready For Your Check · ${_ecEsc(it.store)}</span>`
             : `<span class="lr-k lr-k-go">Passed The Photo Recheck · ${_ecEsc(it.store)}</span>`}
         <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(it.title || '')}</h3>
-          <span class="lr-meta">${_ecEsc(it.sku || '—')}${it.fixedBy ? ` · Fixed by ${_ecEsc(it.fixedBy)}` : ''}</span>
+          <span class="lr-meta">${_ecEsc(it.sku || '—')}${it.fixedBy ? ` · Fixed by ${_ecEsc(it.fixedBy)}` : ''}${it.sheet ? ` · ${_ecEsc(it.sheet)} guide` : ''}</span>
 </div>
           <div class="lr-head-r"><span class="lr-price">${_fqMoney(it.price)}</span>${_lrLinks(shop, it.productId, it.handle, it.store)}</div></div>
         ${it.manualOnly ? '<div class="lr-off">Check By Eye — only things the checks don’t look at were sent back, so this skipped the photo recheck.</div>' : ''}
         ${said.length || it.returnedNote ? `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-bad">Was Wrong</span></div>
           ${_lrNoteList((it.returnedNote ? [_lrNote('Overall', _ecEsc(it.returnedNote))] : []).concat(said))}</div>` : ''}
         <span class="lr-k">Photos Now</span>${_lrPhotos(it.photos, [], true)}
+        ${(it.guide || []).length
+            // The guide under the photos to compare against (Ethan, 2026-11-30).
+            // No "Missing" tags here: the shot was sent back as missing, but the
+            // store says it is fixed now — the Was Wrong box names it.
+            ? `<span class="lr-k">What The Guide Shows</span>${_lrGuideStrip(it.guide, null)}`
+            : '<span class="lr-k">What The Guide Shows</span><div class="lr-dim">No picture guide matched this listing.</div>'}
       </section>
       <aside class="lr-one-side">
         <b class="lr-ask">Is It Fixed?</b>
@@ -70649,7 +70579,7 @@ function _flHtml(o = {}) {
 
 // The DM's page: Today, or whichever job Today opened.
 function _dmHtml() {
-    if (_lrMode === 'spot') return _spScreenHtml();
+
     if (_lrMode === 'confirm') return _cfScreenHtml();
     if (_lrMode === 'listers') return _flHtml();
     if (_lrMode === 'full') return _lrMayFull() ? _frHtml() : _tdHtml();
@@ -70665,52 +70595,7 @@ async function lrOpenStore(st) {
     // header line agree with the list.
     if (typeof ecLoad === 'function') await ecLoad(); else await _fqReload();
 }
-function spOpen(id) { const f = _spFormOf(id); f.open = !f.open; ecRender(); }
-function spSkip(id) { _spSkipped.add(id); ecRender(); }
 function cfSkip(k) { _cfSkipped.add(k); ecRender(); }
-function spTick(id, what, on, val) {
-    const f = _spFormOf(id);
-    if (what === 'missing' || what === 'fields' || what === 'eye') { on ? f[what].add(val) : f[what].delete(val); }
-    else f[what] = !!on;
-    ecRender();
-}
-function spNote(id, v) { _spFormOf(id).note = v; }
-function spPickPhoto(id, n) { _spFormOf(id).sel = n; ecRender(); }
-function _spPhoto(id, n) {
-    const f = _spFormOf(id);
-    if (!f.photos.has(n)) f.photos.set(n, { tags: new Set(), note: '' });
-    return f.photos.get(n);
-}
-function spPhotoTag(id, n, tag) { const m = _spPhoto(id, n); m.tags.has(tag) ? m.tags.delete(tag) : m.tags.add(tag); ecRender(); }
-// No redraw on typing — the textarea keeps its focus and the badge catches up on the next tap.
-function spPhotoNote(id, n, v) { _spPhoto(id, n).note = v; }
-function spClearPhoto(id, n) { _spFormOf(id).photos.delete(n); ecRender(); }
-async function spAgree(id) {
-    _fqBusy.add('sp' + id); ecRender();
-    const res = await _lrPost({ action: 'spot-agree', id });
-    _fqBusy.delete('sp' + id);
-    if (!res.ok) await _ltTell('Not Saved', res.body?.detail || res.body?.error || 'The request failed.');
-    await _spReload();
-}
-async function spGrade(id) {
-    const f = _spFormOf(id);
-    const it = _spQueue().find(x => x.id === id);
-    const photos = [...f.photos.entries()].map(([n, m]) => ({ n, tags: [...m.tags], note: String(m.note || '').trim(),
-        thumb: it && it.photos[n - 1] ? it.photos[n - 1].thumb : null })).filter(p => p.tags.length || p.note);
-    const ticks = { missing: [...f.missing], order: f.order, photos };
-    if (!ticks.missing.length && !ticks.order && !photos.length) {
-        await _ltTell('Mark What Is Wrong', 'Tap a photo and mark what’s wrong with it, tap a missing guide shot, or choose Wrong Order.'); return;
-    }
-    if (!String(f.note || '').trim() && !photos.some(p => p.note)) {
-        await _ltTell('Add A Note', 'Add a note on a photo or for the whole listing — the store reads it, and it is what goes to Claude.'); return;
-    }
-    _fqBusy.add('sp' + id); ecRender();
-    const res = await _lrPost({ action: 'spot-grade', id, ticks, note: f.note.trim() });
-    _fqBusy.delete('sp' + id);
-    if (!res.ok) { await _ltTell('Not Sent Back', res.body?.detail || res.body?.error || 'The request failed.'); ecRender(); return; }
-    _spForm.delete(id);
-    await _spReload();
-}
 async function cfConfirm(store, pid) {
     _fqBusy.add('cf' + pid); ecRender();
     const res = await _lrPost({ action: 'confirm', store, productId: pid });
@@ -70922,12 +70807,22 @@ function _lrListingHtml(d, rv) {
     const none = '<div class="lr-lv-none">No Photos</div>';
     let strip;
     if (!photos.length) strip = none;
-    else if (rv) strip = `<div class="lr-strip lr-strip-tap">${photos.map((p, k) => {
-            const n = k + 1, m = rv.form.photos.get(n), marks = m ? m.tags.size + (m.note ? 1 : 0) : 0;
-            return `<button type="button" class="lr-ph lr-ph-tap${rv.form.selPhoto === n ? ' lr-ph-sel' : ''}${marks ? ' lr-ph-marked' : ''}"
-                onclick="frPickPhoto(${n})" aria-label="Photo ${n}"><img loading="lazy" src="${_ecEsc(p.thumb)}" alt=""><span class="lr-n">${n}</span>
-                ${marks ? `<span class="lr-ph-badge">${m.tags.size || '✎'}</span>` : ''}</button>`;
-          }).join('')}</div>`;
+    // ⚠️ FLAG AND ZOOM ARE TWO BUTTONS (Ethan, 2026-11-30: "because of clicking on
+    // the photo to flag it, I can't zoom into the photos anymore"). A tap on the
+    // photo opens it to flag and a second tap closes it; the ⤢ in its corner
+    // zooms, through the whole strip, without flagging. The photo being flagged
+    // wears a red outline ("this should probably be a red border since it is a
+    // flag"); one with marks keeps its red edge after it is closed — no count
+    // badge ("No need for the red number on the photo"); Flagged So Far lists them.
+    else if (rv) { const all = _ecEsc(JSON.stringify(photos.map(p => p.url || p.thumb)));
+        strip = `<div class="lr-strip lr-strip-tap">${photos.map((p, k) => {
+            const n = k + 1, m = rv.form.photos.get(n), marks = m ? m.tags.size + (m.note ? 1 : 0) : 0, on = rv.form.selPhoto === n;
+            return `<span class="lr-ph-cell"><button type="button" class="lr-ph lr-ph-tap${on ? ' lr-ph-flag' : ''}${marks ? ' lr-ph-marked' : ''}"
+                onclick="frTapPhoto(${n})" aria-pressed="${on}" aria-label="${on ? `Close photo ${n}` : `Flag photo ${n}`}" title="${on ? 'Tap again to close' : 'Tap to flag this photo'}">
+                <img loading="lazy" src="${_ecEsc(p.thumb)}" alt=""><span class="lr-n">${n}</span></button>
+              <button type="button" class="lr-ph-zoom" title="Zoom in" aria-label="Zoom in on photo ${n}"
+                onclick="openAuditPhotoLightbox(${_ecEsc(JSON.stringify(p.url || p.thumb))}, ${all})">⤢</button></span>`;
+          }).join('')}</div>`; }
     else {
         // The main photo steps with its own arrows (Ethan, 2026-11-23: "click
         // through the photos and it just switches on that main section"); a
@@ -70957,7 +70852,9 @@ function _lrListingHtml(d, rv) {
     </div>`;
     return `<div class="lr-lv">
       <div class="lr-part lr-part-photos"><span class="lr-part-h">Photos${rv && photos.length ? ' — Tap One To Flag It' : ''}</span>
-        ${rv && d.already && d.already.photos ? `<div class="lr-already">${_ecEsc(d.already.photos)}</div>` : ''}${strip}</div>
+        ${rv && d.already && d.already.photos ? `<div class="lr-already">${_ecEsc(d.already.photos)}</div>` : ''}${strip}
+        ${rv && (d.guide || []).length ? `<span class="lr-part-h lr-guide-h">The Guide — Tap A Shot That’s Missing</span>${_lrGuideStrip(d.guide, { missing: rv.form.missing, fn: 'frMissing' })}`
+          : rv ? '<div class="lr-dim lr-guide-h">No picture guide matched this listing.</div>' : ''}</div>
       <div class="lr-parts-2">${_lrPart('Title', d.title ? _ecEsc(d.title) : '', rv, d.already && d.already.title)}${_lrPart('Price', d.price ? _ecEsc(_fqMoney(d.price)) : '', rv)}</div>
       ${saysIncluded ? '' : `<div class="lr-parts-2">${P('What’s Included', d.included)}${P('Not Included', d.notIncluded)}</div>`}
       ${_lrPart('Listing Description', desc ? `<div class="lr-desc-body">${desc}</div>` : '', rv)}
@@ -71021,8 +70918,12 @@ window.openListingView = openListingView;
 // --- Full Listing Review (the DM) ---------------------------------------------------
 let _frStore = null, _frQ = '', _frList = null, _frListErr = null, _frSel = null, _frListing = null, _frListingErr = null;
 let _frBusy = false, _frSearchTimer = null;
-const _frForm = { parts: new Map(), photos: new Map(), selPart: null, selPhoto: null, note: '' };
-function _frReset() { _frForm.parts = new Map(); _frForm.photos = new Map(); _frForm.selPart = null; _frForm.selPhoto = null; _frForm.note = ''; }
+// `missing` (guide shots, by label) and `order` came over from the Spot Check
+// (2026-11-30): the two things the photo check looks for. On a listing the
+// check passed, either one is a checker miss.
+const _frForm = { parts: new Map(), photos: new Map(), selPart: null, selPhoto: null, note: '', missing: new Set(), order: false };
+function _frReset() { _frForm.parts = new Map(); _frForm.photos = new Map(); _frForm.selPart = null; _frForm.selPhoto = null; _frForm.note = '';
+    _frForm.missing = new Set(); _frForm.order = false; }
 const _lrMayFull = () => typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('ec-view-full-review');
 
 // ============================================================================
@@ -71323,7 +71224,12 @@ async function _frLoadListing() {
     catch (e) { _frListingErr = e.message || String(e); }
     _fqRender();
 }
-function frOpen() { if (!_frStore) _frStore = _LR_STORES[0]; lrSetMode('full'); if (!_frList) _frLoadList(); }
+// Start goes to the first store with reviews waiting; a store's count opens that store.
+function frOpen(st) {
+    const want = st || (_frStore && _frReadyOf(_frStore) ? _frStore : _LR_STORES.find(_frReadyOf)) || _frStore || _LR_STORES[0];
+    if (want !== _frStore) { _frStore = want; _frSel = null; _frListing = null; _frReset(); _frList = null; }
+    lrSetMode('full'); if (!_frList) _frLoadList();
+}
 function frSetStore(st) { _frStore = st; _frSel = null; _frListing = null; _frReset(); _frLoadList(); }
 function frSearch(v) {
     _frQ = String(v || '');
@@ -71342,12 +71248,35 @@ function frPartNote(v) { if (_frForm.selPart) _frForm.parts.set(_frForm.selPart,
 function frEditPart(label) { _frForm.selPart = label; _frForm.selPhoto = null; _fqRender(); }
 function frUnflagPart(label) { _frForm.parts.delete(label); if (_frForm.selPart === label) _frForm.selPart = null; _fqRender(); }
 function frPickPhoto(n) { _frForm.selPhoto = n; _frForm.selPart = null; _fqRender(); }
+// The strip's tap: open the photo to flag it, or close it if it is already open.
+function frTapPhoto(n) { frPickPhoto(_frForm.selPhoto === n ? null : n); }
 function _frPhoto(n) { if (!_frForm.photos.has(n)) _frForm.photos.set(n, { tags: new Set(), note: '' }); return _frForm.photos.get(n); }
 function frPhotoTag(n, tag) { const m = _frPhoto(n); m.tags.has(tag) ? m.tags.delete(tag) : m.tags.add(tag); _fqRender(); }
 function frPhotoNote(n, v) { _frPhoto(n).note = v; }
 function frClearPhoto(n) { _frForm.photos.delete(n); if (_frForm.selPhoto === n) _frForm.selPhoto = null; _fqRender(); }
 function frDone() { _frForm.selPart = null; _frForm.selPhoto = null; _fqRender(); }
 function frNote(v) { _frForm.note = v; }
+function frMissing(on, label) { on ? _frForm.missing.add(label) : _frForm.missing.delete(label); _fqRender(); }
+function frOrder() { _frForm.order = !_frForm.order; _fqRender(); }
+// CLEAR MISSED (0215, Ethan 2026-11-30): older days' picks he never got to drop
+// off the list and the counts. Not a review — nothing counts against anyone.
+// From Today it clears every store; from the list, the store on screen.
+async function frClearMissed(all) {
+    const n = all ? ((_tdData && _tdData.fullMissed) || 0)
+        : ((_frList && _frList.items) || []).filter(x => x.missed && !x.reviewed).length;
+    if (!n) return;
+    const where = all ? 'every store' : _frStore;
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Full Listing Review', title: `Clear ${n} Missed Listing${n === 1 ? '' : 's'}?`,
+        body: `<p class="lt-ask-say">The older days’ picks you didn’t get to at <b>${_ecEsc(where)}</b> come off your list. Nothing is sent to the store and nobody is flagged. The newest day’s ten stay.</p>`,
+        go: 'Clear Them', cancel: 'Keep Them' });
+    if (!said) return;
+    const res = await _lrPost({ action: 'full-clear', stores: all ? _LR_STORES : [_frStore] });
+    if (!res.ok) { await _ltTell('Not Cleared', res.body?.detail || res.body?.error || 'The request failed.'); return; }
+    const missedSel = _frSel && ((_frList && _frList.items) || []).some(x => x.productId === _frSel && x.missed);
+    if (missedSel) { _frSel = null; _frListing = null; _frReset(); }
+    if (_lrMode === 'full' && _frStore) await _frLoadList();
+    _spLoad().then(ecRender);
+}
 async function frSubmit(result) {
     if (!_frListing || _frBusy) return;
     const parts = [..._frForm.parts.entries()].map(([part, note]) => ({ part, note: String(note || '').trim() }));
@@ -71358,7 +71287,8 @@ async function frSubmit(result) {
     if (result === 'back' || result === 'notes') {
         if (blank.length) { await _ltTell('Add A Note', `Say what you want them to know about ${blank.map(b => b.part).join(', ')} — the manager reads it.`); return; }
     }
-    if (result === 'back' && !parts.length && !photos.length) { await _ltTell('Flag Something First', 'Flag a part or a photo, with a note, to send it back.'); return; }
+    const missing = [..._frForm.missing], order = !!_frForm.order;
+    if (result === 'back' && !parts.length && !photos.length && !missing.length && !order) { await _ltTell('Flag Something First', 'Flag a part or a photo, a missing guide shot, or Wrong Order, to send it back.'); return; }
     // NOTES ONLY (Ethan, 2026-11-23): "maybe it's just a couple comments, but
     // there's nothing they need to fix … those go just to the manager, but it
     // doesn't count as a flag." Goes to the manager's list as Notes; Got It clears it.
@@ -71368,7 +71298,8 @@ async function frSubmit(result) {
     _frBusy = true; _fqRender();
     const sending = result === 'back' || result === 'notes';
     const res = await _lrPost({ action: 'full-review', store: _frStore, productId: _frSel, result: sending ? 'back' : 'good',
-        notesOnly: result === 'notes', parts: sending ? parts : [], photos: sending ? photos : [], note });
+        notesOnly: result === 'notes', parts: sending ? parts : [], photos: sending ? photos : [], note,
+        missing: sending ? missing : [], order: sending && order });
     _frBusy = false;
     if (!res.ok) { await _ltTell('Not Saved', res.body?.detail || res.body?.error || 'The request failed.'); _fqRender(); return; }
     // On to the next listing in the list, the way I Fixed It opens the next one.
@@ -71381,7 +71312,7 @@ async function frSubmit(result) {
     if (_lrMaySpot()) _spLoad().then(ecRender);
 }
 Object.assign(window, { frOpen, frSetStore, frSearch, frPick, frFlagPart, frEditPart, frPartNote, frUnflagPart, frPickPhoto,
-    frPhotoTag, frPhotoNote, frClearPhoto, frDone, frNote, frSubmit });
+    frPhotoTag, frPhotoNote, frClearPhoto, frDone, frNote, frSubmit, frMissing, frOrder, frClearMissed, frTapPhoto });
 
 // "Mon, Nov 23" from YYYY-MM-DD, read as a calendar day (no time zone shift).
 function _frDayName(day) {
@@ -71389,9 +71320,17 @@ function _frDayName(day) {
     return d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 }
 function _frHtml() {
-    const pills = _LR_STORES.map(st => `<button type="button" class="lr-filter${st === _frStore ? ' lr-filter-on' : ''}" onclick="frSetStore('${st}')">${st}</button>`).join('');
+    // Each store's pill carries how many are waiting there (2026-11-30).
+    const pills = _LR_STORES.map(st => { const n = _frReadyOf(st);
+        return `<button type="button" class="lr-filter${st === _frStore ? ' lr-filter-on' : ''}" onclick="frSetStore('${st}')">${st}${_tdData ? ` <span class="lr-filter-n${n ? '' : ' lr-filter-n-off'}">${n}</span>` : ''}</button>`; }).join('');
+    // What the photo check said about each listing: a pass is what this review
+    // now audits (it used to be the Spot Check's whole job).
+    const pqChip = pq => pq === 'pass' ? '<span class="lr-chip lr-c-good">Photo Check Passed</span>'
+        : pq === 'flag' ? '<span class="lr-chip lr-c-bad">Photo Check Flagged</span>'
+        : '<span class="lr-chip lr-c-dim">Not Checked Yet</span>';
     const head = `<div class="lr-screen-h">${_LR_BACK}<h2>Full Listing Review</h2><div class="lr-fr-stores">${pills}</div></div>`;
     const items = (_frList && _frList.items) || [];
+    const missedN = _frQ ? 0 : items.filter(x => x.missed && !x.reviewed).length;
     const listRows = _frListErr ? `<div class="lh-unknown"><span class="lh-why">${_ecEsc(_frListErr)}</span></div>`
         : !_frList ? '<div class="status-message">Loading…</div>'
         : items.length ? items.map((x, k) => `${!_frQ && x.day && (k === 0 || items[k - 1].day !== x.day)
@@ -71400,13 +71339,15 @@ function _frHtml() {
             <span class="lr-row-mid"><span class="lr-row-t">${_ecEsc(x.title || '')}</span>
               <span class="lr-meta">${[x.lister, x.createdAt ? _fqDay(x.createdAt) : '', _fqMoney(x.price)].filter(Boolean).map(_ecEsc).join(' · ')}</span>
               ${x.onList && !(x.reviewed && x.reviewed.result === 'notes') ? '<span class="lr-chips"><span class="lr-chip lr-c-ph">On Fix List</span></span>'
-                : x.reviewed ? `<span class="lr-chips"><span class="lr-chip ${({ good: 'lr-c-good', notes: 'lr-c-notes' })[x.reviewed.result] || 'lr-c-bad'}">${({ good: 'Looks Good', notes: 'Notes Sent' })[x.reviewed.result] || 'Sent Back'}</span></span>` : ''}
+                : x.reviewed ? `<span class="lr-chips"><span class="lr-chip ${({ good: 'lr-c-good', notes: 'lr-c-notes', cleared: 'lr-c-dim' })[x.reviewed.result] || 'lr-c-bad'}">${({ good: 'Looks Good', notes: 'Notes Sent', cleared: 'Cleared' })[x.reviewed.result] || 'Sent Back'}</span></span>`
+                : `<span class="lr-chips">${pqChip(x.pq)}</span>`}
             </span></button>`).join('')
         : `<div class="lh-clear">${_frQ ? 'No live listings match.' : 'No Picks Yet — The Top 10 Arrive At 6am.'}</div>`;
     const list = `<section class="lr-list lr-fr-list">
         <div class="lr-list-h">
           <!-- No search (Ethan, 2026-11-23): the list is the daily ten plus what he missed. -->
           <span class="lr-sort">${_ecEsc(_frStore || '')} · ${_frQ ? 'Search Results' : 'Top 10 By Price'}</span>
+          ${missedN ? `<button type="button" class="lr-link lr-clear-missed" onclick="frClearMissed(false)">Clear ${missedN} Missed</button>` : ''}
         </div>
         <div class="lr-rows">${listRows}</div>
       </section>`;
@@ -71418,12 +71359,12 @@ function _frHtml() {
         const d = _frListing, f = _frForm;
         mid = `<div class="lr-detail-in">
           <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(d.title || 'Untitled Listing')}</h3>
-            <span class="lr-meta">${[d.sku, d.lister, d.createdAt ? 'Listed ' + _fqDay(d.createdAt) : ''].filter(Boolean).map(_ecEsc).join(' · ')}</span></div>
+            <span class="lr-meta">${[d.sku, d.lister, d.createdAt ? 'Listed ' + _fqDay(d.createdAt) : '', d.sheet ? d.sheet + ' guide' : ''].filter(Boolean).map(_ecEsc).join(' · ')}</span></div>
             <div class="lr-head-r"><span class="lr-price">${_fqMoney(d.price)}</span>${_lrLinks(d.shop, d.productId, d.handle)}</div></div>
           ${_lrListingHtml(d, { form: f })}
         </div>`;
         const tick = (on, call, lab) => `<button type="button" class="lr-tick${on ? ' lr-tick-on' : ''}" onclick="${call}">${_ecEsc(lab)}${on ? ' ✕' : ''}</button>`;
-        let editor = '<div class="lr-tap-hint">Flag a part of the listing, or tap a photo, to say what’s wrong with it.</div>';
+        let editor = '<div class="lr-tap-hint">Flag a part of the listing, or tap a photo, to say what’s wrong with it. ⤢ on a photo zooms in. Tap a guide picture that’s missing.</div>';
         if (f.selPart) {
             editor = `<div class="lr-photo-ed">
                 <div class="lr-photo-ed-h"><b>${_ecEsc(f.selPart)}</b><span class="lr-dim">What’s Wrong With This Part?</span></div>
@@ -71442,7 +71383,10 @@ function _frHtml() {
                   ${m.tags.size || m.note ? `<button type="button" class="lr-btn lr-btn-ghost lr-btn-sm" onclick="frClearPhoto(${f.selPhoto})">Clear Photo ${f.selPhoto}</button>` : ''}</div>
               </div>`;
         }
-        const marked = [...f.parts.keys()].map(p => `<button type="button" class="lr-mk${f.selPart === p ? ' lr-mk-on' : ''}" onclick="frEditPart(${_ecEsc(JSON.stringify(p))})">
+        const missMk = [...f.missing].map(sh => `<button type="button" class="lr-mk lr-mk-miss" onclick="frMissing(false, ${_ecEsc(JSON.stringify(sh))})"
+              title="Tap to unmark"><b>Missing</b><span>${_ecEsc(sh)} ✕</span></button>`).join('')
+            + (f.order ? `<button type="button" class="lr-mk lr-mk-miss" onclick="frOrder()" title="Tap to unmark"><b>Wrong Order</b><span>✕</span></button>` : '');
+        const marked = missMk + [...f.parts.keys()].map(p => `<button type="button" class="lr-mk${f.selPart === p ? ' lr-mk-on' : ''}" onclick="frEditPart(${_ecEsc(JSON.stringify(p))})">
               <b>${_ecEsc(p)}</b>${f.parts.get(p) ? '<span>“' + _ecEsc(f.parts.get(p).length > 60 ? f.parts.get(p).slice(0, 60) + '…' : f.parts.get(p)) + '”</span>' : ''}</button>`)
             .concat([...f.photos.entries()].filter(([, m]) => m.tags.size || m.note).sort((a, b) => a[0] - b[0]).map(([n, m]) =>
               `<button type="button" class="lr-mk${f.selPhoto === n ? ' lr-mk-on' : ''}" onclick="frPickPhoto(${n})"><b>Photo ${n}</b><span>${_ecEsc([...m.tags].join(', ') || 'Note')}</span></button>`)).join('');
@@ -71450,6 +71394,8 @@ function _frHtml() {
             <b class="lr-ask">Your Review</b>
             ${window._speeksTestSession ? _LR_TEST_NOTE : ''}
             ${editor}
+            <div class="lr-tgroup"><span class="lr-tlab">The Whole Listing</span><div class="lr-ticks">
+              ${tick(f.order, 'frOrder()', 'Wrong Order')}</div></div>
             ${marked ? `<div class="lr-tgroup"><span class="lr-tlab">Flagged So Far</span><div class="lr-marked">${marked}</div></div>` : ''}
             <label class="lr-tlab" for="frNote">Note For The Store</label>
             <textarea id="frNote" class="lr-note" rows="2" placeholder="For the whole listing" oninput="frNote(this.value)">${_ecEsc(f.note)}</textarea>
@@ -71464,8 +71410,7 @@ function _frHtml() {
     return head + `<div class="lr-split lr-fr">${list}<section class="lr-detail">${mid}</section>${side}</div>`;
 }
 
-Object.assign(window, { spPickPhoto, spPhotoTag, spPhotoNote, spClearPhoto });
-Object.assign(window, { lrSetMode, lrOpenStore, spOpen, spSkip, cfSkip, spTick, spNote, spAgree, spGrade,
+Object.assign(window, { lrSetMode, lrOpenStore, cfSkip,
     cfConfirm, cfSendBack, flSetWeek });
 
 

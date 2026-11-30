@@ -14,6 +14,13 @@
 // This function only READS those lines, to draw the card and to decide whether
 // a fixed card is really fixed.
 //
+// ⚠️ THE SPOT CHECK IS RETIRED (Ethan, 2026-11-30: "remove spot check entirely
+// and keep it as full listing review"). No more 6am picks. A Full Listing Review
+// of a listing the photo check passed writes its listing_spot_checks row itself
+// (see "full-review"), so checker accuracy and Spot Check Notes carry on.
+// ?view=spot and spot-agree / spot-grade are left in only so an older front end
+// still loaded somewhere does not break; nothing new calls them.
+//
 // TWO WAYS IN, the house posture (see shopify-recat):
 //   PANEL, x-user-pin:
 //     GET  ?view=queue&store=OVL        one store's cards
@@ -25,7 +32,7 @@
 //     POST {action:"spot-agree"|"spot-grade", id, ticks?, note?}       (spot key)
 //     POST {action:"confirm"|"send-back", store, productId, note?}     (spot key)
 //   SCHEDULE, ?secret= :
-//     ?daily=1     6am CT — listers, flags, the day's pick. Free.
+//     ?daily=1     6am CT — listers, flags, the Full Listing Review's daily ten. Free.
 //     ?regrade=1   3:20am CT — submit fixed cards to the overnight Batch. PAID,
 //                  so it does nothing unless LR_REGRADE_ON=1 (Ethan: confirm
 //                  before it starts). ~5c a listing.
@@ -75,8 +82,6 @@ const CORP_ROLES = ["district manager", "ceo", "mocd"];
 // ⚠️ KEEP IN STEP with picture-quality's RECIPE: only the current recipe's
 // verdicts are lines, the same rule the photo tool's own queue applies.
 const PQ_RECIPE = "pq-v18";
-const SPOT_N = 10;
-const SPOT_DAYS = 7;       // a pass this old or newer can be picked
 const LISTER_DAYS = 3;     // the daily job reads tags for listings this new
 
 const corsHeaders = {
@@ -245,9 +250,11 @@ async function fullListing(store: string, pid: string) {
   // then keeps the flag. Photos: the Photo Check's open lines are shown, but
   // his eye tags (angle, framing, a dirty table) are not what it checks, so
   // photos stay flaggable.
-  const [tq, pq] = await Promise.all([
+  const [tq, pq, pqState, guides] = await Promise.all([
     rows(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.open&severity=gte.2&select=severity,suggested_title&limit=1`),
     rows(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.open&verdict=in.(retake,fix,reorder)&select=verdict,findings&limit=1`),
+    pqStates(store, [pid]).then(m => m.get(pid) || null),
+    sheetGuides(),
   ]);
   const already = {
     title: tq[0] ? `The Title Check already flagged this title (${tq[0].severity === 3 ? "The Title Is Wrong" : "Hard To Find"}) — it is on the store's list.` : null,
@@ -265,7 +272,55 @@ async function fullListing(store: string, pid: string) {
     included: asList(p.included?.value), notIncluded: asList(p.notIncluded?.value),
     descriptionHtml: String(p.descriptionHtml || "").slice(0, 60000),
     shop: SHOP_BY_STORE[store], already,
+    // The guide to compare the photos against, and what the photo check said
+    // (2026-11-30). A pass makes this review the photo check's audit too.
+    pq: pqState?.pq || null, sheet: pqState?.sheet || null,
+    guide: guides.get(pqState?.sheetSlug || "") || guides.get(pqState?.sheet || "") || [],
   };
+}
+
+// WHAT THE PHOTO CHECK SAID, per listing (2026-11-30, the Spot Check folded into
+// the full review): "pass" is an open pass on the current recipe — the same rows
+// the old Spot Check picked from — and "flag" an open retake/fix/reorder. Anything
+// else (never graded, an old recipe, dismissed) is null: Not Checked Yet. Also
+// the guide sheet the check matched, for the Guide strip.
+async function pqStates(store: string, ids: string[]) {
+  const out = new Map<string, { pq: "pass" | "flag" | null; sheetSlug: string | null; sheet: string | null }>();
+  for (let i = 0; i < ids.length; i += 150) {
+    const got = await rows(`picture_quality_reviews?store_code=eq.${store}&product_id=in.${inList(ids.slice(i, i + 150))}`
+      + `&select=product_id,status,verdict,stamp,sheet_slug,sheet_name`);
+    for (const r of got) {
+      const open = r.status === "open";
+      const pq = open && r.verdict === "pass" && String(r.stamp || "").startsWith(`${PQ_RECIPE}:`) ? "pass"
+        : open && ["retake", "fix", "reorder"].includes(r.verdict) ? "flag" : null;
+      out.set(String(r.product_id), { pq, sheetSlug: r.sheet_slug || null, sheet: r.sheet_name || null });
+    }
+  }
+  return out;
+}
+
+// HOW MANY FULL REVIEWS ARE WAITING, per store (Ethan, 2026-11-30: "I will want
+// to know how many listing reviews are ready for me at a given time"). The same
+// list fullList shows with no search — the newest day's ten plus older picks not
+// reviewed — counting only the ones not reviewed yet.
+async function fullReady(stores: string[], test = false) {
+  const since = ctDay(new Date(Date.now() - 14 * 86400000));
+  const picks = await rows(`listing_full_picks?store_code=in.(${stores.join(",")})&day=gte.${since}&select=store_code,day,product_id&limit=2000`);
+  const done = new Set<string>();
+  for (let i = 0; i < picks.length; i += 150) {
+    const ids = picks.slice(i, i + 150).map((p: any) => p.product_id);
+    for (const r of await rows(`listing_full_reviews?test=is.${test}&product_id=in.${inList(ids)}&select=store_code,product_id`)) done.add(`${r.store_code}|${r.product_id}`);
+  }
+  const out: Record<string, { ready: number; missed: number; passed: number }> = {};
+  for (const st of stores) {
+    const mine = picks.filter((p: any) => p.store_code === st);
+    const newest = mine.reduce((d: string, p: any) => p.day > d ? p.day : d, "");
+    const left = mine.filter((p: any) => !done.has(`${st}|${p.product_id}`));
+    const pq = left.length ? await pqStates(st, left.map((p: any) => p.product_id)) : new Map();
+    out[st] = { ready: left.length, missed: left.filter((p: any) => p.day !== newest).length,
+                passed: left.filter((p: any) => pq.get(String(p.product_id))?.pq === "pass").length };
+  }
+  return out;
 }
 
 // The listings a full review picks from: a store's newest first (or a search),
@@ -294,11 +349,12 @@ async function fullList(store: string, q: string, test = false) {
     for (const c of list) c.product_created_at = at.get(c.product_id) || null;
   }
   const ids = list.map(c => c.product_id);
-  const [reviews, cards, listers] = ids.length ? await Promise.all([
+  const [reviews, cards, listers, pqOf] = ids.length ? await Promise.all([
     rows(`listing_full_reviews?store_code=eq.${store}&test=is.${test}&product_id=in.${inList(ids)}&select=product_id,result,reviewed_at&order=reviewed_at.desc`),
     rows(`${CARDS(test)}?store_code=eq.${store}&product_id=in.${inList(ids)}&status=neq.done&select=product_id,status`),
     rows(`listing_listers?store_code=eq.${store}&product_id=in.${inList(ids)}&select=product_id,lister_name,lister_tag`),
-  ]) : [[], [], []];
+    pqStates(store, ids),
+  ]) : [[], [], [], new Map()];
   const last = new Map<string, any>(); for (const r of reviews) if (!last.has(r.product_id)) last.set(r.product_id, r);
   const open = new Set(cards.map((c: any) => c.product_id));
   const who = new Map<string, any>(listers.map((l: any) => [l.product_id, l]));
@@ -319,6 +375,7 @@ async function fullList(store: string, q: string, test = false) {
     thumb: thumbs.get(c.product_id) || null,
     reviewed: last.get(c.product_id) ? { result: last.get(c.product_id).result, at: last.get(c.product_id).reviewed_at } : null,
     onList: open.has(c.product_id),
+    pq: pqOf.get(String(c.product_id))?.pq || null,
   })) };
 }
 
@@ -543,25 +600,27 @@ async function fixedTodayFor(stores: string[], test = false): Promise<Record<str
 // per store, the two jobs (Spot Check, Confirm Fixes) with their counts, the
 // most-flagged listers this week and how the checks are doing. One request.
 async function todayView(scope: Scope) {
-  const [counts, fixed, cards, spot, confirm, flags] = await Promise.all([
+  // ⚠️ NO SPOT CHECK (2026-11-30): the job is the Full Listing Review now, and
+  // Today says how many of those are waiting — in all and per store.
+  const [counts, fixed, cards, ready, confirm, flags] = await Promise.all([
     countsView(scope), fixedTodayFor(scope.stores, scope.test),
     rows(`${CARDS(scope.test)}?store_code=in.(${scope.stores.join(",")})&status=eq.open&returned_kind=not.is.null&select=store_code`),
-    rows(`listing_spot_checks?store_code=in.(${scope.stores.join(",")})&day=gte.${ctDay(new Date(Date.now() - 6 * 86400000))}&select=store_code,day,result&limit=1000`),
+    scope.mayFull ? fullReady(scope.stores, scope.test) : Promise.resolve({} as Record<string, any>),
     rows(`${CARDS(scope.test)}?store_code=in.(${scope.stores.join(",")})&status=eq.confirm&select=store_code`),
     flagsView(scope, 1),
   ]);
-  const latest: Record<string, string> = {};
-  for (const s of spot) if (!latest[s.store_code] || s.day > latest[s.store_code]) latest[s.store_code] = s.day;
   const stores = scope.stores.map(st => ({
     store: st, toFix: counts.counts[st] || 0, fixedToday: fixed[st] || 0,
     sentBack: cards.filter((c: any) => c.store_code === st).length,
-    spotLeft: spot.filter((s: any) => s.store_code === st && s.day === latest[st] && s.result === "pending").length,
-    spotTotal: spot.filter((s: any) => s.store_code === st && s.day === latest[st]).length,
+    fullLeft: ready[st]?.ready || 0, fullMissed: ready[st]?.missed || 0, fullPassed: ready[st]?.passed || 0,
+    // An older front end (main, before this merges) still prints these.
+    spotLeft: 0, spotTotal: 0,
   }));
   const listers = flags.rows.filter((r: any) => r.listed >= 5 && r.lister !== "Unknown")
     .sort((a: any, b: any) => (b.rate ?? 0) - (a.rate ?? 0)).slice(0, 8);
   return { scope: { name: scope.name, stores: scope.stores }, day: ctDay(), stores,
-           spotLeft: stores.reduce((n, s) => n + s.spotLeft, 0), confirm: confirm.length,
+           fullLeft: stores.reduce((n, s) => n + s.fullLeft, 0), fullMissed: stores.reduce((n, s) => n + s.fullMissed, 0),
+           fullPassed: stores.reduce((n, s) => n + s.fullPassed, 0), spotLeft: 0, confirm: confirm.length,
            listers, checkers: flags.checkers,
            spotNotes: (await spotNotesWaiting(scope.stores)).length };
 }
@@ -695,15 +754,24 @@ async function confirmView(scope: Scope) {
   const cards = await rows(`${CARDS(scope.test)}?status=eq.confirm&store_code=in.(${scope.stores.join(",")})&select=*&order=regraded_at.desc&limit=200`);
   const byStore: Record<string, any[]> = {};
   for (const c of cards) (byStore[c.store_code] ||= []).push(c);
+  // THE GUIDE NEXT TO THE FIX (Ethan, 2026-11-30: "I'd like to see what the
+  // picture guide actually shows, so I know to compare and make sure they
+  // actually made the correct fixes"). Same strip as the Spot Check: the
+  // listing's guide sheet from its picture check, slot by slot with examples.
+  const [guides, pqRows] = cards.length ? await Promise.all([sheetGuides(),
+    rows(`picture_quality_reviews?product_id=in.${inList(cards.map((c: any) => c.product_id))}&select=product_id,sheet_slug,sheet_name`)])
+    : [new Map<string, any>(), []];
+  const sheetOf = new Map<string, any>(pqRows.map((r: any) => [String(r.product_id), r]));
   const items: any[] = [];
   for (const [st, list] of Object.entries(byStore)) {
     const shop = await minis(st, list.map(c => c.product_id)).catch(() => new Map<string, Mini>());
     for (const c of list) {
-      const m = shop.get(c.product_id);
+      const m = shop.get(c.product_id), pr = sheetOf.get(String(c.product_id));
       items.push({ store: st, productId: c.product_id, sku: m?.sku || c.sku, title: m?.title || c.title, price: c.price,
         handle: m?.handle || "", lister: c.lister_tag, round: c.round, ticks: c.ticks, returnedNote: c.returned_note,
         returnedKind: c.returned_kind, fixedBy: c.fixed_by, fixedAt: c.fixed_at, regrade: c.regrade, regradedAt: c.regraded_at,
-        photos: m?.photos || [], gone: !m, manualOnly: !!(c.regrade && c.regrade.manualOnly) });
+        photos: m?.photos || [], gone: !m, manualOnly: !!(c.regrade && c.regrade.manualOnly),
+        sheet: pr?.sheet_name || null, guide: guides.get(pr?.sheet_slug) || guides.get(pr?.sheet_name) || [] });
     }
   }
   return { scope: { name: scope.name, stores: scope.stores }, items, shops: SHOP_BY_STORE };
@@ -917,7 +985,7 @@ async function handlePost(req: Request, scope: Scope) {
   // that store, just so I don't accidentally send one"): the full-review loop
   // only — send, mark fixed, Got It, confirm or send back — on their own cards
   // (CARDS(true)), with no flag written. Everything else stays read-only.
-  const TEST_OK = ["full-review", "mark-fixed", "undo-fixed", "notes-seen", "confirm", "send-back", "mine-seen"];
+  const TEST_OK = ["full-review", "full-clear", "mark-fixed", "undo-fixed", "notes-seen", "confirm", "send-back", "mine-seen"];
   if (scope.test && !TEST_OK.includes(action)) return json({ error: "forbidden", detail: "Test accounts can only try the Full Listing Review loop." }, 403);
   const T = scope.test;
   const now = new Date().toISOString();
@@ -1007,13 +1075,17 @@ async function handlePost(req: Request, scope: Scope) {
       thumb: /^https:\/\/[^\s"']{1,600}$/.test(String(ph?.thumb || "")) ? String(ph.thumb) : null,
     })).filter((ph: any) => ph.n && (ph.tags.length || ph.note));
     const note = String(body.note || "").trim().slice(0, 1000);
+    // The two things the photo check looks for (from the Spot Check, 2026-11-30):
+    // guide shots missing, by label, and the order.
+    const missing = (Array.isArray(body.missing) ? body.missing : []).map((x: any) => String(x).slice(0, 120)).filter(Boolean).slice(0, 30);
+    const order = !!body.order;
     // Already flagged by the Title Check: never twice (see fullListing's `already`).
     if (parts.some((x: any) => x.part === "Title")) {
       const open = await rows(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.open&severity=gte.2&select=product_id&limit=1`);
       if (open.length) return json({ error: "already flagged", detail: "The Title Check already flagged this title — it is on the store's list." }, 409);
     }
-    if (result === "back" && !parts.length && !photos.length) {
-      return json({ error: "nothing flagged", detail: "Flag at least one part or photo, with a note, to send it back." }, 400);
+    if (result === "back" && !parts.length && !photos.length && !missing.length && !order) {
+      return json({ error: "nothing flagged", detail: "Flag a part or a photo, a missing guide shot, or Wrong Order, to send it back." }, 400);
     }
     if (result === "notes" && !note && !parts.length && !photos.some((ph: any) => ph.note)) {
       return json({ error: "note required", detail: "Write the note the manager should read." }, 400);
@@ -1028,12 +1100,29 @@ async function handlePost(req: Request, scope: Scope) {
     await sb("listing_full_reviews", { method: "POST", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ store_code: store, product_id: pid, sku: info.sku || null, title: info.title || null, price: info.price ?? null,
         lister_tag: lw.lister, result, parts, photos, note: note || null, reviewed_by: scope.name, reviewed_at: now, test: T }) });
+    const ticks = { missing: result === "notes" ? [] : missing, order: result !== "notes" && order, parts, photos,
+      eye: [...new Set<string>(photos.flatMap((ph: any) => ph.tags))] };
+    // ⚠️ THE SPOT CHECK'S JOB, DONE HERE (Ethan, 2026-11-30: combine them). On a
+    // listing the photo check PASSED, this review is also the verdict on the
+    // check: a row in listing_spot_checks exactly as the Spot Check wrote one —
+    // "agree", or "graded" with the missing shots / order — so checker accuracy
+    // and Spot Check Notes for Claude keep working unchanged. Only a missing shot
+    // or the order is a miss (missedBy): the check never looked at a title, a
+    // price, or an angle. One row per listing, ever (unique store + product).
+    const pqNow = (await pqStates(store, [pid])).get(pid);
+    const missed = result === "back" ? missedBy(ticks) : [];
+    if (!T && pqNow?.pq === "pass") {
+      await sb("listing_spot_checks?on_conflict=store_code,product_id", {
+        method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ day: ctDay(), store_code: store, product_id: pid, sku: info.sku || null, title: info.title || null,
+          price: info.price ?? null, lister_tag: lw.lister, rank: 0, checker_passed: ["photos"],
+          result: missed.length ? "graded" : "agree", ticks: missed.length ? ticks : null,
+          note: missed.length ? (note || null) : null, decided_by: scope.name, decided_at: now }) });
+    }
     // ⚠️ LOOKS GOOD COUNTS FOR NOTHING AGAINST ANYONE (Ethan, 2026-11-21: "if it
     // looks good … that lister should not get flagged"). Only a send-back goes
     // on the store's list and into the flag ledger.
     if (result === "good") return json({ ok: true, result });
-    const ticks = { missing: [], order: false, parts, photos,
-      eye: [...new Set<string>(photos.flatMap((ph: any) => ph.tags))] };
     // Notes Only is for management, never the lister (Ethan, 2026-11-23).
     const assigned = result === "notes" ? null : await assigneeFor(store, pid, T);
     await upsertCard({ store_code: store, product_id: pid, sku: info.sku || null, title: info.title || null, price: info.price ?? null,
@@ -1044,7 +1133,8 @@ async function handlePost(req: Request, scope: Scope) {
     // Notes only and test sends: no flag against anyone.
     if (result === "notes" || T) return json({ ok: true, result, test: T });
     await addFlag({ week: lw.week, store_code: store, product_id: pid, lister_tag: lw.lister,
-      source: "ethan", checker_miss: false, missed_by: [], dismissed: false, at: now }, true);
+      source: "ethan", checker_miss: missed.length > 0 && pqNow?.pq === "pass", missed_by: pqNow?.pq === "pass" ? missed : [],
+      dismissed: false, at: now }, true);
     return json({ ok: true, result });
   }
 
@@ -1141,7 +1231,7 @@ async function handlePost(req: Request, scope: Scope) {
 // --- the schedule ----------------------------------------------------------------------------------
 
 // 6am CT: who listed yesterday's listings, the flag ledger, and the day's ten. Free.
-async function daily(onlyStore?: string, pickAgain = false) {
+async function daily(onlyStore?: string) {
   const ix = await loadListerIx();
   const report: Record<string, unknown> = {};
   const since = new Date(Date.now() - LISTER_DAYS * 86400000).toISOString();
@@ -1202,48 +1292,14 @@ async function daily(onlyStore?: string, pickAgain = false) {
       body: JSON.stringify([...best.values()]) });
     r.flags = best.size;
 
-    // 3. The day's ten.
-    r.picked = await pick(st, pickAgain);
+    // 3. (The Spot Check's ten — RETIRED 2026-11-30. The Full Listing Review's
+    // daily ten below covers the same high-priced listings, and its verdict on a
+    // photo-check pass is written to listing_spot_checks instead.)
     // 4. The Full Listing Review's ten, from yesterday's listings.
     r.fullPicks = await pickFull(st, ctDay(new Date(Date.now() - 86400000)));
     report[st] = r;
   }
   return report;
-}
-
-// THE DAILY TEN: the highest-price listings every check PASSED. Picked once a
-// day so the list does not move under Ethan, and a listing is offered once,
-// ever (listing_spot_checks is unique on store + product).
-async function pick(st: string, again = false): Promise<number> {
-  const day = ctDay();
-  const already = await rows(`listing_spot_checks?store_code=eq.${st}&day=eq.${day}&select=id`);
-  if (already.length && !again) return 0;
-  const since = new Date(Date.now() - SPOT_DAYS * 86400000).toISOString();
-  const passes = await rows(`picture_quality_reviews?store_code=eq.${st}&status=eq.open&verdict=eq.pass`
-    + `&stamp=like.${PQ_RECIPE}:*&reviewed_at=gte.${since}&select=product_id,sku,title&limit=1000`);
-  if (!passes.length) return 0;
-  const ids = passes.map((p: any) => p.product_id);
-  // Pictures only: a listing with an open title or category line is still a
-  // photo pass worth checking — that line is on the store's list already.
-  const [seen, catRows, listers] = await Promise.all([
-    rows(`listing_spot_checks?store_code=eq.${st}&product_id=in.${inList(ids)}&select=product_id`),
-    rows(`ebay_catalog?store_code=eq.${st}&product_id=in.${inList(ids)}&quantity=gt.0&select=product_id,price,online_published`),
-    rows(`listing_listers?store_code=eq.${st}&product_id=in.${inList(ids)}&select=product_id,lister_tag,lister_name`),
-  ]);
-  const done = new Set(seen.map((s: any) => s.product_id));
-  const price = new Map<string, number>(catRows.map((c: any) => [c.product_id, Number(c.price || 0)]));
-  const who = new Map<string, any>(listers.map((l: any) => [l.product_id, l]));
-  const ok = passes.filter((p: any) => !done.has(p.product_id) && price.has(p.product_id))
-    .sort((a: any, b: any) => (price.get(b.product_id) || 0) - (price.get(a.product_id) || 0))
-    .slice(0, SPOT_N - already.length);
-  if (!ok.length) return 0;
-  await sb("listing_spot_checks?on_conflict=store_code,product_id", {
-    method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
-    body: JSON.stringify(ok.map((p: any, i: number) => ({
-      day, store_code: st, product_id: p.product_id, sku: p.sku, title: p.title, price: price.get(p.product_id),
-      lister_tag: who.get(p.product_id)?.lister_name || who.get(p.product_id)?.lister_tag || null,
-      rank: already.length + i + 1, checker_passed: ["photos"] }))) });
-  return ok.length;
 }
 
 // The Full Listing Review's daily ten (0202): the ten highest-priced listings a
@@ -1424,7 +1480,7 @@ Deno.serve(async (req: Request) => {
     if (!secretOk(url)) return json({ error: "unauthorized" }, 401);
     const st = (url.searchParams.get("store") || "").toUpperCase();
     if (url.searchParams.get("daily") === "1") {
-      return json(await daily(STORES.includes(st) ? st : undefined, url.searchParams.get("again") === "1"));
+      return json(await daily(STORES.includes(st) ? st : undefined));
     }
     if (url.searchParams.get("regrade") === "1") return json(await regrade());
     // ?fullpick=1&day=YYYY-MM-DD[&store=] — the daily ten for one day, by hand (a preview).

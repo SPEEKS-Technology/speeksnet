@@ -36,16 +36,28 @@ function fqSetup(open, waiting, noPhotos) {
 }
 function tdSetup() {
     _spErr = null; _tdNotes = 4;
-    _tdData = { day: '2026-11-18', spotLeft: 1, confirm: 1, spotNotes: 2,
-        stores: [{ store: 'WSP', toFix: 13, fixedToday: 4, sentBack: 1, spotLeft: 1, spotTotal: 1 }],
+    _tdData = { day: '2026-11-18', fullLeft: 3, fullMissed: 1, fullPassed: 2, confirm: 1, spotNotes: 2,
+        stores: [{ store: 'WSP', toFix: 13, fixedToday: 4, sentBack: 1, fullLeft: 3, fullMissed: 1, fullPassed: 2 }],
         listers: [{ week: '2026-11-16', store: 'WSP', lister: 'Josiah Dixon', listed: 17, checkerFlags: 14, ethanSendBacks: 0, rate: 82 }],
         checkers: { photos: { checked: 22, misses: 1 } } };
-    _spData = { stores: { WSP: { day: '2026-11-18', items: [{ id: 7, productId: 'gid://shopify/Product/2', sku: 'MO02-2',
-        title: 'KanDao Meeting Pro', price: 299.99, rank: 1, result: 'pending', lister: 'Jon Rodriguez', photos: [],
-        shots: ['Front', 'Back', 'Serial'], sheet: 'Small Items' }] } }, shops: { WSP: 'x' } };
     _cfData = { items: [{ store: 'WSP', productId: 'gid://shopify/Product/3', sku: 'MO02-3', title: 'Confirm Me', photos: [] }], shops: {} };
-    _spSkipped.clear(); _cfSkipped.clear(); _spForm.clear();
+    _cfSkipped.clear();
 }
+// A Full Listing Review screen with one listing open (2026-11-30).
+function frSetup(listing) {
+    _frStore = 'WSP'; _frQ = ''; _frListErr = null; _frListingErr = null; _frBusy = false;
+    _frList = { items: [
+        { productId: 'gid://shopify/Product/5', title: 'Passed One', price: 300, lister: 'Jon', createdAt: '2026-11-18T12:00:00Z', day: '2026-11-18', pq: 'pass', reviewed: null, onList: false },
+        { productId: 'gid://shopify/Product/6', title: 'Flagged One', price: 200, day: '2026-11-18', pq: 'flag', reviewed: null, onList: false },
+        { productId: 'gid://shopify/Product/7', title: 'Unchecked One', price: 100, day: '2026-11-18', pq: null, reviewed: null, onList: false }] };
+    _frSel = 'gid://shopify/Product/5'; _frReset();
+    _frListing = Object.assign({ store: 'WSP', productId: 'gid://shopify/Product/5', title: 'Passed One', sku: 'MO02-5', price: 300,
+        shop: 'paymore-westport.myshopify.com', handle: 'h', photos: [{ thumb: 'a.jpg', url: 'a.jpg' }, { thumb: 'b.jpg', url: 'b.jpg' }],
+        descriptionHtml: '<p>Spec</p>', pq: 'pass', sheet: 'Small Items',
+        guide: [{ label: 'Front', img: 'g1.jpg', cond: null }, { label: 'Serial', img: 'g2.jpg', cond: 'has a serial' }] }, listing || {});
+    _lrMode = 'full';
+}
+function frDone_() { _lrMode = 'today'; _frReset(); _frSel = null; _frListing = null; _frList = null; _frBusy = false; }
 
 t('both feature keys are in the catalog with the agreed defaults', function () {
     var fix = FEATURE_CATALOG.find(function (f) { return f.key === 'ec-view-fix-queue'; });
@@ -192,7 +204,12 @@ t('an empty list is an all clear, a failed read is not', function () {
 t('Today has the two jobs, a tile per store, the listers and the notes', function () {
     fqAs('District Manager'); fqSetup([]); tdSetup();
     var h = _tdHtml();
-    if (h.indexOf('1 Listing To Look At') < 0) return 'spot check job wrong';
+    if (h.indexOf('3 Reviews Ready For You') < 0) return 'full review job does not say how many are ready';
+    if (h.indexOf("frOpen('WSP')") < 0 || !/lr-store-n"[^>]*>WSP <b>3<\/b>/.test(h)) return 'no per-store ready count';
+    if (h.indexOf('Missed From Earlier') >= 0 || h.indexOf('Passed The Photo Check') >= 0) return 'the line under the store counts is back';
+    if (h.indexOf('frClearMissed(true)') < 0 || h.indexOf('Clear 1 Missed') < 0) return 'no Clear Missed on Today';
+    if (h.indexOf('Spot Check</span>') >= 0 || h.indexOf("lrSetMode('spot')") >= 0) return 'the Spot Check card is back';
+    if (/lr-line"><span>Reviews Ready<\/span><b>3<\/b>/.test(h) === false) return 'store tile does not say Reviews Ready';
     if (h.indexOf('1 Fix To Confirm') < 0) return 'confirm job wrong';
     if (h.indexOf("lrOpenStore('WSP')") < 0) return 'no store tile';
     if (h.indexOf('Josiah Dixon') < 0) return 'no listers';
@@ -201,27 +218,20 @@ t('Today has the two jobs, a tile per store, the listers and the notes', functio
     return h.indexOf('Passes You Disagreed With') < 0 || 'the checks count is back';
 });
 
-t('Spot Check is one listing at a time, and Send Back opens the ticks', function () {
+t('the Spot Check is gone: no screen, no handlers', function () {
     fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
     var h = _dmHtml();
-    if (h.indexOf('KanDao Meeting Pro') < 0) return 'the pick is not shown';
-    if (h.indexOf('Confirm Me') >= 0) return 'a confirm item is in the spot check';
-    if (h.indexOf('spAgree(7)') < 0) return 'no Agree';
-    spOpen(7);
-    var f = _dmHtml();
-    if (f.indexOf('The Whole Listing') < 0 || f.indexOf('Send Back To WSP') < 0) return 'Send Back form not drawn';
-    spTick(7, 'missing', true, 'Serial'); spTick(7, 'order', true);
-    var held = _spForm.get(7);
-    var ok = held.missing.has('Serial') && held.order && _dmHtml().indexOf('lr-tick lr-tick-on') >= 0;
-    _spForm.clear(); _lrMode = 'today';
-    return ok || 'ticks not held or not shown';
+    _lrMode = 'today';
+    if (h.indexOf('Reviews Ready For You') < 0) return 'a stale spot mode did not fall back to Today';
+    var gone = ['spOpen', 'spTick', 'spAgree', 'spGrade', 'spPickPhoto', '_spScreenHtml'].filter(function (n) { return typeof window[n] !== 'undefined'; });
+    return !gone.length || 'still defined: ' + gone.join(', ');
 });
 
 t('Confirm Fixes is its own screen', function () {
     fqAs('District Manager'); tdSetup(); _lrMode = 'confirm';
     var h = _dmHtml();
     _lrMode = 'today';
-    if (h.indexOf('Confirm Me') < 0 || h.indexOf('KanDao') >= 0) return 'confirm screen wrong';
+    if (h.indexOf('Confirm Me') < 0) return 'confirm screen wrong';
     return (h.indexOf('cfConfirm(') >= 0 && h.indexOf('cfSendBack(') >= 0) || 'no Confirm / Send Back';
 });
 
@@ -287,70 +297,108 @@ t('the photo viewer steps through the strip it was opened from, greyed at the en
     return arrows === 'none' || 'a single photo still shows arrows';
 });
 
-t('the spot check shows the guide with its pictures, Shopify/Store pills, and Back', function () {
-    fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
-    var it = _spData.stores.WSP.items[0];
-    it.handle = 'kandao';
-    it.guide = [{ label: 'Front', img: 'g1.jpg', cond: null }, { label: 'Everything Included', img: 'g2.jpg', cond: 'Everything Included' }];
+t('full review shows the guide under the photos, with its sheet, pills and Back', function () {
+    fqAs('District Manager'); tdSetup(); frSetup();
     var h = _dmHtml();
-    _lrMode = 'today';
-    if (h.indexOf('pq-gimg') < 0 || h.indexOf('g2.jpg') < 0) return 'no guide pictures';
+    frDone_();
+    if (h.indexOf('The Guide — Tap A Shot That’s Missing') < 0 || h.indexOf('g2.jpg') < 0) return 'no guide pictures';
+    if (h.indexOf("frMissing(true,&quot;Serial&quot;)") < 0) return 'guide shot not tappable';
+    var row = (h.split('lr-guide-row')[1] || '');
+    if ((row.match(/class="lr-ph-zoom"/g) || []).length !== 2 || row.indexOf('openAuditPhotoLightbox(&quot;g2.jpg&quot;') < 0) return 'guide pictures cannot be zoomed on their own';
+    if ((row.match(/class="lr-ph lr-ph-tap/g) || []).length !== 2) return 'guide pictures are not the photo-row buttons';
+    if (row.indexOf('pq-gimg') >= 0) return 'the zoom-cursor guide images are back';
     if (h.indexOf('If Needed') < 0) return 'conditional shot not marked';
+    if (h.indexOf('Small Items guide') < 0) return 'sheet name not in the header';
     if (h.indexOf('ec-pill-shopify') < 0 || h.indexOf('ec-pill-store') < 0) return 'links are not pills';
     return /lr-back-btn[^>]*>[\s\S]*?Back<\/button>/.test(h) || 'the back button does not say Back';
 });
 
-t('Send Back is pictures only: tap a photo to mark it, nothing but photo problems offered', function () {
-    fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
-    _spData.stores.WSP.items[0].photos = [{ thumb: 'p1.jpg', url: 'p1.jpg' }, { thumb: 'p2.jpg', url: 'p2.jpg' }, { thumb: 'p3.jpg', url: 'p3.jpg' }];
-    spOpen(7);
-    var before = _dmHtml();
-    if (before.indexOf('Tap a photo to mark what’s wrong with it') < 0) return 'no tap hint before a photo is picked';
-    if (before.indexOf('spPickPhoto(7, 3)') < 0) return 'photos are not tappable in Send Back mode';
-    spPickPhoto(7, 3);
+t('full review with no guide says so', function () {
+    fqAs('District Manager'); tdSetup(); frSetup({ guide: [] });
     var h = _dmHtml();
-    _lrMode = 'today'; _spForm.clear();
-    if (h.indexOf('<b>Photo 3</b>') < 0) return 'the picked photo is not opened';
-    if (['Angle', 'Framing', 'Dirty Table', 'Wrong Order'].some(function (x) { return h.indexOf('>' + x + '<') < 0; })) return 'a photo pill is missing';
-    if (['Title', 'Category', 'Condition', 'Specs', 'Cosmetic Notes'].some(function (x) { return h.indexOf('>' + x + '<') >= 0; })) return 'a non-photo pill is still offered';
-    if (h.indexOf('Listing Details') >= 0) return 'the listing details panel is back';
-    if (h.indexOf('Passed The Photo Check') < 0) return 'still says Passed All Checks';
-    if (h.indexOf('saves a rule note for Claude') >= 0) return 'the explanation line is back';
-    if (h.indexOf('Did The Checks Get This Right?') < 0) return 'the question is not Title Case';
-    return /class="lr-head-r"><span class="lr-price">/.test(h) || 'price and pills not on the right';
+    frDone_();
+    return h.indexOf('No picture guide matched this listing.') >= 0 || 'no empty-guide line';
+});
+
+t('each listing says what the photo check said', function () {
+    fqAs('District Manager'); tdSetup(); frSetup();
+    var h = _dmHtml();
+    frDone_();
+    if (h.indexOf('Photo Check Passed') < 0) return 'no Passed chip';
+    if (h.indexOf('Photo Check Flagged') < 0) return 'no Flagged chip';
+    return h.indexOf('Not Checked Yet') >= 0 || 'no Not Checked Yet chip';
+});
+
+t('store pills carry the ready count, and Start opens the first store with reviews', function () {
+    fqAs('District Manager'); tdSetup(); frSetup();
+    var h = _dmHtml();
+    if (!/frSetStore\('WSP'\)">WSP <span class="lr-filter-n">3<\/span>/.test(h)) { frDone_(); return 'WSP pill has no count'; }
+    _frStore = 'OVL'; _frList = {};   // stop frOpen from loading
+    var was = window._frLoadList; window._frLoadList = function () {};
+    try { frOpen(); } finally { window._frLoadList = was; }
+    var st = _frStore;
+    frDone_();
+    return st === 'WSP' || 'Start opened ' + st;
+});
+
+t('a missing guide shot and Wrong Order are marked, listed, and sent', function () {
+    fqAs('District Manager'); tdSetup(); frSetup();
+    frMissing(true, 'Serial'); frOrder();
+    var h = _dmHtml();
+    var grow = h.split('lr-guide-row')[1] || '';
+    if (grow.indexOf('lr-gtag lr-gtag-miss') < 0 || grow.indexOf('lr-ph-marked') < 0 || grow.indexOf('frMissing(false,&quot;Serial&quot;)') < 0) return 'Serial not shown as missing on the guide';
+    if (h.indexOf('<b>Missing</b><span>Serial ✕</span>') < 0) return 'missing shot not in Flagged So Far';
+    if (h.indexOf('<b>Wrong Order</b>') < 0 || h.indexOf('lr-tick lr-tick-on') < 0) return 'Wrong Order not ticked / listed';
+    var sent = null, was = window._lrPost;
+    window._lrPost = function (b) { sent = b; return new Promise(function () {}); };
+    try { frSubmit('back'); } finally { window._lrPost = was; }
+    frDone_();
+    if (!sent) return 'nothing posted — a send-back of only a missing shot and the order was refused';
+    if (sent.action !== 'full-review' || sent.result !== 'back') return 'wrong action/result';
+    return (sent.missing.join() === 'Serial' && sent.order === true) || 'missing/order not sent: ' + JSON.stringify(sent);
+});
+
+t('Clear Missed clears this store’s older picks, after asking', function () {
+    fqAs('District Manager'); tdSetup(); frSetup();
+    _frList.items.push({ productId: 'gid://shopify/Product/8', title: 'Old One', price: 50, day: '2026-11-16', missed: true, pq: null, reviewed: null, onList: false });
+    var h = _dmHtml();
+    if (h.indexOf('frClearMissed(false)') < 0 || h.indexOf('Clear 1 Missed') < 0) { frDone_(); return 'no Clear Missed on the list'; }
+    _frList.items[3].reviewed = { result: 'cleared' };
+    var h2 = _dmHtml();
+    frDone_();
+    if (h2.indexOf('Clear 1 Missed') >= 0) return 'a cleared listing still counts as missed';
+    return h2.indexOf('>Cleared</span>') >= 0 || 'a cleared listing is not marked Cleared';
+});
+
+t('a photo taps open to flag and closed again, outlined red, and zooms on its own button', function () {
+    fqAs('District Manager'); tdSetup(); frSetup();
+    var h0 = _dmHtml();
+    if (((h0.split('lr-guide-row')[0]).match(/class="lr-ph-zoom"/g) || []).length !== 2) { frDone_(); return 'not one zoom button per photo'; }
+    if (h0.indexOf('openAuditPhotoLightbox(&quot;b.jpg&quot;, [&quot;a.jpg&quot;,&quot;b.jpg&quot;])') < 0) { frDone_(); return 'zoom does not open the photo in the strip gallery'; }
+    frTapPhoto(2);
+    var h1 = _dmHtml();
+    var open = _frForm.selPhoto;
+    frTapPhoto(2);
+    var closed = _frForm.selPhoto;
+    frDone_();
+    if (open !== 2 || !/lr-ph lr-ph-tap lr-ph-flag"[\s\S]*?frTapPhoto\(2\)/.test(h1)) return 'tapping photo 2 did not open it outlined red';
+    if (h1.indexOf('lr-ph-sel') >= 0) return 'the old black outline is still used';
+    return closed === null || 'a second tap did not close the photo';
+});
+
+t('Looks Good sends no missing shots or order', function () {
+    fqAs('District Manager'); tdSetup(); frSetup();
+    frMissing(true, 'Serial'); frOrder();
+    var sent = null, was = window._lrPost;
+    window._lrPost = function (b) { sent = b; return new Promise(function () {}); };
+    try { frSubmit('good'); } finally { window._lrPost = was; }
+    frDone_();
+    return (sent && sent.result === 'good' && !sent.missing.length && sent.order === false) || 'Looks Good carried ticks: ' + JSON.stringify(sent);
 });
 
 t('an eye-only send-back reads as Check By Eye', function () {
     var said = _fqTicksSaid({ missing: [], order: false, title: false, category: false, fields: [], eye: ['Angle', 'Dirty Table'] });
     return (said.length === 1 && said[0].indexOf('Check By Eye') >= 0 && said[0].indexOf('Dirty Table') >= 0) || 'not said as Check By Eye';
-});
-
-t('marks land on the photo they were made on, each with its own note', function () {
-    fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
-    _spData.stores.WSP.items[0].photos = [{ thumb: 'p1.jpg', url: 'p1.jpg' }, { thumb: 'p2.jpg', url: 'p2.jpg' }, { thumb: 'p3.jpg', url: 'p3.jpg' }, { thumb: 'p4.jpg', url: 'p4.jpg' }];
-    spOpen(7);
-    spPickPhoto(7, 3); spPhotoTag(7, 3, 'Angle'); spPhotoTag(7, 3, 'Dirty Table'); spPhotoNote(7, 3, 'shoot it level');
-    spPickPhoto(7, 4); spPhotoTag(7, 4, 'Dirty Table');
-    var f = _spForm.get(7);
-    var three = f.photos.get(3), four = f.photos.get(4);
-    var h = _dmHtml();
-    _lrMode = 'today'; _spForm.clear();
-    if (!three || !three.tags.has('Angle') || !three.tags.has('Dirty Table') || three.note !== 'shoot it level') return 'photo 3 marks wrong';
-    if (!four || four.tags.size !== 1 || !four.tags.has('Dirty Table') || four.note) return 'photo 4 marks wrong';
-    if (h.indexOf('Marked So Far') < 0 || (h.match(/class="lr-mk/g) || []).length !== 2) return 'Marked So Far list wrong';
-    return (h.match(/lr-ph-badge/g) || []).length === 2 || 'the strip does not badge the two marked photos';
-});
-
-t('a guide picture tapped in Send Back marks that shot missing', function () {
-    fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
-    _spData.stores.WSP.items[0].guide = [{ label: 'Front', img: 'g1.jpg', cond: null }, { label: 'Serial', img: 'g2.jpg', cond: null }];
-    spOpen(7);
-    var h1 = _dmHtml();
-    if (h1.indexOf("spTick(7,'missing',true,&quot;Serial&quot;)") < 0) return 'guide slot not tappable';
-    spTick(7, 'missing', true, 'Serial');
-    var h = _dmHtml();
-    _lrMode = 'today'; _spForm.clear();
-    return (h.indexOf('pq-gph-miss') >= 0 && h.indexOf('lr-mk lr-mk-miss') >= 0) || 'Serial not shown as missing';
 });
 
 t('the store reads each photo on its own line, with the photo', function () {
@@ -361,37 +409,11 @@ t('the store reads each photo on its own line, with the photo', function () {
     return (said[1].indexOf('Photo 4') >= 0 && said[1].indexOf('Angle') < 0) || 'photo 4 line wrong';
 });
 
-t('the photo picked in Send Back shows big and zooms, and the strip has room for its outline', function () {
-    fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
-    _spData.stores.WSP.items[0].photos = [{ thumb: 't1.jpg', url: 'big1.jpg' }, { thumb: 't2.jpg', url: 'big2.jpg' }];
-    spOpen(7); spPickPhoto(7, 2);
-    var h = _dmHtml();
-    _lrMode = 'today'; _spForm.clear();
-    if (h.indexOf('lr-photo-zoom') < 0 || h.indexOf('src="big2.jpg"') < 0) return 'the picked photo is not shown big';
-    if (h.indexOf('openAuditPhotoLightbox(&quot;big2.jpg&quot;') < 0) return 'tapping it does not zoom';
-    return h.indexOf('lr-strip lr-strip-tap') >= 0 || 'the strip has no room for the outline';
-});
-
-t('the spot check names the store and where it is in that store, and goes back to Today when done', function () {
-    fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
-    var items = _spData.stores.WSP.items;
-    items.push({ id: 8, productId: 'gid://shopify/Product/9', sku: 'MO02-9', title: 'Second Pick', price: 99, rank: 2, result: 'pending', photos: [], shots: [], guide: [] });
-    var h = _dmHtml();
-    if (h.indexOf('<b>WSP</b> · 1 Of 2') < 0) return 'store and position not shown';
-    if (h.indexOf('All done') >= 0) return 'an all-done page is still drawn';
-    items.forEach(function (i) { i.result = 'agree'; });
-    var done = _dmHtml();
-    _lrMode = 'today';
-    // The hand-back to Today is a setTimeout (it cannot run inside a render);
-    // what can be checked here is that no all-done page is drawn in its place.
-    return (done.indexOf('lh-clear') < 0 && done.indexOf('status-message') >= 0) || 'an end page was drawn instead of going back';
-});
-
-t('Today greys the Spot Check card when there is nothing left', function () {
+t('Today greys the Full Listing Review card when nothing is ready', function () {
     fqAs('District Manager'); fqSetup([]); tdSetup();
-    _tdData.spotLeft = 0;
+    _tdData.fullLeft = 0; _tdData.stores[0].fullLeft = 0;
     var h = _tdHtml();
-    return (h.indexOf('lr-job lr-job-off') >= 0 && h.indexOf('All Caught Up') >= 0) || 'not greyed';
+    return (h.indexOf('lr-job lr-job-off') >= 0 && h.indexOf('All Caught Up') >= 0 && h.indexOf('Tomorrow’s Top 10 Arrive At 6am.') >= 0) || 'not greyed';
 });
 
 t('the viewer arrows are drawn, not typed, so they sit centred', function () {
@@ -483,17 +505,14 @@ t('a reorder shows the new order, and no Open In Shopify button sits beside the 
     return h.indexOf('Open In Shopify') < 0 || 'Open In Shopify is still there';
 });
 
-t('View Listing sits beside Shopify / Store on the store list, the spot check and Confirm Fixes', function () {
+t('View Listing sits beside Shopify / Store on the store list and Confirm Fixes', function () {
     fqAs('Manager'); fqSetup([fqCard(1, 300, [FQ_TITLE])]);
     var list = _fqHtml(false);
     if (list.indexOf("openListingView('WSP','gid://shopify/Product/1')") < 0) return 'no View Listing on the store list';
     fqAs('District Manager'); tdSetup();
-    _spData.stores.WSP.items[0].handle = 'h'; _spData.shops = { WSP: 'paymore-westport.myshopify.com' };
-    _lrMode = 'spot'; var sp = _dmHtml();
     _cfData.shops = { WSP: 'paymore-westport.myshopify.com' };
     _lrMode = 'confirm'; var cf = _dmHtml();
     _lrMode = 'today';
-    if (sp.indexOf('openListingView(') < 0) return 'no View Listing on the spot check';
     return cf.indexOf('openListingView(') >= 0 || 'no View Listing on Confirm Fixes';
 });
 
@@ -506,7 +525,7 @@ t('the listing description is shown through an allow-list, never raw', function 
 t('Today shows Full Listing Review to the DM, and its screen flags parts', function () {
     fqAs('District Manager'); fqSetup([]); tdSetup();
     var h = _tdHtml();
-    if (h.indexOf('Review Any Listing') < 0 || h.indexOf('frOpen()') < 0) return 'no Full Listing Review job';
+    if (h.indexOf('Reviews Ready For You') < 0 || h.indexOf('frOpen()') < 0) return 'no Full Listing Review job';
     _frStore = 'LEE'; _frList = { items: [{ productId: 'gid://shopify/Product/5', sku: 'MO01-5', title: 'Lenovo Flex 3', price: 139.99, createdAt: '2026-11-18T12:00:00Z', lister: 'Colin Hamilton', thumb: null, reviewed: null, onList: false }] };
     _frSel = 'gid://shopify/Product/5'; _frReset();
     _frListing = { store: 'LEE', productId: 'gid://shopify/Product/5', title: 'Lenovo Flex 3', sku: 'MO01-5', price: 139.99, shop: 'paymore-lees-summit.myshopify.com', handle: 'h',
@@ -667,4 +686,22 @@ t('Just Mine shows only my listings and my send-backs, and the counts follow', f
         fqMine(false); _fqFilter = 'all'; _lrMode = 'today';
         if (was === null) sessionStorage.removeItem('speeksUserName'); else sessionStorage.setItem('speeksUserName', was);
     }
+});
+
+// Confirm Fixes shows the picture guide under the photos (Ethan, 2026-11-30).
+t('confirm fixes shows the guide to compare against', function () {
+    const was = _cfData;
+    try {
+        _cfData = { shops: {}, items: [{ store: 'LEE', productId: 'gid://shopify/Product/9', sku: 'MO01-9', title: 'Guide Me',
+            photos: [], sheet: 'RAM', ticks: { missing: ['Label'] },
+            guide: [{ label: 'Front', img: 'https://x/f.jpg', cond: null }, { label: 'Label', img: null, cond: 'has a label' }] }] };
+        const h = _cfScreenHtml();
+        if (!h.includes('What The Guide Shows')) return 'no guide heading';
+        if (!h.includes('pq-guide') || !h.includes('https://x/f.jpg')) return 'guide strip not rendered';
+        if (!h.includes('RAM guide')) return 'sheet name not in meta';
+        if (h.includes('pq-tag-miss')) return 'fixed shot still tagged Missing';
+        _cfData.items[0].guide = [];
+        if (!_cfScreenHtml().includes('No picture guide matched')) return 'no fallback when guide is empty';
+        return true;
+    } finally { _cfData = was; }
 });
