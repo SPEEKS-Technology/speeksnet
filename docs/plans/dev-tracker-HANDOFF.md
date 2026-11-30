@@ -367,6 +367,8 @@ Three mockup rounds in `prototypes/dev-pipeline-mock.html`; the third is the one
 2. Apply 0214.
 3. Deploy `idea-submit` (after 0214: it writes `tool`), `dev-mcp`, `dev-tickets`, `github-webhook` and `github-import`. **Found 2026-11-30:** the live `dev-tickets` / `github-webhook` / `dev-mcp` were from 2026-11-25 19:35 — before 4b — so 4b's server side (`dev_prerelease_prs` tracking, "Write the note", no priority in the connector) never went live. This deploy carries it.
 3b. Nick: the GitHub App's **Issues** permission to Read and write (for Delete), and accept it on the installation.
+
+**Done 2026-11-30:** 0214 applied (the database's max was 0213; 0212 is `m365_mail_buckets`, on no branch). Deployed `idea-submit` v14, `dev-tickets` v13, `dev-mcp` v3, `github-webhook` v12 — the live `github-webhook` source diffed identical to the repo; the other three answered live (no-PIN refusals; `dev-mcp` lists `already_merged` and no priority). Issues: write switched on by Nick. **`github-import` is NOT redeployed** — its change (skip deleted tickets' issue numbers) matters only when the import is re-run; deploy it before the Q6 close-out re-run. Pre-release's `0211_listing_review_clean_start.sql` is not in the database — not this branch's; flag it to its owner.
 4. Merge `pre-release` into the branch again if it moved, re-run the suites, push, mark PR #580 ready, merge on Nick's say-so.
 
 **After it's live:** tell Ethan his Tool picker moved into the ticket form; the GitHub Issues close-out (Q6, ask first); then Go live.
