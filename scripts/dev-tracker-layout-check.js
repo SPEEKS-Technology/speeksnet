@@ -179,7 +179,7 @@ t('layout @' + W + ': the ticket panel (long title, links, checks, comment) stay
     Dev.closePanel();
     return !bad.length || bad.slice(0, 3).join('; ');
 });
-t('layout @' + W + ': the move menu and the live menu open inside the window', function () {
+t('layout @' + W + ': the move menu opens inside the window, and the Release history panel fits', function () {
     stage();
     var inside = function () {
         var pop = document.querySelector('.dv-pop');
@@ -191,9 +191,16 @@ t('layout @' + W + ': the move menu and the live menu open inside the window', f
     Dev.moveMenu(Dev.idx.byId.get(573), document.querySelector('.dv-card[data-id="573"] .dv-more'));
     var a = inside();
     if (a !== true) return 'move: ' + a;
-    Dev.liveMenu(document.getElementById('dvLivePill'));
-    var b = inside();
-    return b === true || 'live: ' + b;
+    Dev.S.histOpen = null;
+    Dev.openHistory();
+    document.querySelectorAll('.dv-hrel-h').forEach(function (h, i) { if (i) h.click(); });
+    var p = document.querySelector('.dv-panel.dv-history');
+    if (!p) return 'no history panel';
+    var r = p.getBoundingClientRect();
+    var bad = spills(p);
+    Dev.closePanel();
+    if (r.right > VW() + 1 || r.left < -1) return 'history panel at ' + Math.round(r.left) + '–' + Math.round(r.right);
+    return !bad.length || 'history: ' + bad.slice(0, 3).join('; ');
 });
 t('layout @' + W + ': the new-ticket and new-branch forms fit', function () {
     stage();

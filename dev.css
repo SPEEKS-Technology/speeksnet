@@ -184,6 +184,7 @@ kbd {
   display: flex; flex-direction: column; min-height: 0; animation: dv-slide .18s var(--ease);
 }
 @keyframes dv-slide { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+.dv-panel.dv-stay { animation: none; }   /* a redraw, not an opening (2026-11-30) */
 .dv-panel-top { height: 46px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line); }
 .dv-panel-id { color: var(--text-3); font-size: 12px; display: flex; align-items: center; gap: 8px; }
 .dv-panel-id b { color: var(--text-2); font-weight: 600; }
@@ -517,18 +518,20 @@ kbd {
 a.dv-opt { text-decoration: none; }
 .dv-opt:hover { background: var(--bg-active); }
 .dv-opt.danger { color: #ff8b82; }
-.dv-rel { padding: 8px 9px; }
-.dv-rel + .dv-rel { border-top: 1px solid var(--line); }
-.dv-rel-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.dv-rel-v { font: 600 12.5px var(--mono); white-space: nowrap; }
-.dv-rel-n { color: var(--text-2); font-size: 12px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dv-rel-d { color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
-.dv-rel ul { margin: 6px 0 2px; padding: 0; list-style: none; }
-.dv-rel li { font-size: 12px; color: var(--text-2); }
-.dv-rel li button { display: flex; gap: 8px; width: 100%; padding: 3px 4px; border: 0; border-radius: 5px; background: transparent; text-align: left; min-width: 0; }
-.dv-rel li button:hover { background: var(--bg-active); }
-.dv-rel li button span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dv-rel li.dv-muted { padding: 3px 4px; }
+/* RELEASE HISTORY (2026-11-30) — the Live pill opens every update that's gone
+   live, with its patch notes, in the side panel (it was a six-line dropdown).
+   Reuses the next update's note styles (.dv-nsums, .dv-nsec, .dv-note). */
+.dv-hrel { border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px 10px; margin-bottom: 10px; background: var(--bg-raise); }
+.dv-hrel-h { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 8px 0 6px; border: 0; background: transparent; color: var(--text); text-align: left; }
+.dv-hrel-h > .dv-ico { width: 13px; height: 13px; color: var(--text-3); transform: rotate(-90deg); transition: transform .15s; flex: none; }
+.dv-hrel.open .dv-hrel-h > .dv-ico { transform: none; }
+.dv-hrel-v { font: 600 13px var(--mono); white-space: nowrap; }
+.dv-hrel-live { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--accent); white-space: nowrap; }
+.dv-hrel-n { color: var(--text-2); font-size: 12.5px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv-hrel-d { color: var(--text-3); font-size: 11.5px; white-space: nowrap; flex: none; }
+.dv-hrel-b { margin-top: 8px; }
+.dv-hrel-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11.5px; }
+.dv-hrel-foot .dv-mono { overflow-wrap: anywhere; }
 
 /* forms in modals */
 .dv-new-hint { font-size: 11.5px; color: var(--text-3); margin: -2px 0 6px; }
@@ -581,6 +584,15 @@ body.dv-resizing * { cursor: col-resize !important; }
 .dv-rail > .dv-ico { width: 16px; height: 16px; }
 .dv-rail .dv-new { padding: 0 5px; }
 .dv-rail-t { writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 600; font-size: 12px; letter-spacing: .04em; color: var(--text-2); }
+/* New Ticket lives with the Backlog (2026-11-30); on the rail it's a + above. */
+.dv-rail-new { margin: 10px auto 0; background: var(--accent-soft); color: var(--accent); }
+.dv-rail-new + .dv-rail { height: calc(100% - 38px); }
+.dv-row-h > #dvNewBtn { flex: none; }
+/* Delete (replaced Won't do, 2026-11-30): red only on hover, so it doesn't shout. */
+.dv-danger-btn:hover { background: var(--danger-soft); color: #ff8b82; }
+/* Who sent a Submit a Ticket ticket, so a dev can ask them (2026-11-30). */
+.dv-card-from { margin-top: 4px; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dv-card-from b { font-weight: 600; color: var(--text-2); }
 
 /* the patch notes, drawn the way they read */
 .dv-notes-h .dv-icon-btn { width: 24px; height: 24px; }
@@ -639,8 +651,11 @@ body.dv-resizing * { cursor: col-resize !important; }
   .dv-resize { display: none; }
   .dv-blc .dv-backlog { max-height: none; }
   .dv-rail { flex-direction: row; height: 44px; padding: 0 16px; }
+  .dv-blc .dv-backlog { flex-direction: row; align-items: center; }
+  .dv-rail-new { margin: 0 0 0 10px; flex: none; }
+  .dv-rail-new + .dv-rail { height: 44px; flex: 1; min-width: 0; }
   .dv-rail-t { writing-mode: horizontal-tb; transform: none; }
-  .dv-brand-name small, .dv-back span, #dvNewBtn span, .dv-search kbd { display: none; }
+  .dv-brand-name small, .dv-back span, .dv-search kbd { display: none; }
   .dv-search { flex: 1 1 120px; width: auto; }
   .dv-livepill > span:not(.dv-ldot) { display: none; }
 }

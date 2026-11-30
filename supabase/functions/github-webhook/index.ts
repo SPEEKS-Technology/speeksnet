@@ -19,6 +19,9 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //                                          never main / pre-release
 //       link_branch {name, ticket_id}      Phase 5: a branch with no SN in its name
 //       mark_branch {name, release}        Phase 5: "this is an update branch"
+//       delete_ticket {id}                 2026-11-30: delete an unshipped ticket
+//                                          for good, and its GitHub issue (see
+//                                          deleteTicket; needs Issues: write)
 //
 // PHASE 5 WRITES (D7: mechanical steps only). Creating and deleting a branch are
 // the first things SPEEKSNET does TO GitHub; they need the App's Contents
@@ -702,6 +705,72 @@ async function logWrite(sb: Sb, who: { name: string; id: string }, event: string
   await sb.from("github_sync_log").insert({ kind: "write", event, ok, detail, actor_name: who.name, actor_id: who.id });
 }
 
+// ---- Delete a ticket (Nick, 2026-11-30) -------------------------------------
+// "I need an ability to delete a ticket and have it delete it on github too."
+// Nick's calls: GONE FOR GOOD here (the ticket, its comments, history, links
+// and attachments — 0188's foreign keys cascade), its GitHub issue PERMANENTLY
+// deleted too, and only for a ticket that hasn't shipped: one On pre-release
+// or live is in the patch notes and the release history, so it stays. It
+// REPLACES Won't do in the suite (a Won't do ticket can be deleted as well).
+//
+// GitHub has no REST call that deletes an issue; it's the GraphQL deleteIssue
+// mutation, and the App needs Issues: Read and write (it had Read for the
+// import). If GitHub refuses, the ticket is still deleted here and the answer
+// says why (Nick's call) — and github-import skips any issue number logged
+// here, so a re-run of the import can't bring the ticket back.
+//
+// The record of it is the github_sync_log 'write' row: who, when, the number,
+// the title, and what GitHub said. Not through Claude (dev-mcp can't delete).
+const SHIPPED = ["on_prerelease", "done"];
+async function ghGraphql(query: string, variables: Record<string, unknown>): Promise<{ ok: boolean; data: any; error: string | null }> {
+  const token = await appToken();
+  const r = await fetch(`${GH}/graphql`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": UA, "Content-Type": "application/json" },
+    body: JSON.stringify({ query, variables }),
+  });
+  const j = await r.json().catch(() => ({}));
+  const err = (j.errors || []).map((e: any) => e.message).join("; ") || (r.ok ? null : `HTTP ${r.status}: ${String(j.message || "").slice(0, 160)}`);
+  return { ok: r.ok && !err, data: j.data || null, error: err };
+}
+async function deleteIssue(n: number): Promise<{ result: "deleted" | "not_found" | "refused"; message?: string }> {
+  const [owner, name] = REPO.split("/");
+  const q = await ghGraphql(`query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){id}}}`, { o: owner, r: name, n });
+  const id = q.data?.repository?.issue?.id;
+  // Already gone (or it was never an issue): nothing left to delete there.
+  if (!id) return q.error && !/Could not resolve to an Issue/i.test(q.error) ? { result: "refused", message: q.error } : { result: "not_found" };
+  const m = await ghGraphql(`mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}`, { id });
+  if (m.ok) return { result: "deleted" };
+  const msg = /not accessible by integration|resource not accessible/i.test(String(m.error))
+    ? "the GitHub App can't delete issues yet — switch its Issues permission to Read and write (GitHub → the speeksnet App → Permissions & events) and accept the update"
+    : String(m.error || "unknown error").slice(0, 200);
+  return { result: "refused", message: msg };
+}
+async function deleteTicket(sb: Sb, who: { name: string; id: string }, b: any): Promise<any> {
+  const id = Number(b.id);
+  if (!Number.isInteger(id)) return { success: false, error: "Which ticket?" };
+  const { data: t } = await sb.from("dev_tickets").select("id, title, status, github_number, attachments").eq("id", id).maybeSingle();
+  if (!t) return { success: false, status: 404, error: `SN-${id} is already gone.` };
+  if (SHIPPED.includes(String(t.status))) {
+    return { success: false, status: 409, error: `SN-${id} is ${t.status === "done" ? "live" : "merged into the next update"} — it's part of the release history, so it can't be deleted.` };
+  }
+  // The ticket first, race-safe on not having shipped in the meantime: a
+  // GitHub delete for a ticket we then fail to delete would be the worse half.
+  const { data: gone, error } = await sb.from("dev_tickets").delete().eq("id", id).not("status", "in", `(${SHIPPED.join(",")})`).select("id");
+  if (error) return { success: false, status: 500, error: error.message };
+  if (!(gone || []).length) return { success: false, status: 409, error: `SN-${id} just moved on — reload.` };
+  // Its attachments (0191), best-effort: the ticket is what had to go.
+  const paths = (Array.isArray(t.attachments) ? t.attachments : []).map((a: any) => String(a?.path || "")).filter(Boolean);
+  if (paths.length) await sb.storage.from("idea-attachments").remove(paths).catch(() => null);
+  let github: { result: string; message?: string; issue?: number } = { result: "none" };
+  if (t.github_number) {
+    try { github = { ...(await deleteIssue(Number(t.github_number))), issue: Number(t.github_number) }; }
+    catch (e) { github = { result: "refused", message: (e as Error).message, issue: Number(t.github_number) }; }
+  }
+  await logWrite(sb, who, "delete_ticket", true, { ticket: id, title: t.title, status: t.status, github_number: t.github_number || null, github });
+  return { success: true, deleted: id, github };
+}
+
 async function branchAction(sb: Sb, who: { name: string; id: string }, action: string, b: any): Promise<any> {
   const run = new Run(sb, true);
   run.actor = who;
@@ -906,9 +975,9 @@ Deno.serve(async (req: Request) => {
     const r = await runReconcile(sb, who, days);
     return json({ success: r.ok, ...r });
   }
-  if (!["start_work", "start_branch", "delete_branch", "link_branch", "mark_branch"].includes(action)) return json({ success: false, error: "Unknown action" }, 400);
+  if (!["start_work", "start_branch", "delete_branch", "link_branch", "mark_branch", "delete_ticket"].includes(action)) return json({ success: false, error: "Unknown action" }, 400);
   try {
-    const r = await branchAction(sb, who, action, b);
+    const r = action === "delete_ticket" ? await deleteTicket(sb, who, b) : await branchAction(sb, who, action, b);
     if (r.success) await broadcastChange();
     return json(r, r.success ? 200 : (r.status || 400));
   } catch (e) {

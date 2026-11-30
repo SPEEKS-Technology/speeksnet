@@ -211,6 +211,12 @@ Deno.serve(async (req: Request) => {
       return p ? { id: p.user_id, name: p.name, mapped: true } : { id: null, name: login, mapped: false };
     };
     const haveTicket = new Set((haveT || []).map((r: any) => Number(r.id)));
+    // A ticket DELETED in the suite (github-webhook delete_ticket, 2026-11-30)
+    // is left out of the plan entirely: if GitHub refused to delete its issue,
+    // a re-run must not bring it back — nor backfill history (or comments) for
+    // an id that no longer exists, which is what counting it as "here" would do.
+    const { data: deleted } = await sb.from("github_sync_log").select("detail").eq("kind", "write").eq("event", "delete_ticket");
+    const wasDeleted = new Set((deleted || []).map((d: any) => Number(d.detail?.github_number)).filter(Boolean));
     const haveHistory = new Set((haveE || []).map((r: any) => Number(r.ticket_id)));
     const haveComment = new Set((haveC || []).map((r: any) => Number(r.github_comment_id)));
 
@@ -270,7 +276,7 @@ Deno.serve(async (req: Request) => {
 
     // ---- tickets ----
     const msByNumber = new Map(milestones.map((m: any) => [m.number, m]));
-    const plan = issues.map((i: any) => {
+    const plan = issues.filter((i: any) => !wasDeleted.has(Number(i.number))).map((i: any) => {
       const labels = (i.labels || []).map((l: any) => lc(typeof l === "string" ? l : l.name));
       const type = (LABEL_TYPE.find(([l]) => labels.includes(l)) || [null, NO_LABEL_TYPE])[1];
       const ms: any = i.milestone ? msByNumber.get(i.milestone.number) || i.milestone : null;

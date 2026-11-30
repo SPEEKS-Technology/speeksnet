@@ -94,6 +94,9 @@ const S = {
     data: null,          // the dev-tickets GET
     query: '',
     openId: null,        // the ticket in the side panel
+    history: false,      // the Release history in the side panel (the Live pill)
+    histBack: false,     // the open ticket came from the history — Esc goes back to it
+    histOpen: null,      // Set of expanded release ids (null = just the newest)
     editingDesc: false,
     editingComment: null,
     landed: new Set(),   // ticket ids to flash once (just moved)
@@ -367,7 +370,6 @@ function renderShell() {
             <div class="dv-grow"></div>
             <button class="dv-livepill" id="dvLivePill" data-act="live-menu" title="What's on speeksnet.com"></button>
             <label class="dv-search">${ICON.search}<input id="dvSearch" type="search" placeholder="Search tickets" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
-            <button class="dv-btn dv-btn-primary" data-act="new" id="dvNewBtn">${ICON.plus}<span>New Ticket</span></button>
             <button class="dv-icon-btn" data-act="keys" title="Keyboard shortcuts (?)">${ICON.keyboard}</button>
             <a class="dv-back" href="index.html" title="Back to SPEEKSNET">${ICON.back}<span>SPEEKSNET</span></a>
             <span class="dv-live" id="dvLive" title="Changes appear without reloading"><i></i></span>
@@ -381,7 +383,7 @@ function renderShell() {
         <div id="dvPanelHost"></div>`;
     const search = $('#dvSearch');
     search.value = S.query;
-    search.addEventListener('input', () => { S.query = search.value; renderBoard(); });
+    search.addEventListener('input', () => { S.query = search.value; renderBoard(); if (S.history) renderPanel(); });
     search.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') { search.value = ''; S.query = ''; renderBoard(); search.blur(); e.stopPropagation(); }
         if (e.key === 'Enter') {
@@ -449,6 +451,7 @@ function cardHtml(t, onBranch) {
                 ${comments ? `<span class="dv-card-n" title="${plural(comments, 'comment')}">${comments}</span>` : ''}
                 ${(t.attachments || []).length ? `<span class="dv-card-n" title="Attachments">${ICON.file}</span>` : ''}
             </div>
+            ${t.source === 'idea' && t.reporter_name ? `<div class="dv-card-from" title="Sent from Submit a Ticket — ask them if anything's unclear">from <b>${esc(t.reporter_name)}</b>${t.reporter_store ? ` · ${esc(t.reporter_store)}` : ''}</div>` : ''}
         </div>
         <div class="dv-card-side">${avatar(t.assignee_name)}${w ? `<button class="dv-more" data-more="${id}" title="Move" aria-label="Move SN-${id}">${ICON.more}</button>` : ''}</div>
     </div>`;
@@ -467,13 +470,15 @@ function renderBacklog() {
     const gone = q ? tickets().filter((t) => !isOpen(t) && matchesQuery(t, q)).sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 12) : [];
     // Collapsed: a slim rail that still takes a dropped card (back to the Backlog).
     if (layout.collapsed) {
-        host.innerHTML = `<button class="dv-rail dv-drop" data-zone="backlog" data-act="bl-expand" title="Show the Backlog ( [ )">
+        // New Ticket stays with the Backlog, where the ticket lands (Nick,
+        // 2026-11-30) — on the rail too, as a + above it.
+        host.innerHTML = `${canWrite() ? `<button class="dv-icon-btn dv-rail-new" data-act="new" id="dvNewBtn" title="New ticket (C)" aria-label="New ticket">${ICON.plus}</button>` : ''}<button class="dv-rail dv-drop" data-zone="backlog" data-act="bl-expand" title="Show the Backlog ( [ )">
             ${ICON.expand}<span class="dv-count">${all.length}</span>${fresh.length ? `<span class="dv-new">${fresh.length} new</span>` : ''}<span class="dv-rail-t">Backlog</span></button>`;
         return;
     }
     host.innerHTML = `
         <div class="dv-resize" data-resize="backlog" title="Drag to resize · double-click to reset" aria-hidden="true"></div>
-        <div class="dv-col-h"><div class="dv-stagek">Waiting<button class="dv-icon-btn dv-push dv-collapse" data-act="bl-collapse" title="Hide the Backlog ( [ )" aria-label="Hide the Backlog">${ICON.collapse}</button></div><div class="dv-row-h"><h2>Backlog</h2><span class="dv-count">${all.length}</span></div><p>Drag a ticket onto a branch to start it</p></div>
+        <div class="dv-col-h"><div class="dv-stagek">Waiting<button class="dv-icon-btn dv-push dv-collapse" data-act="bl-collapse" title="Hide the Backlog ( [ )" aria-label="Hide the Backlog">${ICON.collapse}</button></div><div class="dv-row-h"><h2>Backlog</h2><span class="dv-count">${all.length}</span>${canWrite() ? `<button class="dv-btn dv-btn-primary dv-btn-sm dv-push" data-act="new" id="dvNewBtn" title="New ticket (C)">${ICON.plus}<span>New Ticket</span></button>` : ''}</div><p>Drag a ticket onto a branch to start it</p></div>
         <div class="dv-col-b dv-drop" data-zone="backlog" data-scroll="backlog">
             ${fresh.length ? `<div class="dv-grp"><div class="dv-grp-h"><span class="dv-new">${fresh.length} new</span>From Submit a Ticket</div>${fresh.map((t) => cardHtml(t)).join('')}</div>` : ''}
             <div class="dv-grp"><div class="dv-grp-h">Ideas and requests<span class="dv-ct">${rest.length}</span></div>
@@ -604,6 +609,9 @@ function renderPre() {
 function open(id) {
     const t = ticket(id);
     if (!t) return;
+    // Opened from the Release history: the ticket takes the panel, and Esc (or
+    // its back link) returns to the history where it was.
+    if (S.history) { S.history = false; S.histBack = true; }
     if (S.openId !== Number(id)) { S.editingDesc = false; S.editingComment = null; }
     S.openId = Number(id);
     $$('.dv-card.open').forEach((c) => c.classList.remove('open'));
@@ -613,11 +621,83 @@ function open(id) {
     syncHash();
 }
 function closePanel() {
+    if (S.history) { S.history = false; renderPanel(); return; }
     if (S.openId == null) return;
     S.openId = null; S.editingDesc = false;
+    // Back to the history it was opened from, rather than shut.
+    if (S.histBack) { S.histBack = false; S.history = true; }
     $$('.dv-card.open').forEach((c) => c.classList.remove('open'));
     renderPanel();
     syncHash();
+}
+// The Live pill: every update that's gone live, with its patch notes — in the
+// side panel, not a dropdown (Nick, 2026-11-30: "a more extended option maybe
+// on the right panel where you can see patch notes of previous [updates]").
+function openHistory() {
+    closePop();
+    if (S.history) return closePanel();
+    S.openId = null; S.histBack = false; S.editingDesc = false;
+    $$('.dv-card.open').forEach((c) => c.classList.remove('open'));
+    S.history = true;
+    renderPanel();
+    syncHash();
+}
+function toggleRelease(id) {
+    const rels = liveReleases();
+    if (!S.histOpen) S.histOpen = new Set(rels.length ? [Number(rels[0].id)] : []);
+    const n = Number(id);
+    if (S.histOpen.has(n)) S.histOpen.delete(n); else S.histOpen.add(n);
+    renderPanel();
+}
+// One update's notes as text — the same shape as the next update's copy.
+function releaseText(r) {
+    const name = r._name || (r.title && r.title !== r.version ? r.title : '');
+    const lines = [`What's new in ${r.version || name || 'this update'}${name && r.version ? ` — ${name}` : ''}`, ''];
+    for (const g of noteGroups(shippedIn(r.id))) { lines.push(g.label); g.list.forEach((t) => lines.push(`- ${t.title}`)); lines.push(''); }
+    return lines.join('\n').trim();
+}
+function historyHtml() {
+    const rels = liveReleases();
+    if (!S.histOpen) S.histOpen = new Set(rels.length ? [Number(rels[0].id)] : []);
+    const q = S.query.trim();
+    const body = rels.map((r, i) => {
+        const shipped = shippedIn(r.id);
+        const list = q ? shipped.filter((t) => matchesQuery(t, q)) : shipped;
+        if (q && !list.length) return '';
+        const name = r._name || (r.title && r.title !== r.version ? r.title : '');
+        const isOpen = q ? true : S.histOpen.has(Number(r.id));
+        const groups = noteGroups(list);
+        const branches = Array.from(new Set(list.map((t) => t.branch).filter(Boolean)));
+        return `<section class="dv-hrel${isOpen ? ' open' : ''}">
+            <button class="dv-hrel-h" data-act="rel-toggle" data-rel="${r.id}" aria-expanded="${isOpen}">
+                ${ICON.chev}
+                <span class="dv-hrel-v">${esc(r.version || '—')}</span>
+                ${i === 0 ? '<span class="dv-hrel-live"><span class="dv-ldot"></span>Live</span>' : ''}
+                <span class="dv-hrel-n">${esc(name)}</span>
+                <span class="dv-hrel-d" title="${esc(fullDate(r.published_at))}">${esc(shortDate(r.published_at))}</span>
+            </button>
+            <div class="dv-nsums">${groups.length ? groups.map((g) => `<span style="--c:${g.color}"><i></i>${g.list.length} ${esc(g.label.toLowerCase())}</span>`).join('') : '<span class="dv-muted">No tickets recorded for this update</span>'}</div>
+            ${isOpen && groups.length ? `<div class="dv-hrel-b">
+                ${groups.map((g) => `<section class="dv-nsec" style="--c:${g.color}"><h4><i>${g.icon}</i>${esc(g.label)}</h4>
+                    ${g.list.map((t) => `<div class="dv-note" data-open="${t.id}" role="button" tabindex="0"><span class="dv-note-dot"></span>
+                        <span class="dv-note-t">${esc(t.title)}<span class="dv-via">SN-${t.id}${t.branch ? ` · ${esc(t.branch)}` : ''}</span></span></div>`).join('')}</section>`).join('')}
+                <div class="dv-hrel-foot">
+                    ${branches.length ? `<span class="dv-muted">${plural(branches.length, 'branch', 'branches')}: <span class="dv-mono">${branches.map(esc).join(', ')}</span></span>` : ''}
+                    <button class="dv-btn dv-btn-sm dv-push" data-act="rel-copy" data-rel="${r.id}">${ICON.copy}Copy notes</button>
+                </div>
+            </div>` : ''}
+        </section>`;
+    }).join('');
+    return `<aside class="dv-panel dv-history" aria-label="Release history">
+        <div class="dv-panel-top">
+            <span class="dv-panel-id"><b>Release history</b><span>· ${plural(rels.length, 'update')} live</span></span>
+            <button class="dv-icon-btn dv-push" data-act="close" title="Close (Esc)">${ICON.x}</button>
+        </div>
+        <div class="dv-panel-body">
+            ${q ? `<div class="dv-muted" style="margin-bottom:10px">Showing updates with tickets matching “${esc(q)}”</div>` : ''}
+            ${body || `<div class="dv-emptybox">${q ? 'No shipped tickets match' : 'Nothing has gone live yet.'}</div>`}
+        </div>
+    </aside>`;
 }
 function eventText(e) {
     const st = (k) => `<b>${esc((STATUS[k] || { label: k }).label)}</b>`;
@@ -713,6 +793,19 @@ function renderPanel() {
     const host = $('#dvPanelHost');
     if (!host) return;
     const t = S.openId != null ? ticket(S.openId) : null;
+    // Slide in only when the panel OPENS. A redraw of one already showing (a
+    // comment sent, an update expanded) used to replay the slide and flicker;
+    // .dv-stay switches the animation off, and the scroll stays where it was.
+    const had = host.querySelector('.dv-panel');
+    const kept = had && had.getAttribute('aria-label');
+    const scroll = had ? ($('.dv-panel-body', had) || {}).scrollTop || 0 : 0;
+    const settle = () => {
+        const p = host.querySelector('.dv-panel');
+        if (!p || !had) return;
+        p.classList.add('dv-stay');
+        if (p.getAttribute('aria-label') === kept) { const b = $('.dv-panel-body', p); if (b) b.scrollTop = scroll; }
+    };
+    if (!t && S.history) { host.innerHTML = historyHtml(); settle(); return; }
     if (!t) { host.innerHTML = ''; if (S.openId != null) S.openId = null; return; }
     const w = canWrite();
     const st = stageOf(t);
@@ -726,9 +819,11 @@ function renderPanel() {
         : `<div class="dv-desc${t.description ? '' : ' placeholder'}${w ? ' dv-editable' : ''}" ${w ? 'data-act="desc-edit" title="Click to edit"' : ''}>${t.description ? esc(t.description) : (w ? 'Add a description…' : 'No description.')}</div>`;
     host.innerHTML = `<aside class="dv-panel" aria-label="SN-${t.id}">
         <div class="dv-panel-top">
+            ${S.histBack ? `<button class="dv-btn dv-btn-ghost dv-btn-sm" data-act="hist-back" title="Back to the Release history (Esc)">${ICON.back}History</button>` : ''}
             <span class="dv-panel-id"><b>SN-${t.id}</b>${t.github_number ? `<span>· was #${t.github_number}</span>` : ''}${t.source === 'idea' ? '<span>· from Submit a Ticket</span>' : ''}</span>
             <button class="dv-icon-btn dv-push" data-act="copy-link" title="Copy a link to this ticket">${ICON.link}</button>
             ${t.github_number ? `<a class="dv-icon-btn" href="${REPO_URL}/issues/${t.github_number}" target="_blank" rel="noopener" title="The old GitHub issue">${ICON.external}</a>` : ''}
+            ${canDelete(t) ? `<button class="dv-icon-btn dv-danger-btn" data-act="delete" title="Delete this ticket${t.github_number ? ' and its GitHub issue' : ''}">${ICON.trash}</button>` : ''}
             <button class="dv-icon-btn" data-act="close" title="Close (Esc)">${ICON.x}</button>
         </div>
         <div class="dv-panel-body">
@@ -753,6 +848,7 @@ function renderPanel() {
             ${activityHtml(t)}
         </div>
     </aside>`;
+    settle();
     const title = $('#dvTitle');
     if (title && w) {
         title.addEventListener('keydown', (e) => {
@@ -1103,11 +1199,19 @@ function saveNextTitle(now) {
     if (now) go(); else titleTimer = setTimeout(go, 700);
 }
 
-// The move menu: a branch, back to the Backlog, or Won't do.
+// The move menu: a branch, back to the Backlog, or Delete.
+// DELETE REPLACED WON'T DO (Nick, 2026-11-30: "This will replace the Won't do
+// action"). A ticket that isn't going to be done is deleted — for good, its
+// GitHub issue too — rather than parked. Tickets already marked Won't do (the
+// GitHub import brought some) still read as Won't do, and can be deleted or
+// brought back to the Backlog.
 function moveMenu(t, anchor) {
     if (!canWrite() || !t) return;
     if (t.status === 'wont_do') {
-        return picker(anchor, { items: [{ value: 'backlog', label: 'Back to the Backlog', html: ICON.inbox }], onPick: () => setStatus(t, 'backlog', null, `SN-${t.id} → Backlog`) });
+        return picker(anchor, {
+            items: [{ value: 'backlog', label: 'Back to the Backlog', html: ICON.inbox }, { value: 'delete', label: 'Delete…', html: ICON.trash, section: 'Or' }],
+            onPick: (v) => v === 'delete' ? deleteTicket(t) : setStatus(t, 'backlog', null, `SN-${t.id} → Backlog`),
+        });
     }
     if (!isOpen(t)) return;
     const items = lanes().filter((b) => b.name !== t.branch && !b.unknown)
@@ -1115,17 +1219,45 @@ function moveMenu(t, anchor) {
     items.push({ value: 'new', label: 'A new branch…', html: ICON.plus, section: 'Work on a branch' });
     if (t.branch) items.push({ value: 'backlog', label: 'Back to the Backlog', html: ICON.inbox, section: 'Or' });
     if (t.status === 'triage') items.push({ value: 'accept', label: 'Keep it in the Backlog (seen)', html: ICON.inbox, section: 'Or' });
-    items.push({ value: 'wont', label: "Won't do…", html: stIcon('wont_do'), section: 'Or' });
+    items.push({ value: 'delete', label: 'Delete…', html: ICON.trash, section: 'Or' });
     picker(anchor, {
         items, placeholder: 'Move to…',
         onPick: (v) => {
             if (v === 'new') return newBranch([t.id]);
             if (v === 'backlog') return moveTicket(t, null);
             if (v === 'accept') return setStatus(t, 'backlog', null, `SN-${t.id} kept in the Backlog`);
-            if (v === 'wont') return wontDo(t, anchor);
+            if (v === 'delete') return deleteTicket(t);
             if (v.startsWith('b:')) return moveTicket(t, v.slice(2));
         },
     });
+}
+// Deletable = not shipped: on pre-release or live it's in the patch notes and
+// the release history, so it stays (Nick's call). The server checks again.
+const canDelete = (t) => !!t && canWrite() && !['on_prerelease', 'done'].includes(t.status);
+// Not optimistic: a delete is confirmed, then waits for the server — there's no
+// putting a ticket back if it said no after the card had already vanished.
+async function deleteTicket(t) {
+    if (!canDelete(t)) return;
+    const gh = t.github_number
+        ? ` Its GitHub issue <b>#${esc(String(t.github_number))}</b> is deleted too.`
+        : '';
+    const yes = await confirmDialog({
+        title: `Delete SN-${t.id}?`,
+        body: `<b>${esc(t.title)}</b> is deleted for good, with its comments, history and attachments.${gh} This can't be undone.`,
+        ok: 'Delete ticket', danger: true,
+    });
+    if (!yes) return;
+    try {
+        const r = await ghPost({ action: 'delete_ticket', id: t.id });
+        S.data.tickets = tickets().filter((x) => Number(x.id) !== Number(t.id));
+        setData(S.data);
+        if (Number(S.openId) === Number(t.id)) closePanel();
+        renderAll();
+        const g = r.github || {};
+        if (g.result === 'refused') toast(`SN-${t.id} deleted — but GitHub issue #${g.issue} wasn't: ${g.message}`, { bad: true });
+        else toast(`SN-${t.id} deleted${g.result === 'deleted' ? `, and GitHub issue #${g.issue}` : ''}`);
+        load(true);
+    } catch (e) { toast(`Not deleted — ${e.message}`, { bad: true }); }
 }
 
 function pickFor(t, kind, anchor) {
@@ -1167,18 +1299,6 @@ function pickFor(t, kind, anchor) {
             if (String(t[kind] ?? '') === String(value ?? '')) return;
             optimistic(t, { [kind]: value }, { action: 'edit', id: t.id, [kind]: value });
         },
-    });
-}
-function wontDo(t, anchor) {
-    formPop(anchor, `<label for="dvWhy">Why won't it be done? <span class="dv-muted">Whoever raised it reads this.</span></label>
-        <textarea id="dvWhy" placeholder="e.g. Already handled by the eBay page"></textarea>
-        <div style="display:flex;gap:6px;justify-content:flex-end"><button class="dv-btn dv-btn-ghost dv-btn-sm" data-why="cancel">Cancel</button><button class="dv-btn dv-btn-primary dv-btn-sm" data-why="go">Mark Won't Do</button></div>`, (el) => {
-        const ta = $('#dvWhy', el);
-        ta.focus();
-        const go = () => { const note = ta.value.trim(); if (!note) { ta.focus(); return; } closePop(); setStatus(t, 'wont_do', note, `SN-${t.id} → Won't do`); };
-        $('[data-why="go"]', el).addEventListener('click', go);
-        $('[data-why="cancel"]', el).addEventListener('click', closePop);
-        ta.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); go(); } });
     });
 }
 async function sendComment(t) {
@@ -1249,17 +1369,8 @@ function tidyMenu(anchor) {
     menu(anchor, `<div class="dv-pop-lbl">Fully merged — safe to delete</div>`
         + list.map((b) => `<button class="dv-opt danger" data-bdelete="${esc(b.name)}">${ICON.trash}<span class="dv-mono">${esc(b.name)}</span></button>`).join(''), 'dv-menu-wide');
 }
-function liveMenu(anchor) {
-    const rels = liveReleases().slice(0, 6);
-    menu(anchor, `<div class="dv-pop-lbl">On speeksnet.com</div>` + rels.map((r, i) => {
-        const shipped = shippedIn(r.id);
-        const name = r._name || (r.title && r.title !== r.version ? r.title : '');
-        return `<div class="dv-rel">
-            <div class="dv-rel-h">${i === 0 ? '<span class="dv-ldot"></span>' : ''}<span class="dv-rel-v">${esc(r.version || '—')}</span><span class="dv-rel-n">${esc(name)}</span><span class="dv-rel-d">${esc(shortDate(r.published_at))}</span></div>
-            ${shipped.length ? `<ul>${shipped.slice(0, 6).map((t) => `<li><button data-open="${t.id}"><span class="dv-card-id">SN-${t.id}</span><span>${esc(t.title)}</span></button></li>`).join('')}${shipped.length > 6 ? `<li class="dv-muted">and ${shipped.length - 6} more</li>` : ''}</ul>` : ''}
-        </div>`;
-    }).join('') || '<div class="dv-pop-empty">Nothing published yet.</div>', 'dv-menu-wide');
-}
+// (The Live pill used to open a short dropdown, liveMenu; it opens the Release
+// history panel now — openHistory, with the side panel.)
 
 // ---- the Claude connector (dev-mcp, 0209) ---------------------------------
 // Each developer's own key: made here, shown ONCE, stored only as a hash.
@@ -1428,7 +1539,7 @@ function onClick(e) {
     if (!el) {
         if (pop && !e.target.closest('.dv-pop')) closePop();
         // A click on the board (not the panel, not a menu) puts the panel away.
-        if (S.openId != null && !inLayer && !e.target.closest('.dv-panel') && e.target.closest('.dv-pipe')) closePanel();
+        if ((S.openId != null || S.history) && !inLayer && !e.target.closest('.dv-panel') && e.target.closest('.dv-pipe')) { S.histBack = false; closePanel(); }
         return;
     }
     if (pop && !el.closest('.dv-pop')) closePop();
@@ -1460,10 +1571,14 @@ function onClick(e) {
         case 'copy-notes': return copy(notesText(), 'Patch notes copied');
         case 'bl-collapse': return toggleBacklog(true);
         case 'bl-expand': return toggleBacklog(false);
-        case 'live-menu': if (pop) { closePop(); return; } return liveMenu(el);
+        case 'live-menu': return openHistory();
+        case 'rel-toggle': return toggleRelease(d.rel);
+        case 'rel-copy': { const r = liveReleases().find((x) => String(x.id) === String(d.rel)); return r && copy(releaseText(r), `${r.version || 'Update'} notes copied`); }
+        case 'hist-back': return closePanel();
         case 'retry': S.gate = null; $('#dvApp').innerHTML = '<div class="dv-boot"><div class="dv-boot-mark"></div></div>'; return load();
         case 'close': return closePanel();
         case 'move': return t && moveMenu(t, el);
+        case 'delete': return t && deleteTicket(t);
         case 'copy-link': return t && copy(`${location.origin}${location.pathname}#SN-${t.id}`, `Link to SN-${t.id} copied`);
         case 'desc-edit': S.editingDesc = true; return renderPanel();
         case 'desc-cancel': S.editingDesc = false; return renderPanel();
@@ -1562,7 +1677,7 @@ function onKey(e) {
         case '/': e.preventDefault(); $('#dvSearch').focus(); $('#dvSearch').select(); return;
         case 'c': case 'C': e.preventDefault(); return newTicket();
         case 'b': case 'B': e.preventDefault(); return newBranch(t && isOpen(t) && !t.branch ? [t.id] : []);
-        case 'Escape': if (S.openId != null) return closePanel(); if (S.query) { S.query = ''; $('#dvSearch').value = ''; renderBoard(); } return;
+        case 'Escape': if (S.openId != null || S.history) return closePanel(); if (S.query) { S.query = ''; $('#dvSearch').value = ''; renderBoard(); } return;
         case '?': e.preventDefault(); return shortcuts();
         case 'Enter': {
             const c = target.closest('.dv-card');
@@ -1638,8 +1753,8 @@ function boot() {
 window.Dev = {
     S, idx, setData, renderAll, renderShell, renderBoard, renderPanel, open, closePanel,
     lanes, backlogTickets, laneTickets, preTickets, tidyBranches, stageOf, matchesQuery, personFor,
-    moveTicket, toggleDone, setSize, saveNextTitle, moveMenu, branchMenu, liveMenu, newBranch, connector, meMenu,
-    untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout,
+    moveTicket, toggleDone, setSize, saveNextTitle, moveMenu, branchMenu, newBranch, connector, meMenu, openHistory, toggleRelease, releaseText,
+    untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout, deleteTicket, canDelete,
     stIcon, priIcon, slugify, eventText, onClick, onKey, onInput, onDrop, picker, menu, closePop,
     newTicket, closeModal, toast, optimistic, setStatus, pickFor, openFromHash, syncHash, load, listen,
     stub: (fn) => { stub = fn; },

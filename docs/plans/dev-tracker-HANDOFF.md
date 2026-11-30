@@ -355,10 +355,18 @@ Three mockup rounds in `prototypes/dev-pipeline-mock.html`; the third is the one
 - Also: the public-secret cron trigger refuses within 15 minutes of another reconcile (it could burn the App's hourly GitHub limit), and `delete_branch` refuses a branch that still carries open tickets (a brand-new branch is "merged" too).
 - **Not fixed, by design for now:** the next update's `dev_releases` row is never closed, because releases are still made by hand. That's Go live's job (step 5).
 
+**Cycle 4 — Nick's requests from the preview (2026-11-30).**
+- **Delete a ticket, and its GitHub issue** (*"I need an ability to delete a ticket and have it delete it on github too"*). Nick's calls: gone for good here (ticket, comments, history, links, attachments — 0188 cascades), the GitHub issue **permanently deleted**, only for tickets that haven't shipped, and it **replaces Won't do** (old Won't do tickets still read so, and can be deleted or sent back to the Backlog). `github-webhook` `delete_ticket {id}` (PIN, dev-tracker holders; not through Claude): the ticket first, race-safe on not having shipped, then GraphQL `deleteIssue` (REST can't delete issues). **Needs the App's Issues permission at Read and write** — GitHub doesn't document exactly what `deleteIssue` needs from an App, so the first real delete is the test; a refusal still deletes the ticket and says why. Every delete is a `github_sync_log` write row (who, title, number, GitHub's answer), and `github-import` leaves those issue numbers out of its plan, so a re-run can't bring a ticket back. Suite: Delete… in the move menu and a trash icon in the panel, confirm dialog first, not optimistic.
+- **New Ticket sits on the Backlog** (*"should be by the backlog where the ticket would go"*): in the Backlog's header, and a + on the collapsed rail. Out of the top bar. `C` still works.
+- **Who sent it** (*"show who it was from on our backlog so we can reach out"*): a Submit a Ticket card has a "from Name · Store" line.
+- **Release history** (*"a more extended option maybe on the right panel where you can see patch notes of previous [updates]"*): the Live pill opens a side panel of every update that went live, newest first; each expands to its patch notes (grouped, with the branch each line came on), copies as text, and a line opens its ticket — Esc goes back to the history. Search filters it. The old six-line dropdown (`liveMenu`) is gone.
+- Also: the side panel slid in again on every redraw (a comment sent, an update expanded) and flickered; it slides only when it opens now (`.dv-stay`), keeping its scroll.
+
 **Before the merge — in this order (each needs the Supabase connector authorised, and Nick's OK):**
 1. `list_migrations`, and `git ls-tree` every open branch — 0214 was free on every branch on 2026-11-29 (highest file 0213; 0212 on no branch), but the **database wasn't checked**. Renumber if taken.
 2. Apply 0214.
-3. Deploy `idea-submit` (after 0214: it writes `tool`), `dev-mcp`, `dev-tickets` and `github-webhook` (cycle 3 changed both).
+3. Deploy `idea-submit` (after 0214: it writes `tool`), `dev-mcp`, `dev-tickets`, `github-webhook` and `github-import`. **Found 2026-11-30:** the live `dev-tickets` / `github-webhook` / `dev-mcp` were from 2026-11-25 19:35 — before 4b — so 4b's server side (`dev_prerelease_prs` tracking, "Write the note", no priority in the connector) never went live. This deploy carries it.
+3b. Nick: the GitHub App's **Issues** permission to Read and write (for Delete), and accept it on the installation.
 4. Merge `pre-release` into the branch again if it moved, re-run the suites, push, mark PR #580 ready, merge on Nick's say-so.
 
 **After it's live:** tell Ethan his Tool picker moved into the ticket form; the GitHub Issues close-out (Q6, ask first); then Go live.

@@ -345,25 +345,28 @@ t('tick: the box ticks at once, the progress follows, and branch_done is sent', 
     var b = last().body || {};
     return (b.action === 'branch_done' && b.id === 1004 && b.done === true) || 'sent ' + JSON.stringify(b);
 });
-t('move menu: the other branches, a new branch, back to the Backlog, Won\'t do', function () {
+t('move menu: the other branches, a new branch, back to the Backlog, Delete (no Won\'t do)', function () {
     dvStage();
     Dev.moveMenu(Dev.idx.byId.get(1003), document.querySelector('.dv-card[data-id="1003"] .dv-more'));
     var txt = document.querySelector('.dv-pop').textContent;
     Dev.closePop();
     if (/feat\/b2b-sort/.test(txt)) return 'offers the branch it is already on';
     if (txt.indexOf(BR) < 0) return 'missing another branch';
-    return (/A new branch/.test(txt) && /Back to the Backlog/.test(txt) && /Won't do/.test(txt)) || 'menu: ' + txt;
+    if (/Won't do/.test(txt)) return 'still offers Won\'t do (Delete replaced it)';
+    return (/A new branch/.test(txt) && /Back to the Backlog/.test(txt) && /Delete/.test(txt)) || 'menu: ' + txt;
 });
-t('move menu: a Backlog ticket is not offered "Back to the Backlog"; Won\'t do asks why first', function () {
+t('move menu: a Backlog ticket is not offered "Back to the Backlog"; Delete asks first, and sends nothing on Cancel', function () {
     dvStage();
     var anchor = document.querySelector('.dv-card[data-id="1001"] .dv-more');
     Dev.moveMenu(Dev.idx.byId.get(1001), anchor);
     if (/Back to the Backlog/.test(document.querySelector('.dv-pop').textContent)) { Dev.closePop(); return 'offered to a backlog ticket'; }
     var sent = DV_SENT.length;
-    optText(/Won't do/).click();
-    var ok = !!document.getElementById('dvWhy') && DV_SENT.length === sent;
-    Dev.closePop();
-    return ok || 'no reason box, or it was sent at once';
+    optText(/Delete/).click();
+    var dlg = document.querySelector('.dv-confirm');
+    if (!dlg) return 'no confirm';
+    if (!/SN-1001/.test(dlg.textContent) || !/can't be undone/.test(dlg.textContent)) return 'confirm says: ' + dlg.textContent;
+    dlg.querySelector('[data-no]').click();
+    return DV_SENT.length === sent || 'sent before (or without) a yes';
 });
 
 // ---- test accounts ----------------------------------------------------------
@@ -487,15 +490,94 @@ t('load: one asked for while another is running is queued, not dropped', functio
 });
 
 // ---- the top bar -------------------------------------------------------------
-t('live: the pill shows the live version; its menu folds the old name+number split into one', function () {
+t('history: the Live pill opens the Release history panel; it folds the old name+number split into one', function () {
     dvStage();
     if (!/v3\.12\.3/.test(document.getElementById('dvLivePill').textContent)) return 'pill ' + document.getElementById('dvLivePill').textContent;
-    Dev.liveMenu(document.getElementById('dvLivePill'));
-    var rels = Array.prototype.map.call(document.querySelectorAll('.dv-rel'), function (r) { return r.querySelector('.dv-rel-v').textContent + '|' + r.querySelector('.dv-rel-n').textContent; });
-    var shipped = !!document.querySelector('.dv-rel [data-open="573"]');
-    Dev.closePop();
-    if (rels.join(',') !== 'v3.12.3|,v3.11.0|Main November Update') return 'releases ' + rels.join(',');
-    return shipped || 'the November ticket is not listed under v3.11.0';
+    document.getElementById('dvLivePill').click();
+    var p = document.querySelector('.dv-panel.dv-history');
+    if (!p) return 'no history panel';
+    var rels = Array.prototype.map.call(p.querySelectorAll('.dv-hrel'), function (r) { return r.querySelector('.dv-hrel-v').textContent + '|' + r.querySelector('.dv-hrel-n').textContent; });
+    Dev.closePanel();
+    if (document.querySelector('.dv-history')) return 'closing left it open';
+    return rels.join(',') === 'v3.12.3|,v3.11.0|Main November Update' || 'releases ' + rels.join(',');
+});
+t('history: an update expands to its patch notes; a line opens the ticket, and closing it goes back to the history', function () {
+    dvStage(); Dev.S.histOpen = null;
+    Dev.openHistory();
+    var hs = document.querySelectorAll('.dv-hrel-h');
+    if (document.querySelector('.dv-history [data-open="573"]')) { Dev.closePanel(); return 'v3.11.0 open before it was asked'; }
+    hs[1].click();
+    var line = document.querySelector('.dv-history [data-open="573"]');
+    if (!line) { Dev.closePanel(); return 'v3.11.0 did not expand to SN-573'; }
+    if (!/Fixed/i.test(document.querySelector('.dv-history .dv-nsec').textContent)) { Dev.closePanel(); return 'notes not grouped'; }
+    line.click();
+    if (Dev.S.openId !== 573 || !document.querySelector('[data-act="hist-back"]')) { Dev.S.histBack = false; Dev.closePanel(); return 'ticket not opened with a way back'; }
+    Dev.closePanel();
+    var back = !!document.querySelector('.dv-history');
+    Dev.closePanel();
+    return back || 'closing the ticket did not return to the history';
+});
+t('history: copying an update gives its notes as text', function () {
+    dvStage(); Dev.openHistory(); Dev.closePanel();
+    var r = Dev.S.data.releases.filter(function (x) { return x.version === 'v3.11.0'; })[0];
+    if (!r) return 'fixture has no v3.11.0';
+    var txt = Dev.releaseText(r);
+    return (/^What's new in v3\.11\.0 — Main November Update/.test(txt) && /- Customer Callback Fixes/.test(txt)) || 'text: ' + txt;
+});
+t('new ticket: the button sits on the Backlog, not the top bar; a test account gets none', function () {
+    dvStage();
+    var b = document.getElementById('dvNewBtn');
+    if (!b || !b.closest('#dvBacklog')) return 'not on the Backlog';
+    if (document.querySelector('.dv-top #dvNewBtn')) return 'still in the top bar';
+    Dev.toggleBacklog(true);
+    var rail = !!document.querySelector('#dvBacklog .dv-rail-new');
+    Dev.toggleBacklog(false);
+    try { localStorage.removeItem('dv.blc'); } catch (_) {}
+    if (!rail) return 'no + on the collapsed rail';
+    dvStage({ test: true });
+    var none = !document.getElementById('dvNewBtn');
+    dvStage();
+    return none || 'shown to a test account';
+});
+t('backlog: a Submit a Ticket card says who sent it; a dev\'s own ticket does not', function () {
+    dvStage();
+    var idea = document.querySelector('.dv-card[data-id="1000"] .dv-card-from');
+    var own = document.querySelector('.dv-card[data-id="1001"] .dv-card-from');
+    var t = Dev.idx.byId.get(1000);
+    if (!idea) return 'no "from" on the submitted ticket';
+    if (own) return '"from" on a dev ticket';
+    return (idea.textContent.indexOf(t.reporter_name) !== -1) || 'from: ' + idea.textContent;
+});
+t('delete: open and Won\'t do tickets can be deleted; pre-release and live ones can\'t; a test account can\'t', function () {
+    dvStage();
+    var can = function (id) { return Dev.canDelete(Dev.idx.byId.get(id)); };
+    if (!can(1001) || !can(1003) || !can(66)) return 'an unshipped ticket cannot be deleted';
+    if (can(568) || can(573)) return 'a shipped ticket can be deleted';
+    Dev.open(573);
+    var liveBtn = !!document.querySelector('.dv-panel [data-act="delete"]');
+    Dev.open(1001);
+    var openBtn = !!document.querySelector('.dv-panel [data-act="delete"]');
+    Dev.closePanel();
+    if (liveBtn || !openBtn) return 'panel delete button: live ' + liveBtn + ', open ' + openBtn;
+    dvStage({ test: true });
+    var t = !can(1001);
+    dvStage();
+    return t || 'a test account can delete';
+});
+var DELETE_DONE = (function () {
+    dvStage();
+    var sent = DV_SENT.length;
+    var p = Dev.deleteTicket(Dev.idx.byId.get(1002));
+    var yes = document.querySelector('.dv-confirm [data-yes]');
+    if (yes) yes.click();
+    return p.then(function () { return DV_SENT.slice(sent); });
+})();
+t('delete: a yes sends delete_ticket to github-webhook for that ticket', function () {
+    return DELETE_DONE.then(function (sent) {
+        var d = sent.filter(function (x) { return x.body && x.body.action === 'delete_ticket'; })[0];
+        if (!d) return 'nothing sent: ' + JSON.stringify(sent.map(function (x) { return x.body; }));
+        return (/github-webhook/.test(d.url) && d.body.id === 1002) || 'sent ' + d.url + ' ' + JSON.stringify(d.body);
+    });
 });
 
 // ---- creating -----------------------------------------------------------------
