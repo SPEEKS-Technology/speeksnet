@@ -29,7 +29,7 @@ function fqCard(id, price, lines, card) {
              lines: lines, card: card || null };
 }
 function fqSetup(open, waiting, noPhotos) {
-    _ecStore = 'WSP'; _fqErr = null; _fqSel = null; _fqFilter = 'all'; _fqWaitView = false; _lrMode = 'today';
+    _ecStore = 'WSP'; _fqErr = null; _fqSel = null; _fqFilter = 'all'; _fqWaitView = false; _lrMode = 'today'; _fqMine = false;
     _fqData = { store: 'WSP', shop: 'paymore-westport.myshopify.com', regradeOn: false, fixedToday: 4,
                 noPhotos: noPhotos || [], open: open || [], waiting: waiting || [],
                 scope: { stores: ['WSP'], corp: false } };
@@ -110,6 +110,8 @@ t('a store tile opens exactly what that store’s manager sees', function () {
     if (dm.indexOf('lr-back-btn') < 0) return 'no back button';
     if (dm.indexOf('What The Store Sees') >= 0) return 'the store view still has a heading';
     var strip = function (x) { return x.replace(/^<div class="lr-screen-h">[\s\S]*?<\/div>/, ''); };
+    // The manager's own Whole Team / Just Mine switch is the one difference.
+    mgr = mgr.replace(/<div class="lr-filters lr-filters-2">[\s\S]*?<\/button><\/div>/, '');
     return strip(dm) === mgr || 'the DM’s store view differs from the manager’s';
 });
 
@@ -636,4 +638,33 @@ t('the manager’s photo box says who else has it', function () {
 t('pop-up names the listing: title, then SKU and price', function () {
     var a = _pqPopSay({ verdict: 'reorder', reorder: true, title: 'Galaxy S26', sku: 'OVL-1', price: 449.99 });
     return (a && a.body.indexOf('Galaxy S26\nSKU OVL-1 · $449.99\n') === 0) || 'body was: ' + (a && a.body);
+});
+
+// JUST MINE (Ethan, 2026-11-30): a manager or ASM can narrow the store's list
+// to the listings they listed (or that were sent back to them).
+t('Just Mine shows only my listings and my send-backs, and the counts follow', function () {
+    var was = sessionStorage.getItem('speeksUserName');
+    sessionStorage.setItem('speeksUserName', 'Jon Rodriguez');
+    try {
+        fqAs('Assistant Manager');
+        var other = fqCard(2, 200, [FQ_CAT]); other.lister = 'Josiah Dixon';
+        var sent = fqCard(4, 50, [FQ_TITLE], { status: 'open', returnedKind: 'notes', assignedTo: 'jon rodriguez' }); sent.lister = 'Josiah Dixon';
+        fqSetup([fqCard(1, 300, [FQ_PHOTO, FQ_TITLE]), other, fqCard(3, 100, [FQ_TITLE]), sent]);
+        var team = _fqHtml(false);
+        if (team.indexOf('Just Mine') < 0 || team.indexOf('Whole Team') < 0) return 'no switch on the store list';
+        if ((team.match(/<button type="button" class="lr-row/g) || []).length !== 4) return 'Whole Team is not all four';
+        fqMine(true);
+        var mine = _fqHtml(false);
+        if ((mine.match(/<button type="button" class="lr-row/g) || []).length !== 3) return 'Just Mine is not three rows';
+        if (mine.indexOf('Listing 2<') >= 0) return 'somebody else’s listing is on Just Mine';
+        if (mine.indexOf('All 3') < 0 || mine.indexOf('Category 0') < 0) return 'counts do not follow Just Mine';
+        fqFilter('category');
+        if (_fqHtml(false).indexOf('Nothing Of Yours To Fix In This Group') < 0) return 'empty message wrong';
+        fqAs('District Manager'); _lrMode = 'store';
+        if (_dmHtml().indexOf('Just Mine') >= 0) return 'the DM’s store view has the switch';
+        return true;
+    } finally {
+        fqMine(false); _fqFilter = 'all'; _lrMode = 'today';
+        if (was === null) sessionStorage.removeItem('speeksUserName'); else sessionStorage.setItem('speeksUserName', was);
+    }
 });

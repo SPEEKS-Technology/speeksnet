@@ -28141,6 +28141,8 @@ html.arc-landing body::after{content:"";position:fixed;inset:0;background:#0E121
 .lr-sort { margin-left: auto; font-size: 11.5px; color: var(--cb-muted); }
 /* Four filters, one width each (pills-same-size). */
 .lr-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+/* Whole Team / Just Mine — two, one width each. */
+.lr-filters-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .lr-filter { min-height: 34px; border-radius: 9px; border: 1px solid var(--cb-line); background: var(--cb-card); color: var(--cb-muted); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .lr-filter-on { background: var(--slate-charcoal, #1b1f24); border-color: var(--slate-charcoal, #1b1f24); color: #fff; }
 .lr-rows { flex: 1; overflow-y: auto; max-height: 640px; }

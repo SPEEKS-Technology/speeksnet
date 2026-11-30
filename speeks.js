@@ -69903,6 +69903,32 @@ function _fqItems() {
 }
 const _fqKinds = c => new Set(c.lines.map(l => l.kind === 'label' ? 'title' : l.kind));
 const _fqPass = (c, f) => f === 'all' || _fqKinds(c).has(f) || (f === 'photos' && _fqKinds(c).has('nophotos'));
+// ⚠️ JUST MINE (Ethan, 2026-11-30): "For Managers and ASM's can we add a sort
+// for them to view listing and photo tool flags that apply just to them since
+// by default they see their whole team." A second switch beside the kind
+// filters, not a fifth pill: it combines with them (Just Mine + Photos). Mine
+// is the card's lister — the Shopify tag the server matched to a person's name
+// — or a send-back assigned to them. A No Photos card has no lister yet, so it
+// shows on Whole Team only. Front end only: the server already sends the whole
+// store to these roles, so this is a view of that list and changes no access.
+// Only on the store's own list — the DM opening a store has no "mine" there.
+// Remembered per browser (try/catch: storage can be blocked).
+let _fqMine = (() => { try { return localStorage.getItem('fqMine') === '1'; } catch (e) { return false; } })();
+let _fqMineOn = false;   // the switch is drawn (store's own list), so it applies
+const _fqMe = () => String(sessionStorage.getItem('speeksUserName') || '').trim().toLowerCase();
+const _fqIsMine = c => {
+    const me = _fqMe();
+    if (!me) return false;
+    const is = v => String(v || '').trim().toLowerCase() === me;
+    return is(c.lister) || is(c.card && c.card.assignedTo);
+};
+const _fqShown = (f) => _fqItems().filter(c => _fqPass(c, f) && (!(_fqMineOn && _fqMine) || _fqIsMine(c)));
+function fqMine(on) {
+    _fqMine = !!on; _fqSel = null; _fqWaitView = false; _fqFlagView = false;
+    try { localStorage.setItem('fqMine', _fqMine ? '1' : '0'); } catch (e) { /* blocked storage: this visit only */ }
+    ecRender();
+}
+window.fqMine = fqMine;
 const _FQ_TAG = { photos: ['Photos', 'lr-c-ph'], nophotos: ['No Photos', 'lr-c-bad'], title: ['Title', 'lr-c-ti'],
     label: ['Label', 'lr-c-ti'], category: ['Category', 'lr-c-ca'], ethan: ['Sent Back', 'lr-c-bad'] };
 
@@ -70089,9 +70115,12 @@ function _fqHtml(withBack) {
     if (_fqErr) return `${backLink}<div class="lh-unknown"><span class="lh-unknown-t">Could Not Check ${store}</span>
         <span class="lh-why">${_ecEsc(_fqErr)}</span><span class="lh-why">This is not an all clear — nobody has looked yet.</span></div>`;
     if (!_fqData) return `${backLink}<div class="status-message">Loading…</div>`;
-    const d = _fqData, all = _fqItems();
-    const n = f => all.filter(c => _fqPass(c, f)).length;
-    const shown = all.filter(c => _fqPass(c, _fqFilter));
+    // The Whole Team / Just Mine switch only on the store's own list, and only
+    // for somebody with a name to match (not the shared store login's blank).
+    _fqMineOn = !withBack && !!_fqMe();
+    const d = _fqData, all = _fqShown('all');
+    const n = f => _fqShown(f).length;
+    const shown = _fqShown(_fqFilter);
     if (!_fqWaitView && !shown.some(c => c.productId === _fqSel)) _fqSel = shown[0] ? shown[0].productId : null;
     const sel = shown.find(c => c.productId === _fqSel) || null;
     const filters = [['all', 'All'], ['photos', 'Photos'], ['title', 'Title'], ['category', 'Category']].map(([v, lab]) =>
@@ -70102,10 +70131,13 @@ function _fqHtml(withBack) {
         <div class="lr-list-h">
           <div class="lr-list-title"><h2>To Fix</h2><span class="lr-count">${all.length}</span><span class="lr-sort">${_ecEsc(d.store)} · Sorted By Price, Highest First</span></div>
           ${_pqPopBarHtml()}
+          ${_fqMineOn ? `<div class="lr-filters lr-filters-2">
+            <button type="button" class="lr-filter${_fqMine ? '' : ' lr-filter-on'}" onclick="fqMine(false)">Whole Team</button>
+            <button type="button" class="lr-filter${_fqMine ? ' lr-filter-on' : ''}" onclick="fqMine(true)">Just Mine</button></div>` : ''}
           <div class="lr-filters">${filters}</div>
         </div>
         <div class="lr-rows">${shown.length ? shown.map(_fqRowHtml).join('')
-            : `<div class="lh-clear">Nothing To Fix At ${_ecEsc(d.store)}${_fqFilter === 'all' ? '' : ' In This Group'}.</div>`}</div>
+            : `<div class="lh-clear">${_fqMineOn && _fqMine ? 'Nothing Of Yours To Fix' : `Nothing To Fix At ${_ecEsc(d.store)}`}${_fqFilter === 'all' ? '' : ' In This Group'}.</div>`}</div>
         <div class="lr-list-f">
           <div class="lr-list-f-btns"><button type="button" class="lr-btn lr-btn-ghost lr-btn-sm lr-wait-btn${_fqWaitView ? ' lr-wait-on' : ''}" onclick="fqWaiting()">Being Rechecked</button>
           <button type="button" class="lr-btn lr-btn-ghost lr-btn-sm lr-wait-btn${_fqFlagView ? ' lr-wait-on' : ''}" onclick="fqFlagRates()">Flag Rates</button></div>
@@ -70170,7 +70202,7 @@ const _fqCard = pid => [..._fqItems(), ...(_fqData?.waiting || [])].find(c => c.
 const _fqLine = (pid, kinds) => (_fqCard(pid)?.lines || []).find(l => kinds.includes(l.kind));
 // After a listing is done, the NEXT one opens — the one below it in the list.
 function _fqNextAfter(pid) {
-    const shown = _fqItems().filter(c => _fqPass(c, _fqFilter));
+    const shown = _fqShown(_fqFilter);
     const i = shown.findIndex(c => c.productId === pid);
     return i >= 0 && shown[i + 1] ? shown[i + 1].productId : null;
 }
