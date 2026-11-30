@@ -2625,8 +2625,18 @@ document.addEventListener('click', (e) => {
     }
 });
 
+function _keepOpenDealPageIfLayered() {
+    if (document.querySelector('#b2bDealModal.b2b-dealpage.show')
+        && document.querySelector('.modal-menu.show:not(#b2bDealModal)')) {
+        _keepDealPageOnce = true;
+    }
+}
+
 window.addEventListener('click', (e) => { 
-    if (e.target === document.getElementById('globalOverlay')) closeAllModals(); 
+    if (e.target === document.getElementById('globalOverlay')) {
+        _keepOpenDealPageIfLayered();
+        closeAllModals();
+    }
 });
 
 document.addEventListener('keydown', (e) => {
@@ -2648,6 +2658,14 @@ document.addEventListener('keydown', (e) => {
     if (lb && lb.style.display === 'flex') { lb.style.display = 'none'; return; }
     const cam = document.getElementById('auditCameraModal');
     if (cam && cam.style.display === 'flex') { closeAuditCamera(); return; }
+    // An open sub-panel on the B2B listing selection bar peels off before the deal.
+    if (typeof _b2bListActMode !== 'undefined' && _b2bListActMode
+        && !document.querySelector('.modal-menu.show:not(#b2bDealModal)')
+        && document.getElementById('b2bListSelWrap')) {
+        b2bListCloseAct();
+        return;
+    }
+    _keepOpenDealPageIfLayered();
     closeAllModals();
 });
 
@@ -20636,6 +20654,9 @@ let _b2bAssignPick   = null;        // location picked but not yet submitted
 let _b2bPrevals      = [];          // pre-evaluations in scope
 let _b2bModalPreval  = null;        // the evaluation open in the editor
 let _b2bProofs       = [];          // approval evidence on whatever is open
+let _b2bModalTransfers = [];        // transfer history on the open deal
+let _b2bListTab      = 'todo';      // listing sub-tab: 'todo' | 'done'
+let _b2bAutoCompleting = null;      // deal id currently auto-completing
 
 // --- identity -------------------------------------------------------------
 
@@ -20759,6 +20780,9 @@ const _b2bScopeQs = () => {
     const mine = _b2bMyStores();
     return mine.length ? `&store=${encodeURIComponent(mine.join(','))}` : '';
 };
+function _b2bFetchTransfers(dealId) {
+    return _b2bGet(`transfers=${encodeURIComponent(dealId)}${_b2bScopeQs()}`);
+}
 
 function _b2bInScope(deal) {
     if (_b2bIsCorp()) return true;
@@ -21234,7 +21258,10 @@ function b2bCloseDeal() {
     // Same for a half-built listing split: closing one deal mid-split used to
     // open the next in split mode, still counting the last deal's stores.
     if (typeof _b2bSplitMode !== 'undefined') { _b2bSplitMode = false; _b2bSplitPlan = {}; _b2bSplitBrush = null; }
-    if (typeof _b2bRecSel !== 'undefined') { _b2bRecSel = {}; _b2bRecArmed = false; }
+    if (typeof _b2bListSelReset === 'function') _b2bListSelReset();
+    _b2bModalTransfers = [];
+    _b2bListTab = 'todo';
+    _b2bAutoCompleting = null;
     // Back to the default owner of the item editor, so the next screen to open
     // starts from a known state rather than whatever the last one left behind.
     _b2bItemMode = 'deal';
@@ -21962,6 +21989,42 @@ async function _b2bSyncOpenDeal(ping) {
     }
 
     const grid = document.getElementById('b2bItemGrid');
+    const listGrid = document.getElementById('b2bListRows');
+    if (!grid && listGrid) {
+        ping = ping || {};
+        if (ping.deal && ping.deal !== deal.id) return;
+        if (ping.by && ping.by === _b2bUser()) return;
+        let fresh, freshTransfers;
+        try {
+            [fresh, freshTransfers] = await Promise.all([
+                _b2bGet(`deal_id=${encodeURIComponent(deal.id)}${_b2bScopeQs()}`),
+                _b2bFetchTransfers(deal.id).catch(() => _b2bModalTransfers),
+            ]);
+        } catch (_) { return; }
+        const byLocal = new Map(_b2bModalItems.map(i => [i.id, i]));
+        let changed = fresh.length !== _b2bModalItems.length
+            || JSON.stringify((freshTransfers || []).map(t => t.id)) !== JSON.stringify((_b2bModalTransfers || []).map(t => t.id));
+        _b2bModalTransfers = Array.isArray(freshTransfers) ? freshTransfers : _b2bModalTransfers;
+        _b2bModalItems = fresh.map(remote => {
+            const local = byLocal.get(remote.id);
+            if (!local) { changed = true; return remote; }
+            if (_b2bBusyLine(local.id)) return local;
+            if (['quantity', 'listed_qty', 'recycled_qty', 'wiped_qty', 'label_printed_qty', 'listing_store']
+                .some(f => String(remote[f] ?? '') !== String(local[f] ?? ''))
+                || JSON.stringify(remote.listings || []) !== JSON.stringify(local.listings || [])) {
+                changed = true;
+            }
+            return Object.assign(local, remote);
+        });
+        if (!changed) return;
+        const active = document.activeElement;
+        const typingInSel = active && (active.closest?.('.b2b-lsel-qty') || active.id === 'b2bListSendNote');
+        if (!typingInSel) _b2bRepaintListing();
+        else _b2bPaintListSelBar();
+        _b2bMaybeAutoComplete(deal.id);
+        const who = ping.by ? ` by ${ping.by}` : '';
+        return _b2bSay(`Checklist updated${who}.`);
+    }
     if (!grid) return;                  // not a line-item screen; nothing to sync
 
     ping = ping || {};
@@ -25119,6 +25182,8 @@ async function b2bOpenDeal(kind, id) {
     _b2bModalPreval = null;
     _b2bModalDeal = deal;
     _b2bModalItems = [];
+    _b2bModalTransfers = [];
+    _b2bAutoCompleting = null;
     // A new screen starts clean -- anything outstanding was flushed on the way
     // out of the last one, and carrying ids across would have the indicator
     // counting lines that are no longer on screen.
@@ -25139,7 +25204,14 @@ async function b2bOpenDeal(kind, id) {
     // assignment. See docs/modules/b2b.md, "Scope and ownership".
     if (['pricing', 'quote', 'listloc', 'listing', 'view'].includes(kind)) {
         try {
-            _b2bModalItems = await _b2bGet(`deal_id=${encodeURIComponent(id)}${_b2bScopeQs()}`);
+            const [items, transfers] = await Promise.all([
+                _b2bGet(`deal_id=${encodeURIComponent(id)}${_b2bScopeQs()}`),
+                ['listing', 'view'].includes(kind)
+                    ? _b2bFetchTransfers(id).catch(() => [])
+                    : Promise.resolve([]),
+            ]);
+            _b2bModalItems = items;
+            _b2bModalTransfers = Array.isArray(transfers) ? transfers : [];
         } catch (e) {
             return alert(`Couldn't load the line items: ${e.message}`);
         }
@@ -25567,6 +25639,13 @@ function b2bRowActions(ev, itemId) {
         row('Put one back', recycled ? `${recycled} recycled out` : 'Nothing recycled out',
             `b2bUnRecycleUnit('${it.id}')`,
             { disabled: recycled <= 0, ico: '<path d="M3 12a9 9 0 1 0 9-9"/><polyline points="3 3 3 9 9 9"/>' }),
+        row('Split line…', 'Break off units onto a new SKU',
+            `b2bSplitOpen('${it.id}','listing')`,
+            { hide: !_b2bCanSplitLine(it), ico: '<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/>' }),
+        row('Merge back', Number(it.listed_qty) ? 'Unlist Shopify units first' : 'Fold back into the line it was split from',
+            `b2bMergeLine('${it.id}','listing')`,
+            { hide: !_b2bCanAccept() || !it.split_from, disabled: Number(it.listed_qty) > 0,
+              ico: '<polyline points="8 3 3 3 3 8"/><line x1="20" y1="20" x2="3" y2="3"/>' }),
     ].filter(Boolean).join('');
 
     // Fixed coordinates off the trigger, clamped to the viewport. Right-aligned
@@ -26547,143 +26626,402 @@ function _b2bMoveBtn(deal) {
         Move ${kind === 'pricing' ? 'Pricing' : 'Listing'} Store</button>`;
 }
 
-// --- moving individual lines between listing stores -----------------------
+// --- listing line selection + sticky action bar ----------------------------
 //
-// Nick, 2026-09-10: "I will also need the ability to make changes and transfer
-// items between listing locations in the listing stage (mostly in the event an
-// item was assigned wrong). The transferring and the assigning pricing
-// locations should be just available by corp."
-//
-// Separate from b2bOpenTransfer, which moves the WHOLE deal between stores and
-// predates any of this. Both are corp-only and both write to
-// b2b_deal_transfers; this one names the lines and stamps kind 'item'.
-//
-// Corp only, and gated on _b2bCanAccept() rather than a fresh check, because
-// that is already the "is this corp" gate every other privileged B2B action
-// uses -- a second, subtly different one is how two answers to the same
-// question end up in the same file.
-let _b2bMoveSel  = {};              // itemId -> true, while picking
-let _b2bMoveTo   = null;
-let _b2bMoveNote = '';              // why, for the transfer log; kept across repaints
+// Selecting happens directly on the left edge of the listing checklist (with an
+// inline unit count beside the checkbox whenever a line has >1 unit), and the
+// actions that work on a selection (Send Lines, Recycle Out, Print Labels,
+// Mark Wiped) pop up pinned to the bottom of the scroll only once something is
+// ticked -- replacing both duplicate line-picker modals (Move Lines, Recycle Out).
+let _b2bListSel         = {};       // itemId -> selected unit count (>= 1)
+let _b2bListActMode     = null;     // null | 'send' | 'recycle_confirm'
+let _b2bListSendTo      = null;     // destination store code when sending
+let _b2bListSendNote    = '';       // optional why note for transfer log
+let _b2bListSendSerials = {};       // itemId -> { idx: true } when splitting a serialled line
 
-function _b2bMoveLinesBtn(deal) {
-    if (!_b2bCanAccept()) return '';
-    if (!deal || deal.stage !== 'listing') return '';
-    return `<button class="b2b-btn b2b-btn-secondary" onclick="b2bOpenMoveLines('${deal.id}')">Move Lines</button>`;
-}
-
-function b2bOpenMoveLines(id) {
-    const deal = _b2bDealById(id) || _b2bModalDeal;
-    if (!deal || !_b2bCanAccept()) return;
-    _b2bMoveSel = {};
-    _b2bMoveTo = null;
-    _b2bMoveNote = '';
+function _b2bListSelReset() {
+    _b2bListSel = {};
+    _b2bListActMode = null;
+    _b2bListSendTo = null;
+    _b2bListSendNote = '';
+    _b2bListSendSerials = {};
     _b2bSplitting = null;
-    _b2bPaintMoveLines();
-    toggleModal('b2bMoveLinesModal');
 }
 
-function b2bMoveToggle(itemId) {
-    if (_b2bMoveSel[itemId]) delete _b2bMoveSel[itemId];
-    else _b2bMoveSel[itemId] = true;
-    _b2bPaintMoveLines();
+function _b2bListSelMax(it) {
+    const qty = Math.max(1, Number(it.quantity) || 1);
+    const free = Math.max(0, qty - _b2bDone(it));
+    return free > 0 ? free : qty;
 }
-function b2bMovePickTo(code) {
-    _b2bMoveTo = _b2bMoveTo === code ? null : code;
-    _b2bPaintMoveLines();
+function _b2bListSelDefault(it) {
+    const free = Math.max(0, (Number(it.quantity) || 1) - _b2bDone(it));
+    return free > 0 ? free : 1;
 }
-function b2bMoveAllFrom(store) {
-    _b2bModalItems.filter(it => it.listing_store === store)
-        .forEach(it => { _b2bMoveSel[it.id] = true; });
-    _b2bPaintMoveLines();
+function _b2bListSelClamp() {
+    const own = new Map(_b2bMyLines().map(i => [i.id, i]));
+    Object.keys(_b2bListSel).forEach(id => {
+        const it = own.get(id);
+        if (!it || _b2bSatisfied(it) || !(_b2bListSel[id] > 0)) {
+            delete _b2bListSel[id];
+            delete _b2bListSendSerials[id];
+            return;
+        }
+        _b2bListSel[id] = Math.min(_b2bListSelMax(it), Math.max(1, Math.trunc(Number(_b2bListSel[id]) || 1)));
+    });
+    if (!Object.keys(_b2bListSel).length) _b2bListActMode = null;
+}
+function _b2bListPickedLines() {
+    _b2bListSelClamp();
+    return _b2bMyLines().filter(it => _b2bListSel[it.id] > 0);
 }
 
-function _b2bPaintMoveLines() {
-    const body = document.getElementById('b2bMoveLinesBody');
-    if (!body) return;
-    const picked = Object.keys(_b2bMoveSel).filter(k => _b2bMoveSel[k]);
-    const rows = _b2bModalItems.map(it => {
-        const on = !!_b2bMoveSel[it.id];
-        const live = Number(it.listed_qty) || 0;
-        const qty = Number(it.quantity) || 1;
-        return `
-        <div class="b2b-moverow ${on ? 'on' : ''} ${live ? 'locked' : ''}"
-            ${live ? '' : `onclick="b2bMoveToggle('${it.id}')"`}
-            title="${live ? 'Units already live on Shopify — unlist them first' : ''}">
-            <span class="b2b-movecheck">${on ? _b2bIco('<polyline points="20 6 9 17 4 12"/>') : ''}</span>
-            <span class="b2b-splitrow-m">
-                <b>${escapeHtml(_b2bItemName(it))}</b>
-                <span>${escapeHtml(it.sku || 'no SKU')} · ${qty} unit${qty === 1 ? '' : 's'}${
-                    live ? ` · ${live} already listed` : ''}${_b2bSplitFromNote(it)}</span>
-            </span>
-            ${_b2bSplitBtn(it, 'move')}${_b2bMergeBtn(it, 'move')}
-            <span class="b2b-movenow">${it.listing_store
-                ? `<span class="b2b-chip b2b-chip-neu">${escapeHtml(it.listing_store)}</span>`
-                : '<span class="b2b-f-off">unassigned</span>'}</span>
-        </div>${_b2bSplitEditorHtml(it)}`;
-    }).join('');
+function _b2bPaintListSelBar() {
+    const wrap = document.getElementById('b2bListSelWrap');
+    if (wrap) wrap.innerHTML = _b2bListSelBar();
+}
+function _b2bPaintListSelAll() {
+    const rows = document.getElementById('b2bListRows');
+    if (rows) rows.innerHTML = _b2bListRows();
+    _b2bPaintListSelBar();
+}
 
-    // Which stores the deal is currently spread over, as a shortcut: "everything
-    // at LEE" is the shape of a mis-assignment being unpicked.
-    const at = [...new Set(_b2bModalItems.map(it => it.listing_store).filter(Boolean))].sort();
-
-    body.innerHTML = `
-        <div class="b2b-note">
-            <span class="b2b-note-k">Move lines between listing stores</span>
-            <div>Pick the lines, then the store they should be at. Only corp can do this, and
-                it is written to the deal's transfer log with your name against it.</div>
-        </div>
-        ${at.length > 1 ? `<div class="b2b-splitacts">${at.map(s =>
-            `<button class="b2b-mini" onclick="b2bMoveAllFrom('${s}')">Select everything at ${s}</button>`).join('')}</div>` : ''}
-        <div class="b2b-moverows">${rows}</div>
-        <label class="form-label-caps" style="margin-top:14px;">Move Them To</label>
-        <div class="b2b-loc-pick sm">
-            ${STORE_CODES.map(c => `
-                <button class="b2b-loc ${_b2bMoveTo === c ? 'on' : ''}" onclick="b2bMovePickTo('${c}')">
-                    <span class="b2b-loc-dot" style="background:${STORE_TINTS[c] || '#94a3b8'}"></span>
-                    <span class="b2b-loc-c">${c}</span>
-                </button>`).join('')}
-        </div>
-        <label class="form-label-caps" style="margin-top:14px;">Why (Optional)</label>
-        <input class="form-input-lg" maxlength="1000" placeholder="e.g. assigned to the wrong store"
-            value="${escapeHtml(_b2bMoveNote)}" oninput="_b2bMoveNote=this.value">
-        <p class="b2b-hint">A line with units already live on Shopify cannot be moved whole — the listing
-            belongs to the store that made it. Split off the units still to list and move those.</p>`;
-
-    const foot = document.getElementById('b2bMoveLinesFooter');
-    if (foot) {
-        const n = picked.length;
-        foot.innerHTML = `
-            <span class="b2b-msg" id="b2bMoveMsg">${n
-                ? `${n} line${n === 1 ? '' : 's'} picked${_b2bMoveTo ? ` → ${_b2bMoveTo}` : ''}`
-                : ''}</span>
-            <button class="kpi-cancel-btn" onclick="closeAllModals()">Cancel</button>
-            <button class="b2b-btn b2b-btn-primary" ${n && _b2bMoveTo ? '' : 'disabled'}
-                onclick="b2bMoveLines(this)">Move ${n || ''} ${n === 1 ? 'Line' : 'Lines'}</button>`;
+function b2bListSelToggle(itemId) {
+    const it = _b2bLocalItem(itemId);
+    if (!it) return;
+    if (_b2bListSel[itemId]) {
+        delete _b2bListSel[itemId];
+        delete _b2bListSendSerials[itemId];
+    } else {
+        _b2bListSel[itemId] = _b2bListSelDefault(it);
     }
+    if (_b2bListActMode === 'recycle_confirm') _b2bListActMode = null;
+    _b2bPaintListSelAll();
 }
 
-async function b2bMoveLines(btn) {
+// Typing in the row's quantity input must not repaint #b2bListRows -- that would
+// destroy focus mid-number -- so only the pinned action bar repaints on input.
+function b2bListSelQty(itemId, rawVal) {
+    const it = _b2bLocalItem(itemId);
+    if (!it || !_b2bListSel[itemId]) return;
+    const max = _b2bListSelMax(it);
+    const n = Math.min(max, Math.max(1, parseInt(rawVal, 10) || 1));
+    if (_b2bListSel[itemId] !== n) delete _b2bListSendSerials[itemId];
+    _b2bListSel[itemId] = n;
+    if (_b2bListActMode === 'recycle_confirm') _b2bListActMode = null;
+    _b2bPaintListSelBar();
+}
+function b2bListSelQtyCommit(itemId, inputEl) {
+    const it = _b2bLocalItem(itemId);
+    if (!it || !_b2bListSel[itemId]) return;
+    const clamped = Math.min(_b2bListSelMax(it), Math.max(1, parseInt(inputEl?.value, 10) || 1));
+    _b2bListSel[itemId] = clamped;
+    if (inputEl) inputEl.value = String(clamped);
+    _b2bPaintListSelBar();
+}
+
+function b2bListSelAll(checked) {
+    _b2bListSel = {};
+    _b2bListSendSerials = {};
+    if (_b2bListActMode === 'recycle_confirm') _b2bListActMode = null;
+    if (checked) {
+        _b2bMyLines().filter(it => !_b2bSatisfied(it))
+            .forEach(it => { _b2bListSel[it.id] = _b2bListSelDefault(it); });
+    } else {
+        _b2bListActMode = null;
+    }
+    _b2bPaintListSelAll();
+}
+
+function b2bListSelPick(which) {
+    _b2bListSel = {};
+    _b2bListSendSerials = {};
+    if (_b2bListActMode === 'recycle_confirm') _b2bListActMode = null;
+    const own = _b2bMyLines();
+    if (which === 'scrap') {
+        own.filter(it => _b2bIsScrap(it) && !_b2bSatisfied(it))
+            .forEach(it => { _b2bListSel[it.id] = _b2bListSelDefault(it); });
+    } else if (which === 'all') {
+        own.filter(it => !_b2bSatisfied(it))
+            .forEach(it => { _b2bListSel[it.id] = _b2bListSelDefault(it); });
+    } else if (String(which || '').startsWith('store:')) {
+        const code = String(which).slice(6);
+        own.filter(it => it.listing_store === code && !_b2bSatisfied(it))
+            .forEach(it => { _b2bListSel[it.id] = _b2bListSelDefault(it); });
+    } else {
+        _b2bListActMode = null;
+    }
+    if (_b2bListTab !== 'todo' && Object.keys(_b2bListSel).length) {
+        _b2bListTab = 'todo';
+        _b2bRepaintListing();
+        return;
+    }
+    _b2bPaintListSelAll();
+}
+function b2bListSelClear() { b2bListSelPick('none'); }
+
+function b2bListCloseAct() {
+    _b2bListActMode = null;
+    _b2bPaintListSelBar();
+}
+function b2bListToggleSend() {
+    if (!_b2bCanAccept()) return;
+    _b2bListActMode = _b2bListActMode === 'send' ? null : 'send';
+    _b2bPaintListSelBar();
+}
+function b2bListPickSendStore(code) {
+    _b2bListSendTo = _b2bListSendTo === code ? null : code;
+    _b2bPaintListSelBar();
+}
+function b2bListSendSerialToggle(itemId, idx) {
+    if (!_b2bListSendSerials[itemId]) _b2bListSendSerials[itemId] = {};
+    if (_b2bListSendSerials[itemId][idx]) delete _b2bListSendSerials[itemId][idx];
+    else _b2bListSendSerials[itemId][idx] = true;
+    _b2bPaintListSelBar();
+}
+function _b2bSendSerialList(it) {
+    const map = _b2bListSendSerials[it.id] || {};
+    const list = it.serial_list || [];
+    return Object.keys(map).filter(k => map[k] && list[Number(k)] != null).map(k => list[Number(k)]);
+}
+function _b2bEntryNeedsSplit(e) {
+    return e.take < e.qty || (Number(e.it.listed_qty) || 0) > 0 || (Number(e.it.recycled_qty) || 0) > 0;
+}
+
+function _b2bListSelBar() {
+    const picked = _b2bListPickedLines();
+    if (!picked.length) return '';
     const deal = _b2bModalDeal;
-    const ids = Object.keys(_b2bMoveSel).filter(k => _b2bMoveSel[k]);
-    if (!deal || !ids.length || !_b2bMoveTo) return;
+    const own = _b2bMyLines();
+    const openLines = own.filter(it => !_b2bSatisfied(it));
+    const scrapLines = openLines.filter(_b2bIsScrap);
+    const totalSelUnits = picked.reduce((n, it) => n + (_b2bListSel[it.id] || 1), 0);
+
+    const actEntries = picked.map(it => {
+        const qty = Math.max(1, Number(it.quantity) || 1);
+        const free = Math.max(0, qty - _b2bDone(it));
+        return {
+            it, qty, free,
+            take: Math.min(_b2bListSel[it.id] || 1, free),
+            uc: _b2bIsBuy(it) ? (Number(it.cost != null ? it.cost : it.offer) || 0) : 0,
+        };
+    }).filter(e => e.take > 0);
+
+    const actUnits = actEntries.reduce((n, e) => n + e.take, 0);
+    const recCost  = actEntries.reduce((n, e) => n + e.uc * e.take, 0);
+    const boughtN  = actEntries.filter(e => e.uc > 0).length;
+    if (_b2bListActMode === 'recycle_confirm' && recCost <= 0) _b2bListActMode = null;
+    if (_b2bListActMode === 'send' && (!actUnits || !_b2bCanAccept())) _b2bListActMode = null;
+
+    const skuLines   = picked.filter(it => it.sku);
+    const labelUnits = skuLines.reduce((n, it) => n + (_b2bListSel[it.id] || 1), 0);
+    const wipeEntries = picked.map(it => {
+        const q = Math.max(1, Number(it.quantity) || 1);
+        const room = it.wipe_required ? Math.max(0, q - (Number(it.wiped_qty) || 0)) : 0;
+        return { it, take: Math.min(_b2bListSel[it.id] || 1, room) };
+    }).filter(e => e.take > 0);
+    const wipeUnits = wipeEntries.reduce((n, e) => n + e.take, 0);
+
+    let drawer = '';
+    if (_b2bListActMode === 'recycle_confirm' && recCost > 0) {
+        drawer = `
+            <div class="b2b-selbar-drawer warn">
+                <div class="b2b-selbar-dtxt">
+                    <b>Confirm Cost Write-Off</b>
+                    <span>${boughtN} bought line${boughtN === 1 ? '' : 's'} (${actUnits} unit${actUnits === 1 ? '' : 's'}) selected —
+                        <b>${_b2bMoney(recCost, 2)}</b> will be written off against this deal.</span>
+                </div>
+                <div class="b2b-selbar-dacts">
+                    <button type="button" class="kpi-cancel-btn" onclick="b2bListCloseAct()">Cancel</button>
+                    <button type="button" class="b2b-btn b2b-btn-confirm-danger" onclick="b2bListRecycleSelected()">
+                        Confirm Write-Off (${_b2bMoney(recCost, 2)})</button>
+                </div>
+            </div>`;
+    } else if (_b2bListActMode === 'send' && _b2bCanAccept()) {
+        const allAtStore = (c) => actEntries.length > 0 && actEntries.every(e => e.it.listing_store === c);
+        if (_b2bListSendTo && allAtStore(_b2bListSendTo)) _b2bListSendTo = null;
+        const moving = _b2bListSendTo ? actEntries.filter(e => e.it.listing_store !== _b2bListSendTo) : actEntries;
+        const movingUnits = moving.reduce((n, e) => n + e.take, 0);
+        const splitting = moving.filter(_b2bEntryNeedsSplit);
+        const serialBlocks = splitting.filter(e => _b2bSplitBySerial(e.it)).map(e => {
+            const map = _b2bListSendSerials[e.it.id] || {};
+            const haveN = _b2bSendSerialList(e.it).length;
+            return `
+                <div class="b2b-selbar-serials">
+                    <span class="b2b-ws-k">Pick ${e.take} serial${e.take === 1 ? '' : 's'} to send from ${escapeHtml(_b2bItemName(e.it))} (${haveN}/${e.take})</span>
+                    <div class="b2b-splitser">${(e.it.serial_list || []).map((sn, i) => `
+                        <label class="b2b-splitser-i ${map[i] ? 'on' : ''}">
+                            <input type="checkbox" ${map[i] ? 'checked' : ''} onchange="b2bListSendSerialToggle('${e.it.id}',${i})">
+                            <span class="b2b-mono">${escapeHtml(sn)}</span>
+                        </label>`).join('')}</div>
+                </div>`;
+        }).join('');
+        const serialsReady = splitting.every(e => !_b2bSplitBySerial(e.it) || _b2bSendSerialList(e.it).length === e.take);
+        const canSend = !!(_b2bListSendTo && moving.length && serialsReady);
+        const splitHint = splitting.length
+            ? `<div class="b2b-selbar-hint">${splitting.length} partial or in-progress line${splitting.length === 1 ? '' : 's'} will automatically split off ${
+                splitting.reduce((n, e) => n + e.take, 0)} unit${splitting.reduce((n, e) => n + e.take, 0) === 1 ? '' : 's'} onto a new SKU before moving.</div>`
+            : '';
+        drawer = `
+            <div class="b2b-selbar-drawer">
+                <div class="b2b-selbar-sendtop">
+                    <div class="b2b-selbar-stores">
+                        <span class="b2b-ws-k">Send To Store</span>
+                        <div class="b2b-loc-pick sm">
+                            ${STORE_CODES.map(c => {
+                                const same = allAtStore(c);
+                                return `<button type="button" class="b2b-loc ${_b2bListSendTo === c ? 'on' : ''}"
+                                    ${same ? `disabled title="Selected lines are already at ${c}"` : ''}
+                                    onclick="b2bListPickSendStore('${c}')">
+                                    <span class="b2b-loc-dot" style="background:${STORE_TINTS[c] || '#94a3b8'}"></span>
+                                    <span class="b2b-loc-c">${c}</span>
+                                </button>`;
+                            }).join('')}
+                        </div>
+                    </div>
+                    <div class="b2b-selbar-notewrap">
+                        <span class="b2b-ws-k">Why (Optional)</span>
+                        <input id="b2bListSendNote" class="form-input-lg b2b-selbar-note" maxlength="1000"
+                            placeholder="e.g. assigned to the wrong store"
+                            value="${escapeHtml(_b2bListSendNote)}" oninput="_b2bListSendNote=this.value">
+                    </div>
+                    <div class="b2b-selbar-dacts">
+                        <button type="button" class="kpi-cancel-btn" onclick="b2bListCloseAct()">Cancel</button>
+                        <button type="button" class="b2b-btn b2b-btn-primary" id="b2bListSendGo" ${canSend ? '' : 'disabled'}
+                            onclick="b2bSendSelectedLines(this)">${
+                            _b2bListSendTo
+                                ? `Send ${movingUnits} ${movingUnits === 1 ? 'Unit' : 'Units'} To ${_b2bListSendTo}`
+                                : 'Pick a Store'}</button>
+                    </div>
+                </div>
+                ${splitHint}
+                ${serialBlocks}
+            </div>`;
+    }
+
+    const canSendBtn = _b2bCanAccept() && deal && deal.stage === 'listing';
+    return `
+        <div class="b2b-selbar" role="region" aria-label="Selected line actions">
+            ${drawer}
+            <div class="b2b-selbar-main">
+                <div class="b2b-selbar-info">
+                    <span class="b2b-selbar-pill">${picked.length} line${picked.length === 1 ? '' : 's'} · ${totalSelUnits} unit${totalSelUnits === 1 ? '' : 's'}</span>
+                    ${scrapLines.length ? `<button type="button" class="b2b-mini" onclick="b2bListSelPick('scrap')">Recycle Only (${scrapLines.length})</button>` : ''}
+                    ${openLines.length > picked.length ? `<button type="button" class="b2b-mini" onclick="b2bListSelPick('all')">Select All (${openLines.length})</button>` : ''}
+                    <button type="button" class="b2b-mini" onclick="b2bListSelClear()">Clear</button>
+                </div>
+                <div class="b2b-selbar-acts">
+                    <button type="button" class="b2b-btn b2b-btn-secondary" ${labelUnits ? '' : 'disabled'}
+                        title="${labelUnits ? 'Print SKU barcode labels for selected lines' : 'Selected lines have no SKU'}"
+                        onclick="b2bPrintSelectedLabels()">Print Labels${labelUnits ? ` (${labelUnits})` : ''}</button>
+                    ${_b2bIsCorp() && wipeUnits > 0 ? `<button type="button" class="b2b-btn b2b-btn-secondary"
+                        onclick="b2bWipeSelected()">Mark Wiped (${wipeUnits})</button>` : ''}
+                    <button type="button" class="b2b-btn ${_b2bListActMode === 'recycle_confirm' ? 'b2b-btn-confirm-danger' : 'b2b-btn-secondary'}"
+                        ${actUnits ? '' : 'disabled'}
+                        title="${actUnits ? 'Recycle selected units out of the checklist' : 'Selected lines have no unlisted units left'}"
+                        onclick="b2bListRecycleSelected()">Recycle Out${actUnits ? ` (${actUnits})` : ''}</button>
+                    ${canSendBtn ? `<button type="button" class="b2b-btn ${_b2bListActMode === 'send' ? 'b2b-btn-primary' : 'b2b-btn-secondary'}"
+                        ${actUnits ? '' : 'disabled'}
+                        title="${actUnits ? 'Send selected units to a different listing store' : 'Selected lines have no unlisted units left to send'}"
+                        onclick="b2bListToggleSend()">Send Lines${actUnits ? ` (${actUnits})` : ''}</button>` : ''}
+                </div>
+            </div>
+        </div>`;
+}
+
+async function b2bSendSelectedLines(btn) {
+    const deal = _b2bModalDeal;
+    if (!deal || !_b2bCanAccept() || !_b2bListSendTo) return;
+    const to = _b2bListSendTo;
+    const note = _b2bListSendNote.trim() || undefined;
+    const entries = _b2bListPickedLines()
+        .map(it => {
+            const qty = Math.max(1, Number(it.quantity) || 1);
+            const free = Math.max(0, qty - _b2bDone(it));
+            return { it, qty, free, take: Math.min(_b2bListSel[it.id] || 1, free) };
+        })
+        .filter(e => e.take > 0 && e.it.listing_store !== to);
+    if (!entries.length) return;
+
+    for (const e of entries) {
+        if (_b2bEntryNeedsSplit(e) && _b2bSplitBySerial(e.it)) {
+            if (_b2bSendSerialList(e.it).length !== e.take) {
+                return _b2bSay(`Pick ${e.take} serial${e.take === 1 ? '' : 's'} for ${_b2bItemName(e.it)} before sending.`, true);
+            }
+        }
+    }
+
+    const totalUnits = entries.reduce((n, e) => n + e.take, 0);
+    let relabel = false;
     try {
-        await _b2bBusy(btn, 'Moving…', () => _b2bSend({
-            action: 'transfer_items', id: deal.id, item_ids: ids, to_store: _b2bMoveTo,
-            note: _b2bMoveNote.trim() || undefined,
-            user: _b2bUser(), role: _b2bRole(), corp_delegated: _b2bHasCorpDelegation(),
-        }));
-        _b2bMoveSel = {};
-        _b2bMoveTo = null;
-        _b2bMoveNote = '';
-        closeAllModals();
+        await _b2bBusy(btn, 'Sending…', async () => {
+            const itemIds = [];
+            for (const e of entries) {
+                if (_b2bEntryNeedsSplit(e)) {
+                    const serials = _b2bSplitBySerial(e.it)
+                        ? _b2bSendSerialList(e.it)
+                        : _b2bSplitAllNoSerial(e.it) ? Array(e.take).fill(B2B_NO_SERIAL) : undefined;
+                    const out = await _b2bSend({ action: 'split_item', id: e.it.id, qty: e.take, serials });
+                    if (out && out.relabel) relabel = true;
+                    if (out && out.id) itemIds.push(out.id);
+                } else {
+                    itemIds.push(e.it.id);
+                }
+            }
+            await _b2bSend({
+                action: 'transfer_items', id: deal.id, item_ids: itemIds, to_store: to,
+                note,
+                user: _b2bUser(), role: _b2bRole(), corp_delegated: _b2bHasCorpDelegation(),
+            });
+        });
+        if (_b2bPendingUnit && entries.some(e => e.it.id === _b2bPendingUnit)) _b2bPendingUnit = null;
+        _b2bListSelReset();
         await b2bRefresh();
         const d = _b2bDealById(deal.id);
-        if (d && _b2bActionFor(d)) b2bOpenDeal(_b2bClickKind(d), d.id);
-        _b2bSay(`${ids.length} line${ids.length === 1 ? '' : 's'} moved.`);
+        if (d && _b2bActionFor(d)) await b2bOpenDeal(_b2bClickKind(d), d.id);
+        else closeAllModals();
+        _b2bSay(`Sent ${totalUnits} unit${totalUnits === 1 ? '' : 's'} to ${to}${relabel ? ' — reprint labels for split units' : ''}.`);
     } catch (e) {
-        alert(`Couldn't move those lines: ${e.message}`);
+        alert(`Couldn't send those lines: ${e.message}`);
     }
+}
+
+function b2bPrintSelectedLabels() {
+    const deal = _b2bModalDeal;
+    if (!deal) return;
+    const pairs = _b2bListPickedLines()
+        .filter(it => it.sku)
+        .map(it => ({ id: it.id, count: Math.max(1, _b2bListSel[it.id] || 1) }));
+    if (!pairs.length) return;
+    b2bPrintLabels(deal.id, pairs);
+}
+
+function b2bWipeSelected() {
+    if (!_b2bIsCorp()) return _b2bSay('Only corp can certify a data wipe.', true);
+    const todo = _b2bListPickedLines().map(it => {
+        const q = Math.max(1, Number(it.quantity) || 1);
+        const room = it.wipe_required ? Math.max(0, q - (Number(it.wiped_qty) || 0)) : 0;
+        return { it, units: Math.min(_b2bListSel[it.id] || 1, room) };
+    }).filter(x => x.units > 0);
+    if (!todo.length) return;
+    const total = todo.reduce((n, x) => n + x.units, 0);
+    todo.forEach(({ it, units }) => {
+        const before = Number(it.wiped_qty) || 0;
+        it.wiped_qty = before + units;
+        _b2bDirty = true;
+        _b2bEnqueue(it.id, () => _b2bSend({ action: 'mark_wiped', id: it.id, units }))
+            .then(out => {
+                if (!out) return;
+                it.wiped_qty = out.wiped_qty;
+                _b2bRepaintListing();
+            })
+            .catch(e => {
+                it.wiped_qty = before;
+                _b2bRepaintListing();
+                _b2bScanFlash(e.message, true, it.id);
+            });
+    });
+    _b2bRepaintListing();
+    _b2bSay(`Certified ${total} unit${total === 1 ? '' : 's'} wiped across ${todo.length} line${todo.length === 1 ? '' : 's'}.`);
 }
 
 // --- splitting one line between stores ---------------------------------------
@@ -26693,13 +27031,10 @@ async function b2bMoveLines(btn) {
 // so this is only the editor: how many units go, or -- on a line with a serial
 // for every unit -- which ones.
 //
-// Offered in the two places lines are routed: the Split It Up picker, where the
-// new line arrives unplaced so it is the obvious next thing to place, and Move
-// Lines, where it arrives already ticked so only the destination is left to pick.
-// In Move Lines it works on a line with units already listed, too -- splitting
-// off the unlisted remainder is how part of such a line gets to move at all.
+// Offered in the Split It Up picker (new line arrives unplaced) and in the
+// listing row's ... menu (new line arrives selected for Send Lines).
 let _b2bSplitting   = null;         // itemId whose editor is open
-let _b2bSplitCtx    = 'assign';     // 'assign' | 'move' -- which screen to repaint
+let _b2bSplitCtx    = 'assign';     // 'assign' | 'listing' -- which screen to repaint
 let _b2bSplitQty    = 1;
 let _b2bSplitSerial = {};           // index into serial_list -> true
 
@@ -26801,9 +27136,9 @@ async function b2bMergeLine(itemId, ctx, btn) {
         return;
     }
     delete _b2bSplitPlan[itemId];
-    delete _b2bMoveSel[itemId];
+    delete _b2bListSel[itemId];
     try { _b2bModalItems = await _b2bGet(`deal_id=${encodeURIComponent(deal.id)}${_b2bScopeQs()}`); } catch (_) {}
-    _b2bSplitCtx = ctx === 'move' ? 'move' : 'assign';
+    _b2bSplitCtx = ctx === 'listing' ? 'listing' : 'assign';
     _b2bSplitHostRepaint();
     if (typeof _b2bRepaintListing === 'function' && document.getElementById('b2bListRows')) _b2bRepaintListing();
     if (out && out.sku) {
@@ -26812,12 +27147,12 @@ async function b2bMergeLine(itemId, ctx, btn) {
 }
 
 function _b2bSplitHostRepaint() {
-    if (_b2bSplitCtx === 'move') _b2bPaintMoveLines();
+    if (_b2bSplitCtx === 'listing') _b2bRepaintListing();
     else _b2bSplitRepaint();
 }
 function b2bSplitOpen(itemId, ctx) {
     _b2bSplitting = itemId;
-    _b2bSplitCtx = ctx === 'move' ? 'move' : 'assign';
+    _b2bSplitCtx = ctx === 'listing' ? 'listing' : 'assign';
     _b2bSplitQty = 1;
     _b2bSplitSerial = {};
     _b2bSplitHostRepaint();
@@ -26861,8 +27196,8 @@ async function b2bSplitGo(itemId, btn) {
     }
     _b2bSplitting = null;
     try { _b2bModalItems = await _b2bGet(`deal_id=${encodeURIComponent(deal.id)}${_b2bScopeQs()}`); } catch (_) {}
-    // In Move Lines the new line is what is being moved, so it arrives ticked.
-    if (_b2bSplitCtx === 'move' && out && out.id) _b2bMoveSel[out.id] = true;
+    // On the listing screen the split line arrives selected so the pinned bar offers Send Lines right away.
+    if (_b2bSplitCtx === 'listing' && out && out.id) _b2bListSel[out.id] = qty;
     _b2bSplitHostRepaint();
     if (typeof _b2bRepaintListing === 'function' && document.getElementById('b2bListRows')) _b2bRepaintListing();
     if (out && out.sku) {
@@ -26901,6 +27236,9 @@ async function b2bLoadMoveHistory(el, dealId) {
     let rows;
     try {
         rows = await _b2bGet(`transfers=${encodeURIComponent(dealId)}${_b2bScopeQs()}`);
+        if (_b2bModalDeal && _b2bModalDeal.id === dealId && Array.isArray(rows)) {
+            _b2bModalTransfers = rows;
+        }
     } catch (e) {
         delete el.dataset.loaded;
         body.innerHTML = `<div class="b2b-hint">Couldn't load the history: ${escapeHtml(e.message)}</div>`;
@@ -27789,6 +28127,7 @@ let _b2bSheetId = null;
 function _b2bRepaintItems() {
     const wrap = document.getElementById('b2bItemGrid');
     if (wrap) wrap.innerHTML = _b2bItemSheet();
+    if (document.getElementById('b2bListRows')) _b2bRepaintListing();
     _b2bPaintTotals();
     // Keep an open detail sheet in step with the grid it hangs off -- a tag or
     // disposition change repaints both. If the line it belongs to is gone, so is
@@ -29767,36 +30106,294 @@ function _b2bListLeftText() {
     return left ? `${left} unit${left === 1 ? '' : 's'} left to list` : '';
 }
 
+function _b2bListQuickToolsHtml(deal) {
+    if (!deal || deal.stage !== 'listing' || _b2bListTab !== 'todo') return '';
+    const own = _b2bMyLines();
+    const scrapN = own.filter(it => _b2bIsScrap(it) && !_b2bSatisfied(it)).length;
+    const stores = _b2bIsCorp() && _b2bIsSplit(deal)
+        ? [...new Set(own.filter(it => !_b2bSatisfied(it) && it.listing_store).map(it => it.listing_store))].sort()
+        : [];
+    return [
+        scrapN ? `<button type="button" class="b2b-btn b2b-btn-secondary" onclick="b2bListSelPick('scrap')"
+            title="Select every outstanding recycle line">Select Recycle (${scrapN})</button>` : '',
+        ...stores.map(s => `<button type="button" class="b2b-btn b2b-btn-secondary" onclick="b2bListSelPick('store:${s}')"
+            title="Select every outstanding line assigned to ${s}">Select ${escapeHtml(s)}</button>`),
+    ].filter(Boolean).join('');
+}
+
+function _b2bListAutoLine(deal) {
+    if (!deal) return '';
+    if (deal.stage === 'completed') return 'All units processed — deal completed automatically';
+    if (_b2bMyPartDone(deal)) return 'All units in your store’s part processed — part complete';
+    if (_b2bIsSplit(deal) && !_b2bIsCorp()) return 'Your store’s part completes automatically when processed';
+    return 'Completes automatically once all units are processed';
+}
+
+function b2bSetListTab(tab) {
+    const next = tab === 'done' ? 'done' : 'todo';
+    if (next === 'done') {
+        _b2bListSelReset();
+        b2bRowMenuClose();
+    }
+    _b2bListTab = next;
+    _b2bRepaintListing();
+    if (next === 'todo' && window.innerWidth > 760) document.getElementById('b2bScanIn')?.focus();
+}
+
+function _b2bProcessedSummary() {
+    const deal = _b2bModalDeal;
+    const own = _b2bMyLines();
+    const ownIds = new Set(own.map(i => i.id));
+    const canUndo = !!(deal && deal.stage === 'listing');
+    const entries = [];
+    let listedUnits = 0, recycledUnits = 0, recycledCost = 0, movedUnits = 0, movedOutUnits = 0;
+
+    own.forEach(it => {
+        const listed = Number(it.listed_qty) || 0;
+        if (listed > 0) {
+            listedUnits += listed;
+            entries.push({
+                kind: 'listed', qty: listed, it, canUndo,
+                store: it.listing_store || deal?.listing_store || '',
+            });
+        }
+        const recycled = Number(it.recycled_qty) || 0;
+        if (recycled > 0) {
+            const uc = _b2bIsBuy(it) ? (Number(it.cost != null ? it.cost : it.offer) || 0) : 0;
+            recycledUnits += recycled;
+            recycledCost += uc * recycled;
+            entries.push({
+                kind: 'recycled', qty: recycled, it, uc, writeOff: uc * recycled, canUndo,
+                store: it.listing_store || deal?.listing_store || '',
+            });
+        }
+    });
+
+    (_b2bModalTransfers || []).forEach(r => {
+        if (!r || (r.kind !== 'item' && r.kind !== 'listing')) return;
+        const liveIt = r.item_id ? _b2bModalItems.find(x => x.id === r.item_id) : null;
+        const snap = r.item || {};
+        const qty = r.kind === 'listing'
+            ? (Number(r.qty || deal?.total_units) || _b2bModalItems.reduce((n, x) => n + (Number(x.quantity) || 1), 0) || null)
+            : (Number(r.qty || snap.quantity || liveIt?.quantity) || null);
+        const countAs = qty || 1;
+        movedUnits += countAs;
+        if (!r.item_id || !ownIds.has(r.item_id)) movedOutUnits += countAs;
+        entries.push({ kind: 'transfer', qty, row: r, liveIt, snap });
+    });
+
+    const todoLines = own.filter(it => !_b2bSatisfied(it)).length;
+    const todoUnits = own.reduce((n, it) => n + Math.max(0, (Number(it.quantity) || 1) - _b2bDone(it)), 0);
+    const doneUnits = listedUnits + recycledUnits;
+    const transferCount = entries.filter(e => e.kind === 'transfer').length;
+    const badge = doneUnits + movedOutUnits || (transferCount ? movedUnits : 0);
+    return {
+        entries, listedUnits, recycledUnits, recycledCost, movedUnits, movedOutUnits,
+        transferCount, todoLines, todoUnits, doneUnits, badge,
+    };
+}
+
+function _b2bListTabsHtml() {
+    const s = _b2bProcessedSummary();
+    const meta = _b2bListTab === 'todo'
+        ? (s.todoUnits
+            ? `${s.todoLines} line${s.todoLines === 1 ? '' : 's'} · ${s.todoUnits} unit${s.todoUnits === 1 ? '' : 's'} remaining`
+            : 'All units processed')
+        : ([
+            s.listedUnits ? `${s.listedUnits} listed` : '',
+            s.recycledUnits ? `${s.recycledUnits} recycled` : '',
+            s.transferCount ? `${s.movedUnits} transferred` : '',
+          ].filter(Boolean).join(' · ') || 'Nothing processed yet');
+    return `
+        <div class="b2b-ltabs" role="tablist" aria-label="Listing progress views">
+            <div class="b2b-ltabs-btns">
+                <button type="button" class="b2b-ltab ${_b2bListTab === 'todo' ? 'on' : ''}" role="tab"
+                    aria-selected="${_b2bListTab === 'todo'}" onclick="b2bSetListTab('todo')">
+                    Needs Processed <span class="b2b-ltab-ct">${s.todoUnits}</span>
+                </button>
+                <button type="button" class="b2b-ltab ${_b2bListTab === 'done' ? 'on' : ''}" role="tab"
+                    aria-selected="${_b2bListTab === 'done'}" onclick="b2bSetListTab('done')">
+                    Processed <span class="b2b-ltab-ct">${s.badge}</span>
+                </button>
+            </div>
+            <span class="b2b-ltabs-meta">${escapeHtml(meta)}</span>
+        </div>`;
+}
+
+function _b2bProcessedHtml() {
+    const deal = _b2bModalDeal;
+    const s = _b2bProcessedSummary();
+    const sumHtml = `
+        <div class="b2b-proc-sum">
+            <div class="b2b-proc-stat ${s.listedUnits ? 'on listed' : ''}">
+                <span class="b2b-proc-sk">Listed</span>
+                <span class="b2b-proc-sv"><b>${s.listedUnits}</b> unit${s.listedUnits === 1 ? '' : 's'}</span>
+            </div>
+            <div class="b2b-proc-stat ${s.recycledUnits ? 'on recycled' : ''}">
+                <span class="b2b-proc-sk">Recycled Out</span>
+                <span class="b2b-proc-sv"><b>${s.recycledUnits}</b> unit${s.recycledUnits === 1 ? '' : 's'}${
+                    s.recycledCost > 0 ? `<small>−${_b2bMoney(s.recycledCost, 2)} cost</small>` : ''}</span>
+            </div>
+            <div class="b2b-proc-stat ${s.transferCount ? 'on moved' : ''}">
+                <span class="b2b-proc-sk">Transferred</span>
+                <span class="b2b-proc-sv"><b>${s.transferCount ? s.movedUnits : 0}</b> unit${(s.transferCount ? s.movedUnits : 0) === 1 ? '' : 's'}${
+                    s.transferCount ? `<small>${s.transferCount} move${s.transferCount === 1 ? '' : 's'}</small>` : ''}</span>
+            </div>
+        </div>`;
+
+    if (!s.entries.length) {
+        return `${sumHtml}
+            <div class="b2b-empty sm b2b-proc-empty">
+                <div class="b2b-empty-t">Nothing processed yet</div>
+                <div class="b2b-empty-s">Units appear here with their quantity and destination as soon as they are listed, recycled out, or transferred.</div>
+            </div>`;
+    }
+
+    const rowsHtml = s.entries.map(e => {
+        if (e.kind === 'listed') {
+            const it = e.it;
+            const spec = _b2bQuoteDesc(it);
+            const codes = (it.listings || []).length ? `
+                <div class="b2b-lcodes b2b-proc-codes">
+                    ${it.listings.map(l => `
+                    <span class="b2b-lcode" title="${(Number(l.units) || 1)} unit${(Number(l.units) || 1) === 1 ? '' : 's'} · listed by ${escapeHtml(l.listed_by || 'unknown')}">
+                        <span class="b2b-mono">${escapeHtml(l.shopify_barcode)}</span>${(Number(l.units) || 1) > 1 ? `<span class="b2b-lcode-n">×${Number(l.units)}</span>` : ''}
+                        ${e.canUndo ? `<button type="button" class="b2b-lcode-x" title="Remove this barcode and return to Needs Processed"
+                            onclick="b2bUnlistUnit('${it.id}','${l.id}')">×</button>` : ''}
+                    </span>`).join('')}
+                </div>` : '';
+            const acts = [
+                e.canUndo ? `<button type="button" class="b2b-mini" onclick="b2bUnlistUnit('${it.id}')" title="Return 1 unit to Needs Processed">Undo 1</button>` : '',
+                it.sku ? `<button type="button" class="b2b-mini" onclick="b2bPrintLabels('${deal?.id || ''}','${it.id}')">Print Label</button>` : '',
+            ].filter(Boolean).join('');
+            return `
+                <div class="b2b-proc-row is-listed">
+                    <span class="b2b-proc-qty"><span class="b2b-proc-qpill listed">${e.qty}</span></span>
+                    <span class="b2b-proc-line b2b-mono">${escapeHtml(_b2bLineNo(it))}</span>
+                    <span class="b2b-proc-item">
+                        <span class="b2b-proc-name"><b>${escapeHtml(_b2bItemName(it))}</b>
+                            ${it.condition ? `<span class="b2b-lcond">${escapeHtml(it.condition)}</span>` : ''}</span>
+                        ${spec || it.sku ? `<span class="b2b-proc-sub">${escapeHtml([it.sku, spec].filter(Boolean).join(' · '))}</span>` : ''}
+                    </span>
+                    <span class="b2b-proc-what">
+                        <span class="b2b-proc-headrow">
+                            <span class="b2b-proc-badge listed">Listed</span>
+                            ${e.store ? _b2bStoreTag(e.store) : ''}
+                            ${!_b2bIsScrap(it) && Number(it.value) ? `<span class="b2b-proc-muted">${_b2bMoney(it.value)} value ea</span>` : ''}
+                        </span>
+                        ${codes}
+                    </span>
+                    <span class="b2b-proc-acts">${acts}</span>
+                </div>`;
+        }
+        if (e.kind === 'recycled') {
+            const it = e.it;
+            const spec = _b2bQuoteDesc(it);
+            const disp = _b2bDispOf(it);
+            const whyHtml = e.writeOff > 0
+                ? `<span class="b2b-proc-cost">Written off −${_b2bMoney(e.writeOff, 2)} at cost (${_b2bMoney(e.uc, 2)}/ea)</span>`
+                : `<span class="b2b-proc-muted">${_b2bIsScrap(it) ? 'Quoted as Recycle' : escapeHtml(B2B_DISP[disp].label)} · $0 cost</span>`;
+            const acts = e.canUndo
+                ? `<button type="button" class="b2b-mini" onclick="b2bUnRecycleUnit('${it.id}')" title="Return 1 unit to Needs Processed">Put 1 Back</button>`
+                : '';
+            return `
+                <div class="b2b-proc-row is-recycled">
+                    <span class="b2b-proc-qty"><span class="b2b-proc-qpill recycled">${e.qty}</span></span>
+                    <span class="b2b-proc-line b2b-mono">${escapeHtml(_b2bLineNo(it))}</span>
+                    <span class="b2b-proc-item">
+                        <span class="b2b-proc-name"><b>${escapeHtml(_b2bItemName(it))}</b>
+                            ${it.condition ? `<span class="b2b-lcond">${escapeHtml(it.condition)}</span>` : ''}</span>
+                        ${spec || it.sku ? `<span class="b2b-proc-sub">${escapeHtml([it.sku, spec].filter(Boolean).join(' · '))}</span>` : ''}
+                    </span>
+                    <span class="b2b-proc-what">
+                        <span class="b2b-proc-headrow">
+                            <span class="b2b-proc-badge recycled">Recycled Out</span>
+                            ${e.store ? _b2bStoreTag(e.store) : ''}
+                            ${whyHtml}
+                        </span>
+                    </span>
+                    <span class="b2b-proc-acts">${acts}</span>
+                </div>`;
+        }
+        const r = e.row;
+        const liveIt = e.liveIt;
+        const snap = e.snap || {};
+        const lineNo = r.kind === 'listing'
+            ? 'DEAL'
+            : (liveIt ? _b2bLineNo(liveIt) : (snap.line_no != null ? String(snap.line_no).padStart(4, '0') : '—'));
+        const name = r.kind === 'listing'
+            ? 'Whole-deal listing transfer'
+            : (liveIt ? _b2bItemName(liveIt) : ([snap.make, snap.model].filter(Boolean).join(' ') || 'Transferred line'));
+        const sku = r.kind === 'listing' ? (deal?.ref || '') : ((liveIt && liveIt.sku) || snap.sku || '');
+        const cond = (liveIt && liveIt.condition) || snap.condition || '';
+        const liveWhere = (_b2bIsCorp() && liveIt && !_b2bSatisfied(liveIt))
+            ? `<span class="b2b-proc-muted">Now in ${escapeHtml(liveIt.listing_store || r.to_store || 'store')} Needs Processed</span>`
+            : '';
+        return `
+            <div class="b2b-proc-row is-moved">
+                <span class="b2b-proc-qty"><span class="b2b-proc-qpill moved">${e.qty != null ? escapeHtml(String(e.qty)) : 'Line'}</span></span>
+                <span class="b2b-proc-line b2b-mono">${escapeHtml(lineNo)}</span>
+                <span class="b2b-proc-item">
+                    <span class="b2b-proc-name"><b>${escapeHtml(name)}</b>
+                        ${cond ? `<span class="b2b-lcond">${escapeHtml(cond)}</span>` : ''}</span>
+                    ${sku ? `<span class="b2b-proc-sub b2b-mono">${escapeHtml(sku)}</span>` : ''}
+                </span>
+                <span class="b2b-proc-what">
+                    <span class="b2b-proc-headrow">
+                        <span class="b2b-proc-badge moved">Transferred</span>
+                        <span class="b2b-proc-route">${_b2bStoreTag(r.from_store)} <span class="b2b-proc-arr">→</span> ${_b2bStoreTag(r.to_store)}</span>
+                        <span class="b2b-proc-muted">by ${escapeHtml(r.moved_by || 'Corp')}${r.created_at ? ` · ${_b2bDate(r.created_at)}` : ''}</span>
+                    </span>
+                    ${r.note ? `<span class="b2b-proc-note">“${escapeHtml(r.note)}”</span>` : ''}
+                    ${liveWhere}
+                </span>
+                <span class="b2b-proc-acts"></span>
+            </div>`;
+    }).join('');
+
+    return `${sumHtml}
+        <div class="b2b-proc-table">
+            <div class="b2b-proc-head">
+                <span>Qty</span><span>Line</span><span>Item</span><span>What Happened</span><span></span>
+            </div>
+            ${rowsHtml}
+        </div>`;
+}
+
 function _b2bStageListing(deal) {
     _b2bPendingUnit = null;
-    // On the workspace (2026-10). The scan bar, progress and sheet stay as they
-    // were -- they are the job -- and the footer's tools moved to the tools row.
-    // On a split deal Complete finishes THIS STORE'S part, and the deal follows
-    // once the last part lands -- so the label says whose part, and
-    // _b2bAllSatisfied is already only counting the lines this user was sent.
+    _b2bListSelReset();
+    _b2bListTab = _b2bMyLines().some(it => !_b2bSatisfied(it)) ? 'todo' : 'done';
+    const onTodo = _b2bListTab === 'todo';
+    const activeListing = deal.stage === 'listing';
     _b2bShowDeal({
         ws: true,
         deal,
         delDeal: deal,
-        stage: 'listing',
+        stage: deal.stage === 'completed' ? 'completed' : 'listing',
         sheet: true,
         eyebrow: deal.ref,
         title: deal.client?.company || 'Deal',
         menu: _b2bDeclineMenu(deal),
-        tools: _b2bPrintAllBtn(deal) + _b2bRecycleManyBtn(deal) + _b2bMoveLinesBtn(deal) + _b2bMoveBtn(deal),
+        tools: _b2bPrintAllBtn(deal) + `<span id="b2bListQuickTools" class="b2b-list-qtools">${_b2bListQuickToolsHtml(deal)}</span>`,
         next: {
-            primary: { id: 'b2bListDone', disabled: !_b2bAllSatisfied(), onclick: `b2bCompleteDeal('${deal.id}',this)`,
-                       label: _b2bIsSplit(deal) && !_b2bIsCorp() ? 'My Part Is Done' : 'Complete Deal' },
+            line: `<span id="b2bListAutoLine">${escapeHtml(_b2bListAutoLine(deal))}</span>`,
             why: _b2bListLeftText(),
         },
         side: `${_b2bLiveProofs().length ? _b2bSection('Approval email', _b2bLiveProofs().map(_b2bProofRowHtml).join(''),
                     { n: _b2bLiveProofs().length }) : ''}${_b2bMoveHistorySec(deal)}`,
         main: `
-            ${_b2bConservativeNote()}
-            <div id="b2bScanWrap">${_b2bScanBar(deal)}</div>
+            <div id="b2bListNoteWrap" ${onTodo && activeListing ? '' : 'hidden'}>${_b2bConservativeNote()}</div>
             <div id="b2bListProg">${_b2bListProgress()}</div>
-            <div id="b2bListRows" class="b2b-items b2b-ss b2b-lgrid">${_b2bListRows()}</div>`,
-        after: () => document.getElementById('b2bScanIn')?.focus(),
+            <div id="b2bListTabs">${_b2bListTabsHtml()}</div>
+            <div id="b2bScanWrap" ${onTodo && activeListing ? '' : 'hidden'}>${_b2bScanBar(deal)}</div>
+            <div id="b2bListRows" class="b2b-items b2b-ss b2b-lgrid" ${onTodo ? '' : 'hidden'}>${_b2bListRows()}</div>
+            <div id="b2bListProcessed" class="b2b-proc-wrap" ${onTodo ? 'hidden' : ''}>${_b2bProcessedHtml()}</div>
+            <div id="b2bListSelWrap" class="b2b-selwrap" ${onTodo ? '' : 'hidden'}>${_b2bListSelBar()}</div>`,
+        after: () => {
+            if (_b2bListTab === 'todo') document.getElementById('b2bScanIn')?.focus();
+            _b2bMaybeAutoComplete(deal.id);
+        },
     });
 }
 
@@ -29948,10 +30545,7 @@ function _b2bListProgress() {
                             : ''}</span>
                     <span>${finished
                         ? '<b>Complete</b>'
-                        : `<b>${p.done_units}</b> of ${p.total_units} units · ${q}%${
-                            p.total_units && p.done_units >= p.total_units && _b2bCanAccept()
-                                ? ` <button class="b2b-mini" onclick="b2bCompletePart('${deal.id}','${p.store}',this)">Mark Complete</button>`
-                                : ''}`}</span>
+                        : `<b>${p.done_units}</b> of ${p.total_units} units · ${q}%`}</span>
                 </div>
                 ${finished ? '' : `<div class="b2b-pace-bar sm"><i style="width:${q}%"></i></div>`}
             </div>`;
@@ -30026,6 +30620,22 @@ function _b2bListRows() {
     if (!_b2bModalItems.length) {
         return `<div class="b2b-empty sm"><div class="b2b-empty-t">Nothing to list</div></div>`;
     }
+    _b2bListSelClamp();
+    const openModalItems = _b2bModalItems.filter(i => !_b2bSatisfied(i));
+    if (!openModalItems.length) {
+        return `<div class="b2b-empty sm b2b-list-allclear">
+            <div class="b2b-empty-t">All units processed</div>
+            <div class="b2b-empty-s">Every unit has been processed — check the Processed tab for what went where.</div>
+        </div>`;
+    }
+    const ownOpen = _b2bMyLines().filter(i => !_b2bSatisfied(i));
+    const pickedCount = Object.keys(_b2bListSel).filter(k => _b2bListSel[k] > 0).length;
+    const allPicked = ownOpen.length > 0 && ownOpen.every(i => _b2bListSel[i.id] > 0);
+    const somePicked = pickedCount > 0 && !allPicked;
+    const showStore = _b2bIsCorp() && (
+        _b2bIsSplit(_b2bModalDeal) || new Set(_b2bModalItems.map(i => i.listing_store).filter(Boolean)).size > 1
+    );
+
     // The three required specs get their own columns (as on the pricing sheet);
     // the optional ones (GPU, battery) ride under the item name.
     const reqSpecs = B2B_SPEC_FIELDS.filter(f => f.req);
@@ -30040,17 +30650,21 @@ function _b2bListRows() {
     };
     const head = `
         <div class="b2b-prow b2b-phead">
+            <span class="b2b-phead-sel"><label class="b2b-phead-sellbl"><input type="checkbox" class="b2b-lchk" ${allPicked ? 'checked' : ''} data-partial="${somePicked ? '1' : ''}"
+                aria-label="Select all lines" title="${allPicked ? 'Clear selection' : 'Select all outstanding lines'}"
+                onchange="b2bListSelAll(this.checked)">Qty</label></span>
             <span>${sortHd('line', 'Line')}</span><span>Item</span>
             ${reqSpecs.map(f => `<span>${escapeHtml(f.label)}</span>`).join('')}
             <span>Serials</span>
             <span class="r">${sortHd('value', 'Value ea')}</span><span class="r">Cost ea</span><span class="r">${sortHd('total', 'Line total')}</span>
-            <span class="c">Listed</span><span></span>
+            <span class="c">Listing</span><span></span>
         </div>`;
 
-    const rows = _b2bListSorted(_b2bModalItems).map(it => {
+    const rows = _b2bListSorted(openModalItems).map(it => {
         const qty = Number(it.quantity) || 1;
         const listed = Number(it.listed_qty) || 0;
         const recycled = Number(it.recycled_qty) || 0;
+        const rem = Math.max(1, qty - listed - recycled);
         const ok = _b2bSatisfied(it);
         const waiting = _b2bPendingUnit === it.id;
         const scrap = _b2bIsScrap(it);
@@ -30059,6 +30673,8 @@ function _b2bListRows() {
         const carries = _b2bSpecsFor(it);
         const serials = _b2bSerials(it);
         const extra = _b2bSpecsFor(it).filter(f => !f.req).map(f => it[f.key]).filter(Boolean);
+        const selQty = _b2bListSel[it.id] || 0;
+        const selMax = _b2bListSelMax(it);
         // PER UNIT, NOT PER LINE (Nick, 2026-09-10).
         //
         // These two columns used to read value x quantity and cost x quantity.
@@ -30096,10 +30712,10 @@ function _b2bListRows() {
         const needsWipe = !!it.wipe_required && listed >= wiped;
         const blockTitle = scrap ? 'Recycle lines are never listed'
             : needsWipe ? `Certify a data wipe first — ${wiped} of ${qty} wiped`
-            : 'List one unit — asks for its Shopify barcode';
+            : 'List units — asks for the Shopify barcode';
 
         // Corp-only wipe certification; the store still sees the flag/count so a
-        // disabled "+" is never inexplicable.
+        // disabled "+ List" is never inexplicable.
         const wipeStrip = it.wipe_required ? `
             <div class="b2b-lwipe ${wiped >= qty ? 'done' : ''}">
                 ${_b2bIco('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>')}
@@ -30138,9 +30754,41 @@ function _b2bListRows() {
                 </span>`).join('')}
             </div>` : '';
 
+        const splitEd = _b2bSplitCtx === 'listing' ? _b2bSplitEditorHtml(it) : '';
+        const subMeta = [...extra, it.split_from ? _b2bSplitFromNote(it).replace(/^\s*·\s*/, '') : ''].filter(Boolean);
+        const qtyDisplay = selQty
+            ? (selMax > 1
+                ? `<label class="b2b-lsel-qty" title="Act on this many of the ${selMax} remaining unit${selMax === 1 ? '' : 's'}">
+                        <input type="number" min="1" max="${selMax}" value="${selQty}" aria-label="Units selected"
+                            oninput="b2bListSelQty('${it.id}',this.value)" onchange="b2bListSelQtyCommit('${it.id}',this)">
+                        <i>/${selMax}</i>
+                   </label>`
+                : `<span class="b2b-lsel-qty static" title="1 unit selected"><b>1</b></span>`)
+            : `<span class="b2b-lqty-read" title="${rem} unit${rem === 1 ? '' : 's'} needing processing${
+                listed || recycled ? ` (${listed ? `${listed} listed` : ''}${listed && recycled ? ', ' : ''}${recycled ? `${recycled} recycled` : ''} of ${qty} in Processed)` : ''
+            } — tick to select"><b>${rem}</b></span>`;
+
+        const listCtrl = scrap
+            ? `<span class="b2b-list-pill is-scrap" title="Recycle lines are recycled out rather than listed">
+                   <button type="button" class="b2b-unlist-seg is-zero" disabled onclick="b2bUnlistUnit('${it.id}')">−</button>
+                   <button type="button" class="b2b-list-seg" disabled onclick="b2bAskShopify('${it.id}')">Recycle</button>
+               </span>`
+            : `<span class="b2b-list-pill ${listed > 0 ? 'has-undo' : ''} ${ok ? 'is-done' : ''}">
+                   <button type="button" class="b2b-unlist-seg ${listed > 0 ? '' : 'is-zero'}" ${listed <= 0 ? 'disabled' : ''}
+                       title="Undo the last listed unit" onclick="b2bUnlistUnit('${it.id}')">−</button>
+                   <button type="button" class="b2b-list-seg ${ok ? 'done' : ''}" ${ok || needsWipe ? 'disabled' : ''}
+                       title="${escapeHtml(blockTitle)}" onclick="b2bAskShopify('${it.id}')">${ok ? '✓ Listed' : '+ List'}</button>
+               </span>`;
+
         return `
-        <div class="b2b-pline b2b-lline ${ok ? 'b2b-lok' : ''} ${scrap ? 'b2b-scrap' : ''} ${waiting ? 'b2b-lwait' : ''}" id="b2bLrow-${it.id}">
+        <div class="b2b-pline b2b-lline ${ok ? 'b2b-lok' : ''} ${scrap ? 'b2b-scrap' : ''} ${waiting ? 'b2b-lwait' : ''} ${selQty ? 'b2b-lsel' : ''}" id="b2bLrow-${it.id}">
             <div class="b2b-prow">
+                <span class="b2b-pcell b2b-lc-sel">
+                    <input type="checkbox" class="b2b-lchk" ${selQty ? 'checked' : ''}
+                        aria-label="Select ${escapeHtml(_b2bItemName(it))}"
+                        onchange="b2bListSelToggle('${it.id}')">
+                    ${qtyDisplay}
+                </span>
                 <span class="b2b-pcell b2b-pc-sku" title="${escapeHtml(it.sku || '')}">
                     ${ok ? `<span class="b2b-lcheck">${_b2bIco('<polyline points="20 6 9 17 4 12"/>')}</span>` : ''}
                     <span class="b2b-mono">${escapeHtml(_b2bLineNo(it))}</span>
@@ -30148,8 +30796,9 @@ function _b2bListRows() {
                 <span class="b2b-pcell b2b-lc-item">
                     <span class="b2b-lc-name"><b>${escapeHtml(_b2bItemName(it))}</b>
                         ${it.condition ? `<span class="b2b-lcond">${escapeHtml(it.condition)}</span>` : ''}
-                        ${!_b2bIsBuy(it) ? `<span class="b2b-doc-rec ${scrap ? '' : 'nrv'}">${escapeHtml(B2B_DISP[disp].label)}</span>` : ''}</span>
-                    ${extra.length ? `<span class="b2b-lc-sub">${escapeHtml(extra.join(' · '))}</span>` : ''}
+                        ${!_b2bIsBuy(it) ? `<span class="b2b-doc-rec ${scrap ? '' : 'nrv'}">${escapeHtml(B2B_DISP[disp].label)}</span>` : ''}
+                        ${showStore && it.listing_store ? _b2bStoreTag(it.listing_store) : ''}</span>
+                    ${subMeta.length ? `<span class="b2b-lc-sub">${escapeHtml(subMeta.join(' · '))}</span>` : ''}
                     ${notes}
                 </span>
                 ${reqSpecs.map(f => `<span class="b2b-pcell b2b-lc-spec">${carries.some(s => s.key === f.key) && String(it[f.key] || '').trim() ? escapeHtml(it[f.key]) : '<span class="b2b-f-off">—</span>'}</span>`).join('')}
@@ -30160,20 +30809,14 @@ function _b2bListRows() {
                 <span class="b2b-pcell n b2b-lc-tot"
                     title="${scrap ? '' : `Every unit on this line: ${qty} x ${_b2bMoney(lineValue)}`}">${
                     scrap ? '<span class="b2b-f-off">—</span>' : _b2bMoney(lineTotal)}</span>
-                <span class="b2b-pcell b2b-lc-prog">
-                    <button class="b2b-step" ${listed <= 0 ? 'disabled' : ''} title="Undo the last one" onclick="b2bUnlistUnit('${it.id}')">−</button>
-                    <span class="b2b-lc-count"><b>${listed}</b>/${qty}</span>
-                    <button class="b2b-step up" ${ok || scrap || needsWipe ? 'disabled' : ''} title="${escapeHtml(blockTitle)}" onclick="b2bAskShopify('${it.id}')">+</button>
-                </span>
-                <!-- Four controls became one. The listed stepper next door is
-                     the loop a lister runs all day and stays on the row; the
-                     recycle stepper, "Recycle..." and the barcode button move
-                     into the menu, which inherits the barcode's colour and the
-                     recycled count so neither signal is lost. See
-                     _b2bRowActsBtn. -->
+                <span class="b2b-pcell b2b-lc-prog">${listCtrl}</span>
+                <!-- The List pill next door is the loop a lister runs all day
+                     and stays on the row; single-line print, recycle and
+                     split/merge live in the menu, which inherits the barcode's
+                     colour and the recycled count. See _b2bRowActsBtn. -->
                 <span class="b2b-pcell b2b-pc-acts">${_b2bRowActsBtn(it, ok)}</span>
             </div>
-            ${(wipeStrip || codes) ? `<div class="b2b-lextra">${wipeStrip}${codes}</div>` : ''}
+            ${(wipeStrip || codes || splitEd) ? `<div class="b2b-lextra">${wipeStrip}${codes}${splitEd}</div>` : ''}
         </div>`;
     }).join('');
 
@@ -30216,14 +30859,38 @@ function b2bMarkWiped(itemId) {
 }
 
 function _b2bRepaintListing() {
+    const deal = _b2bModalDeal;
+    const onTodo = _b2bListTab === 'todo';
+    const activeListing = !!(deal && deal.stage === 'listing');
     const rows = document.getElementById('b2bListRows');
+    const proc = document.getElementById('b2bListProcessed');
+    const tabs = document.getElementById('b2bListTabs');
     const prog = document.getElementById('b2bListProg');
-    if (rows) rows.innerHTML = _b2bListRows();
+    const scan = document.getElementById('b2bScanWrap');
+    const note = document.getElementById('b2bListNoteWrap');
+    const selWrap = document.getElementById('b2bListSelWrap');
+    const qtools = document.getElementById('b2bListQuickTools');
+    const autoLine = document.getElementById('b2bListAutoLine');
+
+    if (rows) {
+        rows.hidden = !onTodo;
+        rows.innerHTML = _b2bListRows();
+    }
+    if (proc) {
+        proc.hidden = onTodo;
+        proc.innerHTML = _b2bProcessedHtml();
+    }
+    if (tabs) tabs.innerHTML = _b2bListTabsHtml();
     if (prog) prog.innerHTML = _b2bListProgress();
-    // Listed / to-do value shift as units go up, so the stat block moves with them.
+    if (scan) scan.hidden = !(onTodo && activeListing);
+    if (note) note.hidden = !(onTodo && activeListing);
+    if (selWrap) selWrap.hidden = !onTodo;
+    if (qtools && deal) qtools.innerHTML = _b2bListQuickToolsHtml(deal);
+    if (autoLine && deal) autoLine.textContent = _b2bListAutoLine(deal);
+    _b2bPaintListSelBar();
+    // Keep both the workspace numbers block and any legacy stat block in step.
+    _b2bPaintTotals();
     _b2bPaintDealStats();
-    const done = document.getElementById('b2bListDone');
-    if (done) done.disabled = !_b2bAllSatisfied();
     _b2bWsWhy(_b2bListLeftText());
 }
 
@@ -30334,27 +31001,29 @@ function _b2bListUnit(it, code, units) {
     it.listed_qty = before.listed + n;
     _b2bPendingUnit = null;
     _b2bDirty = true;
+    const dealId = _b2bModalDeal?.id;
+    if (_b2bAllSatisfied()) _b2bListTab = 'done';
     _b2bRepaintScanBar();
     _b2bRepaintListing();
     _b2bScanFlash(`${code} → ${it.sku || 'line'} · ${it.listed_qty} of ${qty} listed`, false, it.id);
-    const done = _b2bAllSatisfied();
 
     _b2bEnqueue(it.id, () => _b2bSend({ action: 'list_unit', id: it.id, shopify_barcode: code, units: n }))
         .then(out => {
-            if (!out) return;
-            it.listed_qty = out.listed_qty;
-            it.recycled_qty = out.recycled_qty;
-            it.listings = out.listings || it.listings;
-            _b2bRepaintListing();
+            if (out) {
+                if (out.listed_qty != null) it.listed_qty = out.listed_qty;
+                if (out.recycled_qty != null) it.recycled_qty = out.recycled_qty;
+                it.listings = out.listings || it.listings;
+                _b2bRepaintListing();
+            }
+            _b2bMaybeAutoComplete(dealId);
         })
         .catch(e => {
             it.listed_qty = before.listed;
             it.listings = before.listings;
+            if (_b2bMyLines().some(x => !_b2bSatisfied(x))) _b2bListTab = 'todo';
             _b2bRepaintListing();
             _b2bScanFlash(e.message, true, it.id);
         });
-
-    if (done) _b2bCelebrate(_b2bModalDeal?.id);
 }
 
 // Undo one listed unit. Named barcodes come off individually; the bare "−"
@@ -30381,8 +31050,8 @@ function b2bUnlistUnit(itemId, listingId) {
     _b2bEnqueue(it.id, () => _b2bSend({ action: 'unlist_unit', id: it.id, listing_id: realId || undefined }))
         .then(out => {
             if (!out) return;
-            it.listed_qty = out.listed_qty;
-            it.recycled_qty = out.recycled_qty;
+            if (out.listed_qty != null) it.listed_qty = out.listed_qty;
+            if (out.recycled_qty != null) it.recycled_qty = out.recycled_qty;
             it.listings = out.listings || it.listings;
             _b2bRepaintListing();
         })
@@ -30402,33 +31071,30 @@ function _b2bRecycleApply(it, delta, opts) {
     const before = Number(it.recycled_qty) || 0;
     it.recycled_qty = Math.max(0, before + delta);
     _b2bDirty = true;
+    const dealId = _b2bModalDeal?.id;
     const defer = !!(opts && opts.deferPaint);
-    if (!defer) _b2bRepaintListing();
-    const done = !defer && _b2bAllSatisfied();
+    if (!defer) {
+        if (delta > 0 && _b2bAllSatisfied()) _b2bListTab = 'done';
+        _b2bRepaintListing();
+    }
 
     const action = delta > 0 ? 'recycle_units' : 'un_recycle';
     _b2bEnqueue(it.id, () => _b2bSend({ action, id: it.id, units: Math.abs(delta) }))
         .then(out => {
-            if (!out) return;
-            it.listed_qty = out.listed_qty;
-            it.recycled_qty = out.recycled_qty;
-            _b2bRepaintListing();
+            if (out) {
+                if (out.listed_qty != null) it.listed_qty = out.listed_qty;
+                if (out.recycled_qty != null) it.recycled_qty = out.recycled_qty;
+                _b2bRepaintListing();
+            }
+            if (delta > 0) _b2bMaybeAutoComplete(dealId);
         })
         .catch(e => {
             it.recycled_qty = before;
-            // If _b2bCelebrate already replaced the checklist before this save
-            // failed, restore the listing screen so the rollback is not hidden
-            // behind "Every unit is accounted for".
-            if (!document.getElementById('b2bListRows') && _b2bModalDeal?.stage === 'listing') {
-                _b2bStageListing(_b2bModalDeal);
-            } else {
-                _b2bRepaintListing();
-            }
+            if (_b2bMyLines().some(x => !_b2bSatisfied(x))) _b2bListTab = 'todo';
+            _b2bRepaintListing();
             _b2bScanFlash(e.message, true, it.id);
             if (document.getElementById('b2bDealMsg')) _b2bSay(e.message, true);
         });
-
-    if (delta > 0 && done) _b2bCelebrate(_b2bModalDeal?.id);
 }
 
 // The "+" on the recycle stepper (Ethan, 2026-08-21: "would be nice to have the
@@ -30469,198 +31135,107 @@ function b2bRecycleUnits(itemId) {
     _b2bRecycleApply(it, +units);
 }
 
-// --- recycling many lines out at once --------------------------------------
+// --- recycling selected lines out from the pinned listing bar -------------
 //
-// Nick, 2026-11-04: "Ability to mass recycle the recycle items out or select
-// given line items." A pallet's recycle lines are known at pricing, so by
-// listing they are a chore: open each row's menu, Recycle several, type the
-// count, confirm -- once per line.
-//
-// One picker does both halves of the ask. It opens with every outstanding
-// RECYCLE line already ticked (the mass case is then one click), and any other
-// line can be ticked beside them. A ticked line has ALL its outstanding units
-// recycled; part of a line is still the row menu's "Recycle several".
-//
-// No new server action: each line goes through _b2bRecycleApply, so it rides
-// the same per-item queue, rolls back on its own if its save fails, and is
-// undone the same way (the row menu's "Put one back"). Scoped to _b2bMyLines,
-// like Complete, so a store never recycles a line another store was sent.
-// No role gate, because recycling a single line has none either.
-let _b2bRecSel = {};                // itemId -> true, while picking
-let _b2bRecArmed = false;           // second-click confirm when bought cost > 0
-
+// Uses the left-side selection + unit counts directly from _b2bListSel. Scrap /
+// $0 lines recycle in one click; bought items with cost > $0 arm a two-step
+// Confirm Write-Off drawer inside the pinned bar so a stray tick never silently
+// writes off inventory cost.
 function _b2bRecRoom(it) { return Math.max(0, (Number(it.quantity) || 1) - _b2bDone(it)); }
-function _b2bRecLines()  { return _b2bMyLines().filter(it => _b2bRecRoom(it) > 0); }
 function _b2bRecUnitCost(it) { return _b2bIsBuy(it) ? (Number(it.cost != null ? it.cost : it.offer) || 0) : 0; }
 
-function _b2bRecycleManyBtn(deal) {
-    if (!deal || deal.stage !== 'listing') return '';
-    return `<button class="b2b-btn b2b-btn-secondary" onclick="b2bOpenRecycleMany()"
-        title="Recycle out every recycle line at once, or pick the lines">Recycle Out</button>`;
-}
-
-function b2bOpenRecycleMany() {
-    if (!_b2bModalDeal) return;
-    _b2bRecSel = {};
-    _b2bRecArmed = false;
-    _b2bRecLines().filter(_b2bIsScrap).forEach(it => { _b2bRecSel[it.id] = true; });
-    _b2bPaintRecycleMany();
-    toggleModal('b2bRecycleManyModal');
-}
-
-// Closes the picker and leaves the deal page up. closeAllModals() on its own
-// would take the deal with it; toggleModal on an open modal is the route that
-// asks for the page to be kept.
-function b2bCloseRecycleMany() {
-    _b2bRecArmed = false;
-    if (document.getElementById('b2bRecycleManyModal')?.classList.contains('show')) toggleModal('b2bRecycleManyModal');
-}
-
-function b2bRecToggle(itemId) {
-    if (_b2bRecSel[itemId]) delete _b2bRecSel[itemId];
-    else _b2bRecSel[itemId] = true;
-    _b2bRecArmed = false;
-    _b2bPaintRecycleMany();
-}
-function b2bRecPick(which) {
-    _b2bRecSel = {};
-    _b2bRecArmed = false;
-    _b2bRecLines().filter(it => which === 'all' || (which === 'scrap' && _b2bIsScrap(it)))
-        .forEach(it => { _b2bRecSel[it.id] = true; });
-    _b2bPaintRecycleMany();
-}
-
-function _b2bPaintRecycleMany() {
-    const body = document.getElementById('b2bRecycleManyBody');
-    if (!body) return;
-    const lines = _b2bRecLines();
-    const picked = lines.filter(it => _b2bRecSel[it.id]);
-    const scrapN = lines.filter(_b2bIsScrap).length;
-    const units = picked.reduce((n, it) => n + _b2bRecRoom(it), 0);
-    const cost  = picked.reduce((n, it) => n + _b2bRecUnitCost(it) * _b2bRecRoom(it), 0);
-    const boughtN = picked.filter(it => _b2bRecUnitCost(it) > 0).length;
-    if (_b2bRecArmed && cost <= 0) _b2bRecArmed = false;
-
-    const rows = lines.map(it => {
-        const on = !!_b2bRecSel[it.id];
-        const room = _b2bRecRoom(it), qty = Number(it.quantity) || 1;
-        const uc = _b2bRecUnitCost(it);
-        return `
-        <div class="b2b-moverow ${on ? 'on' : ''}" onclick="b2bRecToggle('${it.id}')">
-            <span class="b2b-movecheck">${on ? _b2bIco('<polyline points="20 6 9 17 4 12"/>') : ''}</span>
-            <span class="b2b-splitrow-m">
-                <b>${escapeHtml(_b2bItemName(it))}</b>
-                <span>${escapeHtml(_b2bLineNo(it))} · ${escapeHtml(it.sku || 'no SKU')} · ${room} of ${qty} unit${qty === 1 ? '' : 's'} outstanding</span>
-            </span>
-            <span class="b2b-movenow">${!_b2bIsBuy(it)
-                ? `<span class="b2b-doc-rec ${_b2bIsScrap(it) ? '' : 'nrv'}">${escapeHtml(B2B_DISP[_b2bDispOf(it)].label)}</span>`
-                : (uc ? `${_b2bMoney(uc * room, 2)} at cost` : '')}</span>
-        </div>`;
-    }).join('');
-
-    const warnBanner = _b2bRecArmed && cost > 0 ? `
-        <div class="b2b-note warn">
-            <span class="b2b-note-k">Confirm Cost Write-Off</span>
-            <div>${boughtN} bought line${boughtN === 1 ? '' : 's'} selected (${_b2bMoney(cost, 2)} written off against this deal).
-                Click <b>Confirm Write-Off</b> again to proceed.</div>
-        </div>` : '';
-
-    body.innerHTML = lines.length ? `
-        <div class="b2b-note">
-            <span class="b2b-note-k">Recycle Lines Out</span>
-            <div>Every outstanding unit on a ticked line is recycled out and comes off the listing
-                checklist. To put units back afterwards, use "Put one back" in that line's ⋯ menu.</div>
-        </div>
-        ${warnBanner}
-        <div class="b2b-splitacts">
-            ${scrapN ? `<button class="b2b-mini" onclick="b2bRecPick('scrap')">Recycle Lines Only (${scrapN})</button>` : ''}
-            <button class="b2b-mini" onclick="b2bRecPick('all')">Select All</button>
-            <button class="b2b-mini" onclick="b2bRecPick('none')">Clear</button>
-        </div>
-        <div class="b2b-moverows">${rows}</div>`
-        : `<div class="b2b-empty sm"><div class="b2b-empty-t">Every unit is already listed or recycled</div></div>`;
-
-    const foot = document.getElementById('b2bRecycleManyFooter');
-    if (foot) {
-        const armed = _b2bRecArmed && cost > 0;
-        const btnCls = armed ? 'b2b-btn b2b-btn-confirm-danger' : 'b2b-btn b2b-btn-primary';
-        const btnLabel = !units
-            ? 'Recycle Out'
-            : armed
-                ? `Confirm Write-Off (${_b2bMoney(cost, 2)})`
-                : `Recycle Out ${units} ${units === 1 ? 'Unit' : 'Units'}`;
-        foot.innerHTML = `
-            <span class="b2b-msg${cost > 0 ? ' bad' : ''}">${picked.length
-                ? `${picked.length} line${picked.length === 1 ? '' : 's'} · ${units} unit${units === 1 ? '' : 's'}${
-                    cost ? ` · ${_b2bMoney(cost, 2)} written off at cost` : ''}`
-                : ''}</span>
-            <button class="kpi-cancel-btn" onclick="b2bCloseRecycleMany()">Cancel</button>
-            <button class="${btnCls}" ${units ? '' : 'disabled'}
-                onclick="b2bRecycleMany()">${btnLabel}</button>`;
-    }
-}
-
-function b2bRecycleMany() {
-    // Re-read the room at the moment of the click: a unit listed from another
-    // tab since the picker was painted must not be recycled as well.
-    const todo = _b2bRecLines().filter(it => _b2bRecSel[it.id]);
+function b2bListRecycleSelected() {
+    const todo = _b2bListPickedLines().map(it => ({
+        it,
+        take: Math.min(_b2bListSel[it.id] || 1, _b2bRecRoom(it)),
+        uc: _b2bRecUnitCost(it),
+    })).filter(e => e.take > 0);
     if (!todo.length) return;
-    // Scrap / $0 lines recycle in one click; bought items with a dollar write-off
-    // arm the button first so a stray tick doesn't silently write off inventory cost.
-    const cost = todo.reduce((n, it) => n + _b2bRecUnitCost(it) * _b2bRecRoom(it), 0);
-    if (cost > 0 && !_b2bRecArmed) {
-        _b2bRecArmed = true;
-        _b2bPaintRecycleMany();
+
+    const cost = todo.reduce((n, e) => n + e.uc * e.take, 0);
+    if (cost > 0 && _b2bListActMode !== 'recycle_confirm') {
+        _b2bListActMode = 'recycle_confirm';
+        _b2bPaintListSelBar();
         return;
     }
-    _b2bRecSel = {};
-    _b2bRecArmed = false;
-    b2bCloseRecycleMany();
-    const hadPending = !!(_b2bPendingUnit && todo.some(it => it.id === _b2bPendingUnit));
+
+    const units = todo.reduce((n, e) => n + e.take, 0);
+    const hadPending = !!(_b2bPendingUnit && todo.some(e => e.it.id === _b2bPendingUnit && e.take >= _b2bRecRoom(e.it)));
     if (hadPending) _b2bPendingUnit = null;
-    const units = todo.reduce((n, it) => n + _b2bRecRoom(it), 0);
-    todo.forEach(it => _b2bRecycleApply(it, +_b2bRecRoom(it), { deferPaint: true }));
+
+    _b2bListSelReset();
+    todo.forEach(e => _b2bRecycleApply(e.it, +e.take, { deferPaint: true }));
+    if (_b2bAllSatisfied()) _b2bListTab = 'done';
     _b2bRepaintListing();
     if (hadPending) _b2bRepaintScanBar();
-    if (_b2bAllSatisfied()) {
-        _b2bCelebrate(_b2bModalDeal?.id);
-    } else {
+    if (!_b2bAllSatisfied()) {
         _b2bSay(`${units} unit${units === 1 ? '' : 's'} recycled out across ${todo.length} line${todo.length === 1 ? '' : 's'}.`);
     }
 }
 
-// Every unit is accounted for -- say so properly before closing the deal out.
-function _b2bCelebrate(dealId) {
-    const deal = _b2bDealById(dealId) || _b2bModalDeal;
-    if (!deal) return;
-    // On a split deal a store has finished ITS part, so the figures are its
-    // lines' and the cost is summed from them -- the deal's total_cost is the
-    // whole deal's.
+// Automatically signs off ready store parts / completes the deal once every
+// unit in scope is processed and all in-flight item saves have settled.
+async function _b2bMaybeAutoComplete(dealId) {
+    const deal = (_b2bModalDeal && (!dealId || _b2bModalDeal.id === dealId))
+        ? _b2bModalDeal : _b2bDealById(dealId);
+    if (!deal || deal.stage !== 'listing') return false;
+    if (_b2bAutoCompleting === deal.id) return false;
+    if (_b2bModalItems.some(i => _b2bBusyLine(i.id))) return false;
+
     const parts = _b2bClosableParts(deal, _b2bModalItems);
-    const own = _b2bMyLines();
-    const units = own.reduce((n, it) => n + (Number(it.quantity) || 1), 0);
-    const recycled = own.reduce((n, it) => n + (Number(it.recycled_qty) || 0), 0);
-    const cost = parts && !_b2bIsCorp()
-        ? Math.max(0, own.reduce((n, it) => n
-            + (Number(it.cost != null ? it.cost : it.offer) || 0) * (Number(it.quantity) || 1)
-            - (Number(it.qty_wipe_total) || 0), 0))
-        : (deal.total_cost ? _b2bNetCost(deal) : _b2bNetOffer(deal));
-    const label = parts ? _b2bCompleteLabel(deal, parts) : 'Complete Deal';
-    document.getElementById('b2bDealBody').innerHTML = `
-        <div class="b2b-celebrate">
-            <div class="b2b-cel-ring">${_b2bIco('<polyline points="20 6 9 17 4 12"/>')}</div>
-            <div class="b2b-cel-t">${parts && !_b2bIsCorp()
-                ? 'Every unit in your part is accounted for' : 'Every unit is accounted for'}</div>
-            <div class="b2b-cel-s">${escapeHtml(deal.ref)} · ${escapeHtml(deal.client?.company || '')}</div>
-            <div class="b2b-cel-stats">
-                <div><b>${units - recycled}</b><span>listed</span></div>
-                ${recycled ? `<div><b>${recycled}</b><span>recycled</span></div>` : ''}
-                <div><b>${_b2bMoney(cost)}</b><span>inventory cost</span></div>
-            </div>
-        </div>`;
-    document.getElementById('b2bDealFooter').innerHTML = `
-        <button class="kpi-cancel-btn" onclick="b2bCloseDeal()">Not Yet</button>
-        <button class="b2b-btn b2b-btn-primary" onclick="b2bCompleteDeal('${deal.id}',this)">${escapeHtml(label)}</button>`;
+    if (parts !== null) {
+        if (!parts.length) return false;
+    } else if (!_b2bAllSatisfied()) {
+        return false;
+    }
+
+    if (_b2bAllSatisfied() && _b2bListTab !== 'done') {
+        _b2bListTab = 'done';
+        _b2bListSelReset();
+        _b2bRepaintListing();
+    }
+    if (window._speeksTestSession && typeof B2B_SENT === 'undefined') {
+        _b2bSay('All units processed — deal completes automatically.');
+        return false;
+    }
+
+    _b2bAutoCompleting = deal.id;
+    try {
+        const out = parts
+            ? await _b2bCompleteParts(deal.id, parts)
+            : await _b2bSend({ action: 'complete', id: deal.id, caller_store: _b2bItemScope() || undefined });
+        const nowIso = new Date().toISOString();
+        if (parts && Array.isArray(deal.listing_parts)) {
+            parts.forEach(s => {
+                const p = deal.listing_parts.find(x => x && x.store === s);
+                if (p) { p.completed_at = nowIso; p.completed_by = _b2bUser(); p.outstanding_units = 0; }
+            });
+        }
+        const allPartsDone = parts && (deal.listing_stores || []).length > 0 && (deal.listing_stores || []).every(s =>
+            parts.includes(s) || (deal.listing_parts || []).some(p => p && p.store === s && p.completed_at));
+        const dealDone = !parts || !!(out && out.deal_completed) || !!allPartsDone;
+        if (dealDone) {
+            deal.stage = 'completed';
+            deal.outstanding_units = 0;
+            const chip = document.getElementById('b2bDealChip');
+            if (chip && _b2bModalDeal?.id === deal.id) chip.innerHTML = _b2bStageChip('completed', deal);
+            const rail = document.getElementById('b2bDealRail');
+            if (rail && !rail.hidden && _b2bModalDeal?.id === deal.id) rail.innerHTML = _b2bRailHtml('completed');
+        }
+        if (_b2bAllSatisfied()) _b2bListTab = 'done';
+        _b2bDirty = false;
+        if (_b2bModalDeal?.id === deal.id) _b2bRepaintListing();
+        if (_b2bDeals.length) b2bRefresh().catch(() => {});
+        _b2bSay(dealDone
+            ? 'All units processed — deal completed automatically.'
+            : `All units processed — ${parts.length === 1 ? parts[0] + ' part' : 'ready parts'} marked complete.`);
+        return true;
+    } catch (e) {
+        _b2bSay(`Couldn't auto-complete deal: ${e.message}`, true);
+        return false;
+    } finally {
+        if (_b2bAutoCompleting === deal.id) _b2bAutoCompleting = null;
+    }
 }
 
 async function b2bCompleteDeal(id) {
@@ -31219,10 +31794,18 @@ function b2bPrintAllLabels(dealId) {
 function b2bPrintLabels(dealId, itemId, count) {
     const deal = _b2bDealById(dealId) || _b2bModalDeal;
     if (!deal) return;
-    const source = itemId ? _b2bModalItems.filter(i => i.id === itemId) : _b2bModalItems;
+    const isBatch = Array.isArray(itemId);
+    const source = (!isBatch && itemId) ? _b2bModalItems.filter(i => i.id === itemId) : _b2bModalItems;
     const labels = [];
 
-    if (itemId) {
+    if (isBatch) {
+        itemId.forEach(entry => {
+            const it = _b2bModalItems.find(i => i.id === entry.id);
+            if (!it || !it.sku) return;
+            const n = Math.min(1000, Math.max(1, Math.trunc(Number(entry.count) || 1)));
+            for (let i = 0; i < n; i++) labels.push(it);
+        });
+    } else if (itemId) {
         // One line: ask how many. A qty-20 line used to print twenty labels
         // whether you wanted twenty or the one you just tore. The default is the
         // outstanding count, because that is how many are still to be handled --

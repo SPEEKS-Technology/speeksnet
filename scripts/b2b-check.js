@@ -2185,52 +2185,60 @@ t('3.9.0 a store sees its own part, not the deal', function () {
     });
 });
 
-// Moving lines: corp only, and never a line already live on Shopify.
-t('3.9.0 only corp is offered Move Lines', function () {
-    var d = _b2bSplitDeal();
-    var asStore = _asRole('manager', 'MPL', function () { return _b2bMoveLinesBtn(d); });
-    if (asStore) return 'a store manager is offered Move Lines';
-    var asCorp = _asRole('ceo', 'CORP', function () { return _b2bMoveLinesBtn(d); });
-    return asCorp.indexOf('b2bOpenMoveLines') > -1 || 'corp is not offered Move Lines';
+// Sending lines from the pinned selection bar: corp only, disables current store,
+// and splits partial / partly-listed lines automatically before transferring.
+t('3.9.0 only corp is offered Send Lines in the pinned selection bar', function () {
+    var keepD = _b2bModalDeal, keepI = _b2bModalItems;
+    try {
+        _b2bModalDeal = _b2bSplitDeal();
+        _b2bModalItems = [
+            { id: 'i1', line_no: 1, sku: 'A-1', quantity: 2, listed_qty: 0, listing_store: 'OVL' },
+            { id: 'i2', line_no: 2, sku: 'A-2', quantity: 3, listed_qty: 0, listing_store: 'MPL' },
+        ];
+        _b2bListSel = { i1: 2 };
+        var asStore = _asRole('manager', 'OVL', function () { return _b2bListSelBar(); });
+        if (asStore.indexOf('b2bListToggleSend') > -1) return 'a store manager is offered Send Lines';
+        _b2bListSel = { i1: 2 };
+        var asCorp = _asRole('ceo', 'CORP', function () { return _b2bListSelBar(); });
+        return asCorp.indexOf('b2bListToggleSend') > -1 || 'corp is not offered Send Lines';
+    } finally { _b2bModalDeal = keepD; _b2bModalItems = keepI; _b2bListSelReset(); }
 });
-t('3.9.0 Move Lines is only offered while the deal is being listed', function () {
+t('3.9.0 Send Lines is only offered while the deal is being listed', function () {
+    var keepD = _b2bModalDeal, keepI = _b2bModalItems;
     return _asRole('ceo', 'CORP', function () {
-        var done = _b2bMoveLinesBtn(_b2bSplitDeal({ stage: 'completed' }));
-        return done === '' || 'offered on a completed deal';
+        try {
+            _b2bModalDeal = _b2bSplitDeal({ stage: 'completed' });
+            _b2bModalItems = [{ id: 'i1', line_no: 1, sku: 'A-1', quantity: 2, listed_qty: 0, listing_store: 'OVL' }];
+            _b2bListSel = { i1: 2 };
+            return _b2bListSelBar().indexOf('b2bListToggleSend') === -1 || 'offered on a completed deal';
+        } finally { _b2bModalDeal = keepD; _b2bModalItems = keepI; _b2bListSelReset(); }
     });
 });
-t('3.9.0 a line with units already listed cannot be moved', function () {
-    // The Shopify listing belongs to the store that made it, so moving the line
-    // would put their listings under another store's name. The server refuses
-    // too; this is so the row says why before anybody tries.
+t('3.9.0 Send Lines disables the current store and auto-splits partly listed lines', function () {
     return _asRole('ceo', 'CORP', function () {
         var keepD = _b2bModalDeal, keepI = _b2bModalItems;
         try {
             _b2bModalDeal = _b2bSplitDeal();
             _b2bModalItems = [
-                { id: 'i1', line_no: 1, sku: 'A-1', quantity: 2, listed_qty: 1, listing_store: 'OVL' },
-                { id: 'i2', line_no: 2, sku: 'A-2', quantity: 3, listed_qty: 0, listing_store: 'MPL' },
+                { id: 'i1', line_no: 1, sku: 'A-1', quantity: 4, listed_qty: 1, recycled_qty: 0, listing_store: 'OVL' },
+                { id: 'i2', line_no: 2, sku: 'A-2', quantity: 3, listed_qty: 0, recycled_qty: 0, listing_store: 'MPL' },
             ];
-            var host = document.createElement('div');
-            host.innerHTML = '<div id="b2bMoveLinesBody"></div><div id="b2bMoveLinesFooter"></div>';
-            document.body.appendChild(host);
-            try {
-                _b2bMoveSel = {}; _b2bMoveTo = null;
-                _b2bPaintMoveLines();
-                var html = document.getElementById('b2bMoveLinesBody').innerHTML;
-                var rows = html.split('b2b-moverow');
-                if (html.indexOf('locked') === -1) return 'a listed line is not locked';
-                if (html.indexOf('already listed') === -1) return 'it does not say why';
-                // The locked row must not be clickable.
-                return rows[1].indexOf('onclick="b2bMoveToggle') === -1
-                    || 'the locked row is still clickable';
-            } finally { host.remove(); }
-        } finally { _b2bModalDeal = keepD; _b2bModalItems = keepI; _b2bMoveSel = {}; }
+            // Selecting i1 defaults to its 3 unlisted units (not locked out!) and disables OVL as destination.
+            b2bListSelToggle('i1');
+            if (_b2bListSel.i1 !== 3) return 'expected 3 unlisted units selected, got ' + _b2bListSel.i1;
+            _b2bListActMode = 'send';
+            _b2bListSendTo = 'LEE';
+            var html = _b2bListSelBar();
+            if (html.indexOf('Selected lines are already at OVL') === -1) return 'current store OVL is not disabled';
+            if (html.indexOf('automatically split off 3 units') === -1) return 'does not explain automatic split of partly listed line';
+            return html.indexOf('Send 3 Units To LEE') > -1 || 'confirm button label wrong: ' + html;
+        } finally { _b2bModalDeal = keepD; _b2bModalItems = keepI; _b2bListSelReset(); }
     });
 });
-t('3.9.0 a move names the store it came from and goes through the audit path', function () {
-    var src = _srcOf(b2bMoveLines);
-    if (src.indexOf('transfer_items') === -1) return 'not calling the server action';
+t('3.9.0 sending lines calls split_item when partial and transfer_items with destination', function () {
+    var src = _srcOf(b2bSendSelectedLines);
+    if (src.indexOf('split_item') === -1) return 'does not split partial/in-progress lines';
+    if (src.indexOf('transfer_items') === -1) return 'not calling transfer_items';
     return src.indexOf('to_store') > -1 || 'no destination sent';
 });
 
@@ -2242,11 +2250,19 @@ t('3.9.0 a store completing a split deal completes its own part', function () {
             || 'the server is not told whose part is finished';
     });
 });
-t('3.9.0 the button says whose part it finishes', function () {
+t('3.9.0 listing stage removes manual Complete Deal button and describes automatic completion per store or deal', function () {
     var src = _srcOf(_b2bStageListing);
-    // Rendered inside the listing stage; assert on the string the renderer holds.
-        return src.indexOf('My Part Is Done') > -1
-        || 'the split label is missing';
+    if (src.indexOf('b2bListDone') > -1 || src.indexOf('b2bCompleteDeal') > -1) {
+        return 'manual Complete Deal button remained on _b2bStageListing';
+    }
+    var splitMsg = _asRole('manager', 'MPL', function () {
+        return _b2bListAutoLine({ stage: 'listing', listing_stores: ['MPL', 'OVL'], listing_parts: [] });
+    });
+    var wholeMsg = _asRole('ceo', 'CORP', function () {
+        return _b2bListAutoLine({ stage: 'listing', listing_store: 'OVL', listing_stores: ['OVL'] });
+    });
+    return (splitMsg.indexOf('Your store') > -1 && wholeMsg.indexOf('Completes automatically') > -1)
+        || 'auto-complete status copy missing: ' + splitMsg + ' / ' + wholeMsg;
 });
 
 // Nick, 2026-09-10: "Remove the open in email button. Instead just have the copy
@@ -3235,14 +3251,15 @@ t('ws no screen brings back a Close or Cancel button -- the header x closes', fu
 });
 t('ws the buttons other code toggles keep their ids', function () {
     // _b2bSplitRepaint / b2bPickLocation flip b2bAsGo, the ack box flips
-    // b2bPuGo, the totals pass flips b2bPrSubmit, the listing repaint flips
-    // b2bListDone. Lose an id and the button never wakes up.
+    // b2bPuGo, the totals pass flips b2bPrSubmit. Listing completes automatically
+    // when every unit is processed, so b2bListDone is intentionally retired.
     var want = { b2bAsGo: [_b2bStageAssign, _b2bStageListingLocation], b2bPuGo: [_b2bStagePickup],
-                 b2bPrSubmit: [_b2bStagePricing], b2bListDone: [_b2bStageListing] };
+                 b2bPrSubmit: [_b2bStagePricing] };
     var miss = [];
     Object.keys(want).forEach(function (id) {
         want[id].forEach(function (f) { if (_srcOf(f).indexOf("'" + id + "'") === -1) miss.push(id + ' in ' + f.name); });
     });
+    if (_srcOf(_b2bStageListing).indexOf('b2bListDone') > -1) return 'b2bListDone returned to _b2bStageListing';
     return !miss.length || 'missing: ' + miss.join(', ');
 });
 t('ws Decline Deal follows one rule everywhere: corp, before listing', function () {
@@ -3383,116 +3400,166 @@ t('sort by brand: the button is drawn on an empty deal and shown once there are 
         return _srcOf(_b2bPaintTotals).indexOf('_b2bPaintSortBtn()') > -1 || 'nothing repaints it as lines come and go';
     } finally { _b2bModalItems = keep; box.remove(); }
 });
-// --- recycle many lines out at once (Nick, 2026-11-04) -----------------------
+// --- left-side selection + pinned listing action bar (2026-11-25) ------------
 function _recFixture() {
     return [
         { id: 'r1', line_no: 1, sku: 'S1', make: 'Dell', model: 'Scrap tower', quantity: 4, listed_qty: 0, recycled_qty: 1, disposition: 'recycle', listings: [] },
-        { id: 'r2', line_no: 2, sku: 'S2', make: 'HP', model: 'Laptop', quantity: 3, listed_qty: 1, recycled_qty: 0, disposition: 'purchase', cost: 50, listings: [] },
+        { id: 'r2', line_no: 2, sku: 'S2', make: 'HP', model: 'Laptop', quantity: 3, listed_qty: 1, recycled_qty: 0, disposition: 'purchase', cost: 50, wipe_required: true, wiped_qty: 1, listings: [] },
         { id: 'r3', line_no: 3, sku: 'S3', make: 'Acer', model: 'Done', quantity: 2, listed_qty: 2, recycled_qty: 0, disposition: 'purchase', cost: 10, listings: [] },
         { id: 'r4', line_no: 4, sku: 'S4', make: 'Old', model: 'Monitor', quantity: 2, listed_qty: 0, recycled_qty: 0, disposition: 'recycle', listings: [] },
     ];
 }
 function _recWith(fn) {
     var keep = _b2bModalItems, keepD = _b2bModalDeal, keepR = sessionStorage.getItem('speeksUserRole'), keepP = _b2bPendingUnit;
-    var body = document.createElement('div'), foot = document.createElement('div');
-    body.id = 'b2bRecycleManyBody'; foot.id = 'b2bRecycleManyFooter';
-    document.body.appendChild(body); document.body.appendChild(foot);
+    var rows = document.createElement('div'), bar = document.createElement('div');
+    rows.id = 'b2bListRows'; bar.id = 'b2bListSelWrap';
+    document.body.appendChild(rows); document.body.appendChild(bar);
     sessionStorage.setItem('speeksUserRole', 'mocd');
     try {
         _b2bModalItems = _recFixture();
         _b2bModalDeal = { id: 'rec-deal', ref: 'REC-1', stage: 'listing', listing_store: 'OVL' };
         _b2bPendingUnit = null;
-        return fn(body, foot);
+        _b2bListSelReset();
+        rows.innerHTML = _b2bListRows();
+        bar.innerHTML = _b2bListSelBar();
+        return fn(rows, bar);
     } finally {
-        _b2bModalItems = keep; _b2bModalDeal = keepD; _b2bRecSel = {}; _b2bRecArmed = false; _b2bPendingUnit = keepP;
+        _b2bModalItems = keep; _b2bModalDeal = keepD; _b2bPendingUnit = keepP;
+        _b2bListSelReset();
         sessionStorage.setItem('speeksUserRole', keepR);
-        body.remove(); foot.remove();
+        rows.remove(); bar.remove();
     }
 }
-t('recycle many: the listing screen offers it, other stages do not', function () {
-    if (_b2bRecycleManyBtn({ id: 'x', stage: 'listing' }).indexOf('b2bOpenRecycleMany()') < 0) return 'no button on listing';
-    if (_b2bRecycleManyBtn({ id: 'x', stage: 'pricing' })) return 'offered outside listing';
-    return _srcOf(_b2bStageListing).indexOf('_b2bRecycleManyBtn(deal)') > -1 || 'not in the listing tools row';
+t('listing selection: pinned action bar is hidden until at least one line is selected', function () {
+    return _recWith(function (rows, bar) {
+        if (bar.innerHTML !== '') return 'pinned bar rendered with 0 lines selected';
+        // _recFixture has 3 open lines (r1, r2, r4) and 1 processed line (r3 -> in Processed tab).
+        if (rows.querySelectorAll('.b2b-lc-sel .b2b-lchk').length !== 3) return 'expected 3 open row checkboxes in Needs Processed';
+        var readQtys = Array.prototype.map.call(rows.querySelectorAll('.b2b-lqty-read'), function (el) { return el.textContent.trim(); });
+        if (readQtys.join(',') !== '3,2,2') return 'expected clean remaining quantities 3,2,2, got ' + readQtys.join(',');
+        if (rows.textContent.indexOf('+ List') < 0) return 'right-side list button is not explicitly labelled + List';
+        b2bListSelToggle('r1');
+        if (bar.innerHTML.indexOf('b2b-selbar') < 0) return 'pinned bar did not appear after selecting a line';
+        if (!rows.querySelector('.b2b-lsel-qty input')) return 'multi-unit selected row did not show quantity input';
+        // Typing a custom unit count updates the bar without wiping #b2bListRows focus.
+        var inp = rows.querySelector('.b2b-lsel-qty input');
+        b2bListSelQty('r1', '2');
+        if (rows.querySelector('.b2b-lsel-qty input') !== inp) return 'typing quantity repainted rows and lost focus';
+        return bar.textContent.indexOf('Recycle Out (2)') > -1 || 'bar did not update to 2 units: ' + bar.textContent;
+    });
 });
-t('recycle many: opens with the outstanding recycle lines ticked and Title Case shortcuts', function () {
-    return _recWith(function (body, foot) {
-        b2bOpenRecycleMany();
-        var sel = Object.keys(_b2bRecSel).sort().join(',');
+t('listing selection: Select Recycle picks outstanding scrap lines and recycles in one click', function () {
+    return _recWith(function (rows, bar) {
+        b2bListSelPick('scrap');
+        var sel = Object.keys(_b2bListSel).sort().join(',');
         if (sel !== 'r1,r4') return 'ticked: ' + sel;
-        if (body.innerHTML.indexOf('Done') > -1) return 'a finished line is offered';
-        if (body.querySelectorAll('.b2b-moverow').length !== 3) return 'expected 3 outstanding lines';
-        if (body.textContent.indexOf('Recycle Lines Only (2)') < 0 || body.textContent.indexOf('Select All') < 0) {
-            return 'shortcuts not in Title Case';
-        }
-        return foot.textContent.indexOf('Recycle Out 5 Units') > -1 || 'footer: ' + foot.textContent.replace(/\s+/g, ' ');
-    });
-});
-t('recycle many: ticking a bought line adds its cost and requires a second confirmation click', function () {
-    return _recWith(function (body, foot) {
-        b2bOpenRecycleMany();
-        b2bRecToggle('r2');
-        var f = foot.textContent.replace(/\s+/g, ' ');
-        if (f.indexOf('Recycle Out 7 Units') < 0) return 'footer: ' + f;
-        if (f.indexOf('$100.00 written off') < 0) return 'no cost in: ' + f;
-        // First click arms confirmation instead of recycling immediately.
-        b2bRecycleMany();
-        if (!_b2bRecArmed) return 'did not arm confirmation for bought items';
-        var by = {}; _b2bModalItems.forEach(function (i) { by[i.id] = i; });
-        if (by.r2.recycled_qty !== 0 || by.r1.recycled_qty !== 1) return 'recycled on first click before confirm';
-        if (!foot.querySelector('.b2b-btn-confirm-danger')) return 'confirm button missing danger styling';
-        if (foot.textContent.indexOf('Confirm Write-Off ($100.00)') < 0) return 'confirm label: ' + foot.textContent;
-        if (body.textContent.indexOf('Confirm Cost Write-Off') < 0) return 'missing warning banner';
-        // Changing selection disarms confirmation.
-        b2bRecToggle('r4');
-        if (_b2bRecArmed) return 'selection change did not disarm';
-        // Re-arm and confirm executes the recycle.
-        b2bRecycleMany();
-        if (!_b2bRecArmed) return 'did not re-arm';
-        b2bRecycleMany();
-        by = {}; _b2bModalItems.forEach(function (i) { by[i.id] = i; });
-        if (by.r2.recycled_qty !== 2) return 'r2 recycled ' + by.r2.recycled_qty + ', expected 2';
-        if (by.r1.recycled_qty !== 4) return 'r1 recycled ' + by.r1.recycled_qty + ', expected 4';
-        if (by.r4.recycled_qty !== 0) return 'unticked r4 was recycled';
-        return !_b2bRecArmed && Object.keys(_b2bRecSel).length === 0 || 'state outlived confirmation';
-    });
-});
-t('recycle many: scrap-only selection recycles every outstanding unit in one click', function () {
-    return _recWith(function () {
-        b2bOpenRecycleMany();
-        b2bRecycleMany();
+        if (bar.textContent.indexOf('Recycle Out (5)') < 0) return 'bar: ' + bar.textContent.replace(/\s+/g, ' ');
+        b2bListRecycleSelected();
         var by = {}; _b2bModalItems.forEach(function (i) { by[i.id] = i; });
         if (by.r1.recycled_qty !== 4) return 'r1 recycled ' + by.r1.recycled_qty + ', expected 4';
         if (by.r4.recycled_qty !== 2) return 'r4 recycled ' + by.r4.recycled_qty + ', expected 2';
-        if (by.r2.recycled_qty !== 0) return 'an unticked line was recycled';
-        return Object.keys(_b2bRecSel).length === 0 || 'the selection outlives the action';
+        if (by.r2.recycled_qty !== 0) return 'unticked r2 was recycled';
+        return Object.keys(_b2bListSel).length === 0 && bar.innerHTML === '' || 'selection outlived recycle';
     });
 });
-t('recycle many: nothing ticked disables the button with clean label, and a store sees only its own lines', function () {
-    return _recWith(function (body, foot) {
-        b2bOpenRecycleMany();
-        b2bRecPick('none');
-        var btn = foot.querySelector('.b2b-btn-primary');
-        if (!btn || !btn.disabled) return 'enabled with nothing ticked';
-        if (btn.textContent.trim() !== 'Recycle Out') return 'bad empty label: "' + btn.textContent + '"';
-        return _srcOf(_b2bRecLines).indexOf('_b2bMyLines()') > -1 || 'not scoped to the lines this user answers for';
+t('listing selection: bought lines require a two-step Confirm Write-Off in the pinned bar', function () {
+    return _recWith(function (rows, bar) {
+        b2bListSelPick('scrap');
+        b2bListSelToggle('r2');
+        // Lower r2's selected qty from 2 to 1 ($50 write-off instead of $100).
+        b2bListSelQty('r2', '1');
+        if (bar.textContent.indexOf('Recycle Out (6)') < 0) return 'expected 6 units: ' + bar.textContent;
+        b2bListRecycleSelected();
+        if (_b2bListActMode !== 'recycle_confirm') return 'did not arm write-off confirmation';
+        var by = {}; _b2bModalItems.forEach(function (i) { by[i.id] = i; });
+        if (by.r2.recycled_qty !== 0 || by.r1.recycled_qty !== 1) return 'recycled before confirmation';
+        if (!bar.querySelector('.b2b-btn-confirm-danger')) return 'confirm button missing danger styling';
+        if (bar.textContent.indexOf('Confirm Write-Off ($50.00)') < 0) return 'confirm label: ' + bar.textContent;
+        // Changing selection disarms confirmation.
+        b2bListSelToggle('r4');
+        if (_b2bListActMode === 'recycle_confirm') return 'selection change did not disarm';
+        // Re-arm and confirm executes the exact partial quantity on r2.
+        b2bListRecycleSelected();
+        if (_b2bListActMode !== 'recycle_confirm') return 'did not re-arm';
+        b2bListRecycleSelected();
+        by = {}; _b2bModalItems.forEach(function (i) { by[i.id] = i; });
+        if (by.r2.recycled_qty !== 1) return 'r2 recycled ' + by.r2.recycled_qty + ', expected 1';
+        if (by.r1.recycled_qty !== 4) return 'r1 recycled ' + by.r1.recycled_qty + ', expected 4';
+        if (by.r4.recycled_qty !== 0) return 'unticked r4 was recycled';
+        return _b2bListActMode === null && Object.keys(_b2bListSel).length === 0 || 'state outlived confirmation';
     });
 });
-t('recycle many: clears a pending barcode scan when that line is recycled out', function () {
+t('listing selection: clears a pending barcode scan when its remaining units are recycled out', function () {
     return _recWith(function () {
         _b2bPendingUnit = 'r1';
-        b2bOpenRecycleMany();
-        b2bRecycleMany();
+        b2bListSelPick('scrap');
+        b2bListRecycleSelected();
         if (_b2bPendingUnit !== null) return 'pending scan survived on recycled line: ' + _b2bPendingUnit;
-        // Pending scan on an unticked line survives.
         _b2bModalItems = _recFixture();
         _b2bPendingUnit = 'r2';
-        b2bOpenRecycleMany();
-        b2bRecycleMany();
+        b2bListSelPick('scrap');
+        b2bListRecycleSelected();
         return _b2bPendingUnit === 'r2' || 'cleared pending scan on an unticked line';
     });
 });
-t('recycle many: failed save after celebrate restores the listing screen instead of hiding the rollback', function () {
-    var src = _srcOf(_b2bRecycleApply);
-    return (src.indexOf("!document.getElementById('b2bListRows')") > -1 && src.indexOf('_b2bStageListing(_b2bModalDeal)') > -1)
-        || 'rollback does not restore listing when celebrate replaced the checklist';
+t('listing selection: corp can bulk-certify wipes from the pinned bar, and a store sees only its own lines', function () {
+    return _recWith(function (rows, bar) {
+        b2bListSelToggle('r2');
+        if (bar.textContent.indexOf('Mark Wiped (2)') < 0) return 'Mark Wiped not offered to corp: ' + bar.textContent;
+        b2bWipeSelected();
+        var r2 = _b2bModalItems.find(function (i) { return i.id === 'r2'; });
+        if (r2.wiped_qty !== 3) return 'expected wiped_qty 3, got ' + r2.wiped_qty;
+        return _srcOf(_b2bListPickedLines).indexOf('_b2bMyLines()') > -1 || 'not scoped to _b2bMyLines';
+    });
+});
+t('listing sub-tabs: Processed ledger reports Listed, Recycled Out, and Transferred quantities and destinations', function () {
+    var keepD = _b2bModalDeal, keepI = _b2bModalItems, keepT = _b2bModalTransfers, keepTab = _b2bListTab;
+    try {
+        _b2bModalDeal = { id: 'pt-1', ref: 'PT-1', stage: 'listing', listing_store: 'OVL', client: { company: 'Processed Co' } };
+        _b2bModalItems = [
+            { id: 'p1', line_no: 1, sku: 'PT-1-0001', make: 'Dell', model: 'Latitude 5420', quantity: 5, listed_qty: 3, recycled_qty: 1, disposition: 'purchase', value: 250, cost: 110, listing_store: 'OVL', listings: [{ id: 'pl1', shopify_barcode: '87654321', units: 3, listed_by: 'Ethan' }] },
+        ];
+        _b2bModalTransfers = [
+            { id: 'tx1', kind: 'item', item_id: 'p-away', from_store: 'OVL', to_store: 'MPL', moved_by: 'Nick', note: 'Overflow to Maple', created_at: '2026-11-25T15:00:00Z', item: { sku: 'PT-1-0002', line_no: 2, make: 'HP', model: 'ProBook 450', quantity: 4 } },
+        ];
+        _b2bListTab = 'todo';
+        var tabs = _b2bListTabsHtml();
+        if (tabs.indexOf('Needs Processed') < 0 || tabs.indexOf('Processed') < 0) return 'sub-tab labels missing: ' + tabs;
+        // 1 remaining unit on p1 in Needs Processed; 3 listed + 1 recycled + 4 transferred out = 8 in Processed.
+        var s = _b2bProcessedSummary();
+        if (s.todoUnits !== 1 || s.badge !== 8) return 'counts wrong: todo=' + s.todoUnits + ', processed=' + s.badge;
+        var proc = _b2bProcessedHtml();
+        if (proc.indexOf('Listed') < 0 || proc.indexOf('87654321') < 0) return 'missing listed barcode details';
+        if (proc.indexOf('Recycled Out') < 0 || proc.indexOf('$110.00') < 0) return 'missing recycled cost write-off';
+        if (proc.indexOf('Transferred') < 0 || proc.indexOf('OVL') < 0 || proc.indexOf('MPL') < 0 || proc.indexOf('Overflow to Maple') < 0) {
+            return 'missing transfer destination/note';
+        }
+        return proc.indexOf('>4<') > -1 || 'transferred quantity 4 not rendered';
+    } finally {
+        _b2bModalDeal = keepD; _b2bModalItems = keepI; _b2bModalTransfers = keepT; _b2bListTab = keepTab;
+    }
+});
+t('listing auto-complete: processing the last unit switches to Processed and completes the deal automatically', function () {
+    return new Promise(function (resolve) { setTimeout(resolve, 20); }).then(function () {
+        var keepD = _b2bModalDeal, keepI = _b2bModalItems, keepT = _b2bModalTransfers, keepTab = _b2bListTab;
+        var keepR = sessionStorage.getItem('speeksUserRole'), keepS = sessionStorage.getItem('speeksUserStore');
+        sessionStorage.setItem('speeksUserRole', 'ceo');
+        sessionStorage.setItem('speeksUserStore', 'CORP');
+        var testDeal = { id: 'auto-1', ref: 'AUTO-1', stage: 'listing', listing_store: 'OVL', listing_stores: ['OVL'], client: { company: 'Auto Co' } };
+        _b2bModalDeal = testDeal;
+        _b2bModalItems = [{ id: 'a1', line_no: 1, sku: 'AUTO-0001', make: 'Lenovo', model: 'T14', quantity: 2, listed_qty: 1, recycled_qty: 0, disposition: 'purchase', cost: 80, listing_store: 'OVL', listings: [] }];
+        _b2bModalTransfers = [];
+        _b2bListTab = 'todo';
+        _b2bListUnit(_b2bModalItems[0], '11223344', 1);
+        return new Promise(function (res) { setTimeout(res, 25); }).then(function () {
+            var comp = B2B_SENT.filter(function (p) { return p && p.action === 'complete' && p.id === 'auto-1'; });
+            if (!comp.length) return 'did not auto-send complete action';
+            if (testDeal.stage !== 'completed') return 'deal stage stayed ' + testDeal.stage;
+            return _b2bListTab === 'done' || 'did not switch to Processed tab: ' + _b2bListTab;
+        }).finally(function () {
+            _b2bModalDeal = keepD; _b2bModalItems = keepI; _b2bModalTransfers = keepT; _b2bListTab = keepTab;
+            sessionStorage.setItem('speeksUserRole', keepR);
+            sessionStorage.setItem('speeksUserStore', keepS);
+        });
+    });
 });

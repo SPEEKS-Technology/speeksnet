@@ -49,12 +49,10 @@ t('trial: the header buttons kept their gates through the churn', function () {
         || 'Feedback picked up a role gate — it is meant to be for everyone';
 });
 
-// Every modal the B2B code opens has to exist in the page. The 2026-09-26 merge
-// of pre-release into feat/b2b-split-listing-locations dropped
-// #b2bMoveLinesModal: the button still rendered, toggleModal() found nothing,
-// and Move Lines did nothing for anybody -- no error, so b2b-check.js (which
-// has no page) passed throughout. Found only by clicking it, on 2026-10-05.
-t('every modal the B2B code opens is in b2b.html', function () {
+// Every modal the B2B code opens has to exist in the page. Also guard that the
+// retired duplicate line-picker modals (Move Lines, Recycle Out) stay out now
+// that selection lives directly on the listing rows + pinned bar.
+t('every modal the B2B code opens is in b2b.html, and retired line-picker modals stay gone', function () {
     var ids = {};
     Object.keys(window).forEach(function (k) {
         if (!/^_?b2b/i.test(k) || typeof window[k] !== 'function') return;
@@ -62,7 +60,10 @@ t('every modal the B2B code opens is in b2b.html', function () {
         while ((m = re.exec(src))) ids[m[1]] = k;
     });
     var found = Object.keys(ids);
-    if (found.indexOf('b2bMoveLinesModal') < 0) return 'the scan no longer sees Move Lines open its modal';
+    if (found.indexOf('b2bCreateModal') < 0) return 'the scan no longer sees B2B functions open their modals';
+    if (document.getElementById('b2bMoveLinesModal') || document.getElementById('b2bRecycleManyModal')) {
+        return 'a retired line-picker modal is still in b2b.html';
+    }
     var missing = found.filter(function (id) { return !document.getElementById(id); });
     return !missing.length || 'opened but not in the page: '
         + missing.map(function (id) { return id + ' (by ' + ids[id] + ')'; }).join(', ');

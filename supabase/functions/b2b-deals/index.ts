@@ -2380,6 +2380,9 @@ Deno.serve(async (req: Request) => {
       if (action === "complete") {
         const deal = await getDeal(supabase, String(body.id || ""));
         if (!deal) return jsonResponse({ success: false, error: "Deal not found." }, 404);
+        if (deal.stage === "completed") {
+          return jsonResponse({ success: true, part: null, deal_completed: true, waiting_on: [] });
+        }
         if (deal.stage !== "listing") return jsonResponse({ success: false, error: "Only a deal in listing can be completed." }, 409);
 
         const { data: roll } = await supabase.from("b2b_deal_list")
@@ -3226,7 +3229,7 @@ Deno.serve(async (req: Request) => {
       const tStores = storeList(url.searchParams.get("store"), STORES);
       let tq = supabase.from("b2b_deal_transfers")
         .select("id, kind, item_id, from_store, to_store, moved_by, note, created_at, "
-          + "item:b2b_deal_items(sku, line_no, make, model)")
+          + "item:b2b_deal_items(sku, line_no, make, model, quantity, condition, disposition, value, cost, offer)")
         .eq("deal_id", transfersFor);
       if (tStores.length) {
         tq = tq.or(`from_store.in.(${tStores.join(",")}),to_store.in.(${tStores.join(",")})`);

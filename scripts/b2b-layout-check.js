@@ -506,37 +506,109 @@ t('board: picking a stage in the row narrows the board to it', function () {
 });
 
 // ---------------------------------------------------------------------------
-// RECYCLE OUT (MANY LINES) MODAL (2026-11)
+// LISTING SELECTION + PINNED ACTION BAR (2026-11)
 // ---------------------------------------------------------------------------
+t('listing selection: left checkbox + quantity and right + List pill align without overlapping across rows', function () {
+    var keepI = _b2bModalItems, keepD = _b2bModalDeal;
+    try {
+        _b2bModalItems = [
+            { id: 'ls1', line_no: 14, sku: 'B2B-9999-14', make: 'Dell', model: 'Latitude 5420', item_type: 'laptop',
+              cpu: 'i5', ram: '16GB', storage: '512GB', quantity: 20, listed_qty: 2, recycled_qty: 0, disposition: 'purchase', value: 210, cost: 120, listings: [] },
+            { id: 'ls2', line_no: 15, sku: 'B2B-9999-15', make: 'Lenovo', model: 'ThinkPad T14', item_type: 'laptop',
+              cpu: 'i7', ram: '16GB', storage: '512GB', quantity: 12, listed_qty: 0, recycled_qty: 2, disposition: 'purchase', value: 240, cost: 140, listings: [] },
+            { id: 'ls3', line_no: 16, sku: 'B2B-9999-16', make: 'HP', model: 'EliteDesk Done', item_type: 'desktop',
+              cpu: 'i5', ram: '8GB', storage: '256GB', quantity: 4, listed_qty: 4, recycled_qty: 0, disposition: 'purchase', value: 150, cost: 60, listings: [] },
+        ];
+        _b2bModalDeal = { id: 'ls-deal', ref: 'LS-1', stage: 'listing', listing_store: 'OVL' };
+        _b2bListSel = { ls1: 18 };
+        var host = stage(1220, '<div class="b2b-items b2b-ss b2b-lgrid">' + _b2bListRows() + '</div>');
+        if (host.querySelector('#b2bLrow-ls3')) return 'satisfied row ls3 stayed in Needs Processed instead of moving to Processed';
+        var chk = host.querySelector('#b2bLrow-ls1 .b2b-lchk');
+        var qty = host.querySelector('#b2bLrow-ls1 .b2b-lsel-qty');
+        var readQty = host.querySelector('#b2bLrow-ls2 .b2b-lqty-read');
+        var sku1 = host.querySelector('#b2bLrow-ls1 .b2b-pc-sku');
+        var listPill = host.querySelector('#b2bLrow-ls1 .b2b-list-pill');
+        var zeroUndo = host.querySelector('#b2bLrow-ls2 .b2b-unlist-seg');
+        var recCost = host.querySelector('#b2bLrow-ls2 .b2b-lc-reccost');
+        var totCell = host.querySelector('#b2bLrow-ls2 .b2b-lc-tot');
+        if (!chk || !qty || !readQty || !sku1 || !listPill) return 'missing selection controls or + List pill';
+        if (readQty.textContent.trim() !== '10') return 'expected clean integer 10 on ls2, got ' + readQty.textContent.trim();
+        var rc = chk.getBoundingClientRect(), rq = qty.getBoundingClientRect(), rs = sku1.getBoundingClientRect(), rl = listPill.getBoundingClientRect();
+        if (rc.width < 15 || rc.width > 22 || rc.height < 15) return 'checkbox sized ' + Math.round(rc.width) + 'x' + Math.round(rc.height);
+        if (rq.width < 32 || rq.height < 20) return 'qty pill sized ' + Math.round(rq.width) + 'x' + Math.round(rq.height);
+        if (rq.right > rs.left + 1) return 'selected qty pill (' + Math.round(rq.right) + ') overlaps Line cell (' + Math.round(rs.left) + ')';
+        if (readQty.getBoundingClientRect().right > host.querySelector('#b2bLrow-ls2 .b2b-pc-sku').getBoundingClientRect().left + 1) {
+            return 'unselected qty readout overlaps Line cell';
+        }
+        // Recycled write-off stacks under cost instead of bleeding into Line total.
+        if (recCost.getBoundingClientRect().right > totCell.getBoundingClientRect().left + 1) return 'recycled cost overlaps Line total';
+        // At 0 listed, the undo segment hides so only a clean + List button shows.
+        if (zeroUndo.getBoundingClientRect().width > 0) return '0-listed row still shows a dead − button';
+        // At narrow width (820px), header and row wrapper keep identical 1180px box width so scrolling never misaligns columns.
+        var narrow = stage(820, '<div class="b2b-items b2b-ss b2b-lgrid">' + _b2bListRows() + '</div>');
+        var hRect = narrow.querySelector('.b2b-phead').getBoundingClientRect();
+        var lRect = narrow.querySelector('.b2b-lline').getBoundingClientRect();
+        if (Math.abs(hRect.width - lRect.width) > 1 || hRect.width < 1179) {
+            return 'narrow grid header/row misaligned: head=' + Math.round(hRect.width) + ', line=' + Math.round(lRect.width);
+        }
+        return (rl.width >= 60 && rl.height >= 26) || 'List pill sized ' + Math.round(rl.width) + 'x' + Math.round(rl.height);
+    } finally {
+        _b2bModalItems = keepI; _b2bModalDeal = keepD; _b2bListSelReset();
+    }
+});
+
 [390, 820, 1440].forEach(function (w) {
-    t('recycle many: picker rows and armed confirm footer fit at ' + w + 'px without overflow', function () {
+    t('listing sub-tabs + Processed ledger fit at ' + w + 'px without horizontal overflow', function () {
+        var keepI = _b2bModalItems, keepD = _b2bModalDeal, keepT = _b2bModalTransfers;
+        try {
+            _b2bModalDeal = { id: 'pl-deal', ref: 'PL-1', stage: 'listing', listing_store: 'OVL' };
+            _b2bModalItems = [
+                { id: 'pl1', line_no: 1, sku: 'B2B-9999-01', make: 'Dell', model: 'OptiPlex 7090 Micro Workstation Desktop With Long Description', quantity: 10, listed_qty: 6, recycled_qty: 2, disposition: 'purchase', value: 260, cost: 125, listing_store: 'OVL', listings: [{ id: 'bc1', shopify_barcode: '12345678', units: 6, listed_by: 'Ethan' }] },
+            ];
+            _b2bModalTransfers = [
+                { id: 'tx1', kind: 'item', item_id: 'pl2', from_store: 'OVL', to_store: 'MPL', moved_by: 'Nick', note: 'Moved excess monitors to Maple Grove for floor space', created_at: '2026-11-25T14:00:00Z', item: { sku: 'B2B-9999-02', line_no: 2, make: 'Dell', model: 'UltraSharp U2722D 27-inch Monitor', quantity: 5, condition: 'Good' } },
+            ];
+            var host = stage(w, _b2bListTabsHtml() + '<div class="b2b-proc-wrap">' + _b2bProcessedHtml() + '</div>');
+            var bad = overflowing(host);
+            return !bad.length || 'processed ledger overflows: ' + bad.slice(0, 4).join(', ');
+        } finally {
+            _b2bModalItems = keepI; _b2bModalDeal = keepD; _b2bModalTransfers = keepT;
+        }
+    });
+});
+
+[390, 820, 1440].forEach(function (w) {
+    t('listing selection: pinned bar + Send Lines drawer + Write-Off confirm fit at ' + w + 'px without overflow', function () {
         var keepI = _b2bModalItems, keepD = _b2bModalDeal, keepR = sessionStorage.getItem('speeksUserRole');
         sessionStorage.setItem('speeksUserRole', 'mocd');
         try {
             _b2bModalItems = [
-                { id: 'rm1', line_no: 1, sku: 'B2B-9999-01', make: 'Dell', model: 'OptiPlex 7090 Micro Workstation Desktop With Long Description', quantity: 12, listed_qty: 2, recycled_qty: 0, disposition: 'purchase', cost: 125, listings: [] },
-                { id: 'rm2', line_no: 2, sku: 'B2B-9999-02', make: 'HP', model: 'Scrap Pallet Monitors', quantity: 6, listed_qty: 0, recycled_qty: 1, disposition: 'recycle', listings: [] },
+                { id: 'rm1', line_no: 1, sku: 'B2B-9999-01', make: 'Dell', model: 'OptiPlex 7090 Micro Workstation Desktop With Long Description', quantity: 12, listed_qty: 2, recycled_qty: 0, disposition: 'purchase', cost: 125, listing_store: 'OVL', listings: [] },
+                { id: 'rm2', line_no: 2, sku: 'B2B-9999-02', make: 'HP', model: 'Scrap Pallet Monitors', quantity: 6, listed_qty: 0, recycled_qty: 1, disposition: 'recycle', listing_store: 'OVL', listings: [] },
             ];
             _b2bModalDeal = { id: 'rm-deal', ref: 'RM-1', stage: 'listing', listing_store: 'OVL' };
-            _b2bRecSel = { rm1: true, rm2: true };
-            _b2bRecArmed = true;
-            var host = stage(Math.min(w, 640),
-                '<div class="manage-content" id="b2bRecycleManyBody"></div>'
-                + '<div class="manage-footer flex-end" id="b2bRecycleManyFooter"></div>');
-            _b2bPaintRecycleMany();
+            _b2bListSel = { rm1: 10, rm2: 5 };
+            _b2bListActMode = 'recycle_confirm';
+            var host = stage(w, '<div id="b2bListSelWrap">' + _b2bListSelBar() + '</div>');
             var bad = overflowing(host);
-            if (bad.length) return 'overflows: ' + bad.slice(0, 4).join(', ');
+            if (bad.length) return 'write-off bar overflows: ' + bad.slice(0, 4).join(', ');
             var btn = host.querySelector('.b2b-btn-confirm-danger');
             if (!btn) return 'armed confirm button missing';
             var r = btn.getBoundingClientRect();
-            return (r.width > 80 && r.height >= 28) || 'confirm button sized ' + Math.round(r.width) + 'x' + Math.round(r.height);
+            if (r.width <= 80 || r.height < 28) return 'confirm button sized ' + Math.round(r.width) + 'x' + Math.round(r.height);
+            // Now measure the Send Lines drawer at the same viewport width.
+            _b2bListActMode = 'send';
+            _b2bListSendTo = 'MPL';
+            host = stage(w, '<div id="b2bListSelWrap">' + _b2bListSelBar() + '</div>');
+            bad = overflowing(host);
+            return !bad.length || 'send drawer overflows: ' + bad.slice(0, 4).join(', ');
         } finally {
-            _b2bModalItems = keepI; _b2bModalDeal = keepD; _b2bRecSel = {}; _b2bRecArmed = false;
+            _b2bModalItems = keepI; _b2bModalDeal = keepD; _b2bListSelReset();
             sessionStorage.setItem('speeksUserRole', keepR);
         }
     });
 });
-t('recycle many: armed write-off confirm button clears WCAG AA', function () {
+t('listing selection: armed write-off confirm button clears WCAG AA', function () {
     function lum(c) {
         var m = c.match(/\d+/g).slice(0, 3).map(function (v) {
             v = v / 255;
