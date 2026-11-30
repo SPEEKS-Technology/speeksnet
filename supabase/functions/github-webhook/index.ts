@@ -1066,10 +1066,11 @@ Deno.serve(async (req: Request) => {
   const action = String(b.action || "reconcile");
   // Through Claude (2026-11-30, Nick: "make sure the claude connector is as
   // capable as possible … I don't mind Claude having very good access"): start
-  // and delete branches, delete tickets, and sync. Still not start_work (the
+  // and delete branches, delete tickets, sync, and merge into pre-release (two
+  // steps: a preview, then the exact confirm phrase). Still not start_work (the
   // old one-ticket branch), link/mark (the suite's own tidying) — and nothing
-  // here can merge or touch main. A delete is permanent, so the connector's
-  // instructions tell Claude to confirm with the person first.
+  // here touches main. Deletes and merges can't be undone, so the connector's
+  // instructions tell Claude to get the person's yes first.
   if (viaClaude && !["start_branch", "delete_branch", "delete_ticket", "reconcile", "merge_branch"].includes(action)) {
     return json({ success: false, error: `Through Claude: start_branch, delete_branch, delete_ticket, merge_branch or reconcile — not ${action}.` }, 403);
   }
