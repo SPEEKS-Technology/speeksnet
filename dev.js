@@ -160,6 +160,8 @@ const ICON = {
     back: sv('<polyline points="15 18 9 12 15 6"/>'),
     x: sv('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'),
     link: sv('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
+    // A sparkle for Open in Claude (a plain glyph, not anyone's logo).
+    claude: sv('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z"/>'),
     copy: sv('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
     branch: sv('<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>'),
     pr: sv('<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/>'),
@@ -821,7 +823,8 @@ function renderPanel() {
         <div class="dv-panel-top">
             ${S.histBack ? `<button class="dv-btn dv-btn-ghost dv-btn-sm" data-act="hist-back" title="Back to the Release history (Esc)">${ICON.back}History</button>` : ''}
             <span class="dv-panel-id"><b>SN-${t.id}</b>${t.github_number ? `<span>· was #${t.github_number}</span>` : ''}${t.source === 'idea' ? '<span>· from Submit a Ticket</span>' : ''}</span>
-            <button class="dv-icon-btn dv-push" data-act="copy-link" title="Copy a link to this ticket">${ICON.link}</button>
+            <button class="dv-btn dv-btn-sm dv-push dv-claude-btn" data-act="claude-ticket" title="Copy a ready prompt for Claude (O)">${ICON.claude}<span>Open in Claude</span></button>
+            <button class="dv-icon-btn" data-act="copy-link" title="Copy a link to this ticket">${ICON.link}</button>
             ${t.github_number ? `<a class="dv-icon-btn" href="${REPO_URL}/issues/${t.github_number}" target="_blank" rel="noopener" title="The old GitHub issue">${ICON.external}</a>` : ''}
             ${canDelete(t) ? `<button class="dv-icon-btn dv-danger-btn" data-act="delete" title="Delete this ticket${t.github_number ? ' and its GitHub issue' : ''}">${ICON.trash}</button>` : ''}
             <button class="dv-icon-btn" data-act="close" title="Close (Esc)">${ICON.x}</button>
@@ -974,7 +977,7 @@ function confirmDialog({ title, body, ok, danger }) {
 }
 function shortcuts() {
     const rows = [
-        ['Search', ['/']], ['New ticket', ['C']], ['Start a branch', ['B']], ['Close', ['Esc']],
+        ['Search', ['/']], ['New ticket', ['C']], ['Start a branch', ['B']], ['Open in Claude (ticket open)', ['O']], ['Close', ['Esc']],
         ['Assignee (ticket open)', ['A']], ['Move (ticket open)', ['M']], ['Hide / show the Backlog', ['[']], ['Send comment', ['Ctrl', 'Enter']],
     ];
     openModal(`<div class="dv-modal-top">Keyboard shortcuts<button class="dv-icon-btn" data-act="modal-close">${ICON.x}</button></div>
@@ -1357,6 +1360,7 @@ function branchMenu(name, anchor) {
     const w = canWrite();
     menu(anchor, `
         <div class="dv-pop-lbl dv-mono">${esc(name)}</div>
+        <button class="dv-opt" data-act="claude-branch" data-branch="${esc(name)}">${ICON.claude}<span>Open in Claude</span></button>
         ${w && !b.unknown ? `<button class="dv-opt" data-act="new-on" data-branch="${esc(name)}">${ICON.plus}<span>New ticket on this branch</span></button>` : ''}
         <a class="dv-opt" href="${REPO_URL}/tree/${esc(name)}" target="_blank" rel="noopener">${ICON.external}<span>Open on GitHub</span></a>
         ${b.pr_number ? `<a class="dv-opt" href="${esc(b.pr_url || `${REPO_URL}/pull/${b.pr_number}`)}" target="_blank" rel="noopener">${ICON.pr}<span>Open PR #${b.pr_number}</span></a>`
@@ -1371,6 +1375,72 @@ function tidyMenu(anchor) {
 }
 // (The Live pill used to open a short dropdown, liveMenu; it opens the Release
 // history panel now — openHistory, with the side panel.)
+
+// ---- Open in Claude (Nick, 2026-11-30) ------------------------------------
+// Both devs work in Claude desktop / Claude Code on their own subscriptions, so
+// rather than a chat inside the suite, a ticket (or a whole branch) becomes a
+// ready prompt on the clipboard: what it is, who asked, what's attached, where
+// it sits, and the workflow rules — paste it into Claude and go. With the
+// speeksnet-dev connector set up, Claude can read the rest itself (get_ticket)
+// and keep the board true; without it, SN-n in commits and "Closes SN-n" in the
+// PR still let GitHub sync move the ticket. Attachment links are the 6-hour
+// signed ones from this read, so the prompt says they expire.
+const PREFIX_FOR = { bug: 'fix', suggestion: 'feat', improvement: 'feat' };
+function ticketBrief(t, full) {
+    const lines = [`SN-${t.id}: ${t.title}`];
+    const facts = [labelOf('types', t.type), t.tool ? `tool: ${t.tool}` : '', t.area ? `area: ${labelOf('areas', t.area)}` : ''].filter(Boolean);
+    if (facts.length) lines.push(facts.join(' · '));
+    if (t.reporter_name) lines.push(`${t.source === 'idea' ? 'Sent from Submit a Ticket by' : 'Raised by'} ${t.reporter_name}${t.reporter_store ? ` (${t.reporter_store})` : ''}, ${shortDate(t.created_at)}`);
+    const desc = String(t.description || '').trim();
+    if (desc) lines.push('', full ? desc : desc.slice(0, 600) + (desc.length > 600 ? '…' : ''));
+    const files = (t.attachments || []).filter((a) => a.url);
+    if (full && files.length) lines.push('', 'Attachments (links work for about 6 hours):', ...files.map((a) => `- ${a.name || 'attachment'}: ${a.url}`));
+    const comments = (idx.comments.get(Number(t.id)) || []).slice(-5);
+    if (full && comments.length) lines.push('', 'Latest comments:', ...comments.map((c) => `- ${c.author_name || '?'}: ${String(c.body || '').replace(/\s+/g, ' ').slice(0, 300)}`));
+    lines.push(`Ticket: ${location.origin}${location.pathname}#SN-${t.id}`);
+    return lines.join('\n');
+}
+const WORKFLOW_RULES = [
+    'How to work (docs/DEVELOPMENT-WORKFLOW.md in the repo):',
+    '- Mention the SN number in every commit message for the ticket it serves.',
+    '- Open the PR into pre-release (never main), with "Closes SN-n" on its own line for each ticket.',
+    '- Don\'t merge, and don\'t push to main — ask me first. Merging into pre-release ships it in the next update.',
+    '- Migrations and edge functions go live when applied or deployed: ask me before either.',
+    '- If the speeksnet-dev connector is set up, use get_ticket for the latest, and keep the board true as you go (mark_done, comment, update_ticket).',
+];
+function claudePromptForTicket(t) {
+    const out = ['Work on this SPEEKSNET ticket (repo SPEEKS-Technology/speeksnet).', '', ticketBrief(t, true), ''];
+    if (t.branch && isOpen(t)) {
+        out.push(`It's on branch ${t.branch}: git fetch origin && git switch ${t.branch}`);
+        const others = laneTickets(t.branch).filter((x) => Number(x.id) !== Number(t.id));
+        if (others.length) out.push(`Also on that branch: ${others.map((x) => `SN-${x.id} ${x.title}`).join('; ')}`);
+    } else if (isOpen(t)) {
+        const kind = PREFIX_FOR[t.type] || 'chore';
+        out.push(`It's in the Backlog, on no branch yet. Start one from pre-release named ${kind}/<what-it-does>`
+            + ` — with the connector: start_branch kind=${kind} ticket_ids=["SN-${t.id}"]; without it: git fetch origin && git switch -c ${kind}/<name> origin/pre-release, and tell me so I can put the ticket on it.`);
+    } else {
+        out.push(`Where it is: ${t.status === 'on_prerelease' ? 'already merged into pre-release (the next update)' : t.status === 'done' ? 'already live' : "marked Won't do"} — check with me before changing it.`);
+    }
+    out.push('', ...WORKFLOW_RULES);
+    return out.join('\n');
+}
+function claudePromptForBranch(name) {
+    const ts = laneTickets(name);
+    const b = ((S.data && S.data.branches) || []).find((x) => x.name === name) || {};
+    const out = [`Work on SPEEKSNET branch ${name} (repo SPEEKS-Technology/speeksnet): git fetch origin && git switch ${name}`];
+    if (b.pr_number) out.push(`Its PR: #${b.pr_number}${b.pr_state ? ` (${b.pr_state})` : ''} — ${b.pr_url || `${REPO_URL}/pull/${b.pr_number}`}`);
+    if (b.behind) out.push(`It's ${b.behind} commit${b.behind === 1 ? '' : 's'} behind pre-release — merge pre-release into it first.`);
+    out.push('', ts.length ? `The tickets on it (${ts.length}) — everything here ships together when it merges:` : 'No tickets on it yet: ask me which ticket this is for, or create one.');
+    for (const t of ts) out.push('', `${t.branch_done ? '[done] ' : ''}${ticketBrief(t, false)}`);
+    out.push('', ...WORKFLOW_RULES);
+    return out.join('\n');
+}
+function openInClaude(what) {
+    closePop();
+    const text = typeof what === 'string' ? claudePromptForBranch(what) : claudePromptForTicket(what);
+    copy(text, 'Prompt copied — paste it into Claude');
+    return text;
+}
 
 // ---- the Claude connector (dev-mcp, 0209) ---------------------------------
 // Each developer's own key: made here, shown ONCE, stored only as a hash.
@@ -1401,7 +1471,7 @@ async function connector() {
     closePop();
     const m = openModal(`<div class="dv-modal-top">${ICON.code}Claude connector<button class="dv-icon-btn" data-act="modal-close" title="Close (Esc)">${ICON.x}</button></div>
         <div class="dv-modal-body dv-conn">
-            <p>Lets Claude see this pipeline and keep it true while it works: find or create the ticket, start a branch with tickets on it, move and tick tickets, comment. It can't merge, go live or delete. What it changes shows in the history as <b>Claude, for ${esc((me().name || '').split(/\s+/)[0])}</b>. The rules it follows are in <span class="dv-mono">docs/DEVELOPMENT-WORKFLOW.md</span>.</p>
+            <p>Lets Claude work the pipeline as you: read, create, edit and triage tickets, start branches and put tickets on them, tick them done, comment, set the next update, sync with GitHub, read past patch notes — and delete tickets or merged branches, after asking you. It can't merge or go live. What it changes shows in the history as <b>Claude, for ${esc((me().name || '').split(/\s+/)[0])}</b>. The rules it follows are in <span class="dv-mono">docs/DEVELOPMENT-WORKFLOW.md</span>.</p>
             <div id="dvConnNew"></div>
             <div class="dv-conn-h">Your keys</div>
             <div id="dvConnKeys"><div class="dv-emptybox">Loading…</div></div>
@@ -1578,6 +1648,8 @@ function onClick(e) {
         case 'retry': S.gate = null; $('#dvApp').innerHTML = '<div class="dv-boot"><div class="dv-boot-mark"></div></div>'; return load();
         case 'close': return closePanel();
         case 'move': return t && moveMenu(t, el);
+        case 'claude-ticket': return t && openInClaude(t);
+        case 'claude-branch': return openInClaude(d.branch);
         case 'delete': return t && deleteTicket(t);
         case 'copy-link': return t && copy(`${location.origin}${location.pathname}#SN-${t.id}`, `Link to SN-${t.id} copied`);
         case 'desc-edit': S.editingDesc = true; return renderPanel();
@@ -1677,6 +1749,7 @@ function onKey(e) {
         case '/': e.preventDefault(); $('#dvSearch').focus(); $('#dvSearch').select(); return;
         case 'c': case 'C': e.preventDefault(); return newTicket();
         case 'b': case 'B': e.preventDefault(); return newBranch(t && isOpen(t) && !t.branch ? [t.id] : []);
+        case 'o': case 'O': if (t) { e.preventDefault(); openInClaude(t); } return;
         case 'Escape': if (S.openId != null || S.history) return closePanel(); if (S.query) { S.query = ''; $('#dvSearch').value = ''; renderBoard(); } return;
         case '?': e.preventDefault(); return shortcuts();
         case 'Enter': {
@@ -1754,7 +1827,7 @@ window.Dev = {
     S, idx, setData, renderAll, renderShell, renderBoard, renderPanel, open, closePanel,
     lanes, backlogTickets, laneTickets, preTickets, tidyBranches, stageOf, matchesQuery, personFor,
     moveTicket, toggleDone, setSize, saveNextTitle, moveMenu, branchMenu, newBranch, connector, meMenu, openHistory, toggleRelease, releaseText,
-    untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout, deleteTicket, canDelete,
+    untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout, deleteTicket, canDelete, openInClaude, claudePromptForTicket, claudePromptForBranch,
     stIcon, priIcon, slugify, eventText, onClick, onKey, onInput, onDrop, picker, menu, closePop,
     newTicket, closeModal, toast, optimistic, setStatus, pickFor, openFromHash, syncHash, load, listen,
     stub: (fn) => { stub = fn; },

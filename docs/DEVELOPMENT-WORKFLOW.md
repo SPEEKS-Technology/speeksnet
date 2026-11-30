@@ -127,11 +127,24 @@ A Claude connector for development work. It's separate from the read-only
 | `assign_to_branch` / `unassign` | Move tickets onto or off a branch |
 | `mark_done` | Tick / untick a ticket on its branch |
 | `comment` | Comment on a ticket |
+| `update_ticket` | Change a ticket's title, description, type, area, assignee, due date or stores |
+| `accept_ticket` | Triage: accept a Submit a Ticket submission into the Backlog |
+| `delete_ticket` | **Permanently** delete an unshipped ticket, and its GitHub issue — ask first |
+| `delete_branch` | Delete a fully merged branch with no open tickets — ask first |
+| `set_next_update` | The next update's size (minor / major / overhaul) and title |
+| `sync_github` | Re-read GitHub now, as the nightly sync does (once per 2 minutes) |
+| `release_history` | Past updates and their patch notes |
 
-It deliberately has no Go live, merge or delete, and can't set the next
-update's size or title. Merging happens on GitHub (a PR into `pre-release`,
-after the user says yes), and sync takes it from there. Every action shows in
+Since 2026-11-30 it can do nearly everything a developer can in the suite
+(Nick: "it's just the 2 of us developing"). It still has **no Go live and no
+merge**: merging happens on GitHub (a PR into `pre-release`, after the user
+says yes), and sync takes it from there. The two deletes are permanent, so
+Claude names what it will delete and waits for a yes. Every action shows in
 the ticket's history as **"Claude, for Nick"** (or Ethan).
+
+**Open in Claude** (the button on a ticket, the branch menu, or `O`) copies a
+ready prompt — the ticket, who sent it, attachments, where it sits, and these
+rules — to paste into Claude desktop or Claude Code.
 
 It's the `dev-mcp` edge function. It holds no rules of its own: every read and
 write goes through `dev-tickets` / `github-webhook` as the key's owner, so

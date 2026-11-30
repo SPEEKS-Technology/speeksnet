@@ -10,9 +10,15 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 // tickets, tick them done, comment. The rules it should follow are in
 // docs/DEVELOPMENT-WORKFLOW.md, and the short form is in instructions() below.
 //
-// It deliberately CAN'T merge, Go live, delete, or change the next update's
-// size or title. Merging happens on GitHub after the person says yes; Go live
-// is a person's button in the suite.
+// 2026-11-30 (Nick: "make sure the claude connector is as capable as possible
+// … it's just the 2 of us developing and I don't mind Claude having very good
+// access"): it can also edit any ticket field, triage, delete tickets (and
+// their GitHub issues) and merged branches, set the next update's size and
+// title, sync with GitHub, and read the release history. Deletes are
+// permanent, so its instructions say to get the person's yes first.
+// It still CAN'T merge or Go live: merging is a PR on GitHub after the person
+// says yes, and Go live is a person's button in the suite. Nor can it make or
+// see connector keys.
 //
 // WHO: every developer has their own key, made in the suite (your menu →
 // Claude connector), shown once, stored only as a SHA-256 (dev_mcp_keys).
@@ -154,6 +160,9 @@ function board(d: any) {
     }),
     backlog: tickets.filter((t) => OPEN.includes(t.status) && !t.branch).sort(byPri).map(brief),
     merged_branches_safe_to_delete: cached.filter((b) => b.merged && !tickets.some((t) => OPEN.includes(t.status) && t.branch === b.name)).map((b) => b.name),
+    // What update_ticket takes.
+    developers: (d.devs || []).map((x: any) => x.name),
+    areas: (d.areas || []).filter((x: any) => x.active !== false).map((x: any) => ({ key: x.key, label: x.label })),
   };
 }
 function matches(t: any, q: string, d: any) {
@@ -205,7 +214,81 @@ const TOOLS = [
   { name: "comment", description: "Add a comment to a ticket — e.g. what changed, a migration applied or a function deployed (with the user's OK), or what's left.",
     inputSchema: { type: "object", properties: { ticket_id: TID, body: { type: "string", maxLength: 20000 } }, required: ["ticket_id", "body"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false } },
+  // ---- 2026-11-30 (Nick: "as capable as possible") ----
+  { name: "update_ticket", description: "Change a ticket's fields — only the ones you send. title (it's the patch note, word for word: write it for a store manager), description, type, area (an area key from dev_board's areas, or null), assignee (a developer's name, \"me\", or null to unassign), due (YYYY-MM-DD or null), stores (e.g. [\"OVL\",\"LEE\"]).",
+    inputSchema: { type: "object", properties: {
+      ticket_id: TID,
+      title: { type: "string", maxLength: 200 },
+      description: { type: "string" },
+      type: { type: "string", enum: ["bug", "suggestion", "improvement", "task"] },
+      area: { type: ["string", "null"] },
+      assignee: { type: ["string", "null"], description: "A developer's name (or first name), \"me\", or null." },
+      due: { type: ["string", "null"] },
+      stores: { type: "array", items: { type: "string", enum: ["OVL", "LEE", "WSP", "MPL", "BAL", "CORP"] } },
+    }, required: ["ticket_id"], additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
+  { name: "accept_ticket", description: "Triage: accept a ticket sent from Submit a Ticket into the Backlog (it's been seen). Retitle it first with update_ticket if the submitter's first line won't read well as a patch note.",
+    inputSchema: { type: "object", properties: { ticket_id: TID }, required: ["ticket_id"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
+  { name: "delete_ticket", description: "PERMANENTLY delete a ticket — its comments, history and attachments — and, if it came from GitHub, its GitHub issue too. It replaces Won't do. Only for tickets not yet merged into pre-release or live. Can't be undone: say which ticket and get the user's explicit yes first.",
+    inputSchema: { type: "object", properties: { ticket_id: TID }, required: ["ticket_id"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true } },
+  { name: "delete_branch", description: "Delete a branch on GitHub — only one that's fully merged into pre-release and has no open tickets on it (dev_board lists them as merged_branches_safe_to_delete). Never main or pre-release. Confirm with the user first.",
+    inputSchema: { type: "object", properties: { branch: { type: "string" } }, required: ["branch"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true } },
+  { name: "set_next_update", description: "The next update's size and title. size: minor (x.y.Z), major (x.Y.0) or overhaul (X.0.0) — the version follows from the live one. Major and overhaul need a title. Planning only: it doesn't ship anything.",
+    inputSchema: { type: "object", properties: {
+      size: { type: "string", enum: ["minor", "major", "overhaul"] },
+      title: { type: "string", maxLength: 120 },
+    }, additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
+  { name: "sync_github", description: "Re-read GitHub now (PRs, branches, commits) and bring the board up to date — what the nightly sync does. Use it after pushing or merging if dev_board looks stale. At most once every two minutes.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
+  { name: "release_history", description: "What shipped in past updates: each live update's version, name, date and its patch notes (ticket titles grouped New / Improved / Fixed / Behind the scenes). version narrows it to one update.",
+    inputSchema: { type: "object", properties: {
+      version: { type: "string", description: "e.g. v3.14.0" },
+      limit: { type: "integer", minimum: 1, maximum: 50, description: "How many updates, newest first (default 5)." },
+    }, additionalProperties: false }, annotations: { readOnlyHint: true } },
 ];
+
+// Release history, the suite's way (dev.js liveReleases): published releases
+// newest first; a version-less one published within 15 minutes of a versioned
+// one is the same update, saved as two rows before the pipeline (its name).
+const NOTE_GROUPS: [string, string][] = [["suggestion", "New"], ["improvement", "Improved"], ["bug", "Fixed"], ["task", "Behind the scenes"]];
+function releases(d: any) {
+  const pub = (d.releases || []).filter((r: any) => r.status === "published" && r.published_at);
+  const versioned = pub.filter((r: any) => /^v?\d+\.\d+/.test(String(r.version || "")));
+  const out: any[] = [];
+  const into = new Map<number, number>();
+  for (const r of pub) {
+    if (r.version) { out.push({ ...r, ids: [Number(r.id)] }); continue; }
+    const twin = versioned.find((v: any) => Math.abs(Date.parse(v.published_at) - Date.parse(r.published_at)) < 15 * 60000);
+    if (twin) into.set(Number(r.id), Number(twin.id)); else out.push({ ...r, ids: [Number(r.id)] });
+  }
+  for (const [from, to] of into) {
+    const o = out.find((x) => Number(x.id) === to);
+    if (o) { o.ids.push(from); if (!o.title || o.title === o.version) o.title = (pub.find((r: any) => Number(r.id) === from) || {}).title; }
+  }
+  return out.sort((a, b) => String(b.published_at).localeCompare(String(a.published_at))).map((r) => {
+    const shipped = (d.tickets || []).filter((t: any) => t.status === "done" && r.ids.includes(Number(t.release_id)));
+    const notes: Record<string, string[]> = {};
+    for (const [type, label] of NOTE_GROUPS) { const l = shipped.filter((t: any) => t.type === type).map((t: any) => `${t.title} (${ref(t.id)})`); if (l.length) notes[label] = l; }
+    const other = shipped.filter((t: any) => !NOTE_GROUPS.some(([type]) => type === t.type)).map((t: any) => `${t.title} (${ref(t.id)})`);
+    if (other.length) notes.Other = other;
+    return { version: r.version || null, name: r.title && r.title !== r.version ? r.title : null, published: r.published_at, tickets: shipped.length, notes };
+  });
+}
+// A developer by name, "me", or null — from the GET's devs list.
+function devFor(d: any, who: Who, v: unknown): string | null {
+  if (v === null || v === undefined || v === "") return null;
+  const s = String(v).trim().toLowerCase();
+  if (s === "me") return who.userId;
+  const devs: any[] = d.devs || [];
+  const hit = devs.find((x) => String(x.name).toLowerCase() === s) || devs.filter((x) => String(x.name).toLowerCase().split(/\s+/)[0] === s);
+  if (Array.isArray(hit)) {
+    if (hit.length === 1) return hit[0].id;
+    throw new Error(hit.length ? `"${v}" matches more than one developer — use the full name.` : `"${v}" isn't a developer here (${devs.map((x) => x.name).join(", ")}).`);
+  }
+  return hit.id;
+}
 
 function instructions(who: Who | string): string {
   const as = typeof who === "string" ? `NOT CONNECTED: ${who}` : `You are acting for ${who.name}. Everything you change shows in the ticket history as "Claude, for ${who.name.split(/\s+/)[0]}".`;
@@ -222,8 +305,10 @@ Follow docs/DEVELOPMENT-WORKFLOW.md in the repo. In short:
 4. PRs go into pre-release, never main, with "Closes SN-n" per ticket in the body. NEVER merge without the user saying so — ask like: "Merging feat/x puts SN-565, SN-571 in the next update (v3.13.0). Merge it?"
 5. Never push, merge or open a PR to main, tag, make a GitHub release, bump APP_VERSION, or go live. Go live is a person's button in the suite.
 6. Migrations and edge functions go live when applied or deployed — only with the user's OK, and say so on the ticket (comment).
+7. Keep the board true as you go: update_ticket when the scope or wording changes, comment what you did, accept_ticket to triage new submissions.
+8. delete_ticket and delete_branch are PERMANENT (a ticket's GitHub issue goes too). Name exactly what will be deleted and get the user's explicit yes before calling either.
 
-You can't merge, go live, delete branches, or set the next update's size or title from here — those are done on GitHub or in the suite (${SUITE}).`;
+You can't merge or go live from here: merging is a PR on GitHub (after the user says yes), and Go live is a person's button in the suite (${SUITE}).`;
 }
 
 async function callTool(who: Who, name: string, a: Record<string, unknown>): Promise<unknown> {
@@ -245,8 +330,10 @@ async function callTool(who: Who, name: string, a: Record<string, unknown>): Pro
         area: ((d.areas || []).find((x: any) => x.key === t.area) || {}).label || null,
         // The tool the submitter picked in Submit a Ticket (0214); null for a dev's own.
         tool: t.tool || null,
-        assignee: t.assignee_name || null, reporter: t.reporter_name, created: t.created_at,
-        attachments: (t.attachments || []).map((x: any) => x.name),
+        assignee: t.assignee_name || null, reporter: t.reporter_name, reporter_store: t.reporter_store || null,
+        from_submit_a_ticket: t.source === "idea", created: t.created_at, due: t.due || null, stores: t.stores || [],
+        // Signed links, good for a few hours: open them to see what was sent.
+        attachments: (t.attachments || []).map((x: any) => ({ name: x.name, url: x.url || null })),
         code: (d.links || []).filter((l: any) => Number(l.ticket_id) === id).map((l: any) => ({ kind: l.kind, ref: l.ref, url: l.url, title: l.title, state: l.state, base: l.base, checks: l.checks })),
         comments: (d.comments || []).filter((c: any) => Number(c.ticket_id) === id).map((c: any) => ({ by: c.author_name, at: c.created_at, body: c.body })),
         history: (d.events || []).filter((e: any) => Number(e.ticket_id) === id).slice(-25).map((e: any) => ({ by: e.actor_name, at: e.created_at, what: e.kind, from: e.from_value, to: e.to_value, note: e.note })),
@@ -296,6 +383,64 @@ async function callTool(who: Who, name: string, a: Record<string, unknown>): Pro
       if (!body) throw new Error("Write the comment first.");
       await call("dev-tickets", who, { action: "comment", id: idOf(a.ticket_id), body });
       return { commented_on: ref(idOf(a.ticket_id)) };
+    }
+    case "update_ticket": {
+      const id = idOf(a.ticket_id);
+      const edit: Record<string, unknown> = { action: "edit", id };
+      for (const k of ["title", "description", "type", "area", "due", "stores"]) if (k in a) edit[k] = a[k];
+      const changed: string[] = [];
+      if (Object.keys(edit).length > 2) {
+        const r = await call("dev-tickets", who, edit);
+        if (!r.unchanged) changed.push(...Object.keys(edit).filter((k) => !["action", "id"].includes(k)));
+      }
+      if ("assignee" in a) {
+        const d = await read();
+        await call("dev-tickets", who, { action: "assign", id, assignee_id: devFor(d, who, a.assignee) });
+        changed.push("assignee");
+      }
+      if (!changed.length) return { ticket: ref(id), changed: [], note: "Nothing to change — send the fields to update." };
+      return { ticket: ref(id), changed, url: `${SUITE}#SN-${id}` };
+    }
+    case "accept_ticket": {
+      const id = idOf(a.ticket_id);
+      const r = await call("dev-tickets", who, { action: "status", id, to: "backlog" });
+      return { ticket: ref(id), now: r.ticket?.status === "backlog" ? "in the Backlog" : r.ticket?.status };
+    }
+    case "delete_ticket": {
+      const id = idOf(a.ticket_id);
+      const r = await call("github-webhook", who, { action: "delete_ticket", id });
+      const g = r.github || {};
+      return { deleted: ref(id), github_issue: g.result === "deleted" ? `#${g.issue} deleted` : g.result === "refused" ? `#${g.issue} NOT deleted: ${g.message}` : g.result === "not_found" ? `#${g.issue} was already gone` : "none" };
+    }
+    case "delete_branch": {
+      const branch = String(a.branch || "").trim();
+      if (!branch) throw new Error("Which branch?");
+      await call("github-webhook", who, { action: "delete_branch", name: branch });
+      return { deleted: branch };
+    }
+    case "set_next_update": {
+      const body: Record<string, unknown> = { action: "set_next" };
+      if (a.size) body.size = a.size;
+      if (typeof a.title === "string") body.title = a.title;
+      if (Object.keys(body).length === 1) throw new Error("Give a size, a title, or both.");
+      const r = await call("dev-tickets", who, body);
+      const n = r.pipeline?.next || {};
+      return { next_update: { version: n.version, size: n.size, title: n.title || null, ...(n.needs_title && !String(n.title || "").trim() ? { warning: `A ${n.size} update needs a title.` } : {}) } };
+    }
+    case "sync_github": {
+      const r = await call("github-webhook", who, { action: "reconcile" });
+      return { synced: true, since: r.since, read: r.counts, linked: r.linked || 0, moved: r.moved || [], ...((r.errors || []).length ? { errors: r.errors } : {}) };
+    }
+    case "release_history": {
+      const all = releases(await read());
+      const v = String(a.version || "").trim().replace(/^v?/i, "v");
+      if (a.version) {
+        const one = all.find((r) => String(r.version || "").toLowerCase() === v.toLowerCase());
+        if (!one) throw new Error(`No live update ${a.version}. Recent: ${all.slice(0, 8).map((r) => r.version || r.name).join(", ")}.`);
+        return one;
+      }
+      const limit = Math.min(Math.max(Number(a.limit) || 5, 1), 50);
+      return { updates: all.slice(0, limit), total: all.length };
     }
   }
   throw new Error(`Unknown tool: ${name}`);

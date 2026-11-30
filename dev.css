@@ -664,3 +664,10 @@ body.dv-resizing * { cursor: col-resize !important; }
   .dv-top { gap: 6px; padding: 0 10px; }
   .dv-lane { width: min(300px, calc(100vw - 40px)); }
 }
+
+/* Open in Claude (2026-11-30): a ready prompt on the clipboard. Sage, like the
+   suite's other primary actions but quieter, so it reads as a tool, not a commit. */
+.dv-claude-btn { color: var(--accent); border-color: var(--accent-ring, var(--line-2)); }
+.dv-claude-btn:hover { background: var(--accent-soft); }
+.dv-claude-btn .dv-ico, .dv-claude-btn svg { width: 13px; height: 13px; }
+@media (max-width: 560px) { .dv-claude-btn span { display: none; } }

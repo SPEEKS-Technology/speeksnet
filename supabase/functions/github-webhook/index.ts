@@ -720,7 +720,8 @@ async function logWrite(sb: Sb, who: { name: string; id: string }, event: string
 // here, so a re-run of the import can't bring the ticket back.
 //
 // The record of it is the github_sync_log 'write' row: who, when, the number,
-// the title, and what GitHub said. Not through Claude (dev-mcp can't delete).
+// the title, and what GitHub said. Through Claude too (2026-11-30), signed
+// "Claude, for <name>" — the connector asks the person before it deletes.
 const SHIPPED = ["on_prerelease", "done"];
 async function ghGraphql(query: string, variables: Record<string, unknown>): Promise<{ ok: boolean; data: any; error: string | null }> {
   const token = await appToken();
@@ -945,7 +946,8 @@ Deno.serve(async (req: Request) => {
 
   // ---- "Sync with GitHub" from the Development page ----
   // CLAUDE (dev-mcp, 0209): service-role bearer + x-act-as: <users.id>, the
-  // same as dev-tickets — and only start_branch. Written as "Claude, for <name>".
+  // same as dev-tickets — start/delete branch, delete ticket, sync (see below).
+  // Written as "Claude, for <name>".
   const actAs = req.headers.get("x-act-as") || "";
   const svc = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -967,10 +969,25 @@ Deno.serve(async (req: Request) => {
   let b: any = {};
   try { b = await req.json(); } catch { /* empty body is fine */ }
   const action = String(b.action || "reconcile");
-  if (viaClaude && action !== "start_branch") return json({ success: false, error: "Through Claude, only start_branch." }, 403);
+  // Through Claude (2026-11-30, Nick: "make sure the claude connector is as
+  // capable as possible … I don't mind Claude having very good access"): start
+  // and delete branches, delete tickets, and sync. Still not start_work (the
+  // old one-ticket branch), link/mark (the suite's own tidying) — and nothing
+  // here can merge or touch main. A delete is permanent, so the connector's
+  // instructions tell Claude to confirm with the person first.
+  if (viaClaude && !["start_branch", "delete_branch", "delete_ticket", "reconcile"].includes(action)) {
+    return json({ success: false, error: `Through Claude: start_branch, delete_branch, delete_ticket or reconcile — not ${action}.` }, 403);
+  }
   const first = String(u.name || "").trim().split(/\s+/)[0];
   const who = { name: viaClaude ? `Claude, for ${first}` : String(u.name), id: String(u.id) };
   if (action === "reconcile") {
+    // A loop in a Claude session mustn't burn the App's hourly GitHub limit:
+    // through Claude, at most one sync every two minutes.
+    if (viaClaude) {
+      const { data: recent } = await sb.from("github_sync_log").select("created_at").eq("kind", "reconcile")
+        .gte("created_at", new Date(Date.now() - 2 * 60000).toISOString()).limit(1);
+      if ((recent || []).length) return json({ success: false, error: "Synced with GitHub less than two minutes ago — the board is current." }, 429);
+    }
     const days = Number(b.days) > 0 && Number(b.days) <= 30 ? Number(b.days) : undefined;
     const r = await runReconcile(sb, who, days);
     return json({ success: r.ok, ...r });

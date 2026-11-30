@@ -489,6 +489,35 @@ t('load: one asked for while another is running is queued, not dropped', functio
     } finally { Dev.S.loading = was; Dev.S.reloadQueued = wasQ; }
 });
 
+// ---- Open in Claude (2026-11-30) ----------------------------------------------
+t('open in Claude: a Backlog ticket\'s prompt has the ticket, who sent it, how to branch, and the rules', function () {
+    dvStage();
+    var p = Dev.claudePromptForTicket(Dev.idx.byId.get(1000));
+    var want = [/SN-1000: From the shop floor/, /Sent from Submit a Ticket by Ethan Kushnir \(CORP\)/, /tool: Picture Guide/, /photo\.jpg: https:\/\/example\.invalid\/signed/, /start_branch kind=fix ticket_ids=\["SN-1000"\]/, /Closes SN-n/, /Don't merge/, /#SN-1000/];
+    var miss = want.filter(function (r) { return !r.test(p); });
+    if (/old\.pdf/.test(p)) return 'an expired attachment (no link) is in the prompt';
+    return !miss.length || 'missing ' + miss.join(' ') + ' in: ' + p;
+});
+t('open in Claude: a ticket on a branch says how to check it out, and what else is on it', function () {
+    dvStage();
+    var p = Dev.claudePromptForTicket(Dev.idx.byId.get(1003));
+    return (/git switch feat\/b2b-sort/.test(p) && /Also on that branch: SN-1004/.test(p) && !/start_branch/.test(p)) || p;
+});
+t('open in Claude: a branch\'s prompt lists every ticket on it, done ones marked', function () {
+    dvStage();
+    var p = Dev.claudePromptForBranch('feat/b2b-sort');
+    return (/git switch feat\/b2b-sort/.test(p) && /\[done\] SN-1003/.test(p) && /SN-1004/.test(p) && /#612/.test(p)) || p;
+});
+t('open in Claude: in the ticket panel and the branch menu', function () {
+    dvStage(); Dev.open(1001);
+    var btn = !!document.querySelector('.dv-panel [data-act="claude-ticket"]');
+    Dev.closePanel();
+    Dev.branchMenu('feat/b2b-sort', document.querySelector('.dv-lane') || document.body);
+    var inMenu = !!document.querySelector('.dv-pop [data-act="claude-branch"]');
+    Dev.closePop();
+    return (btn && inMenu) || 'panel button ' + btn + ', branch menu ' + inMenu;
+});
+
 // ---- the top bar -------------------------------------------------------------
 t('history: the Live pill opens the Release history panel; it folds the old name+number split into one', function () {
     dvStage();
