@@ -160,7 +160,7 @@ function matches(t: any, q: string, d: any) {
   const n = q.replace(/^(sn-?|#)/i, "");
   if (/^\d+$/.test(n)) return String(t.id) === n || String(t.github_number || "") === n;
   const area = ((d.areas || []).find((a: any) => a.key === t.area) || {}).label || "";
-  const hay = `${t.title} ${t.description || ""} ${t.branch || ""} ${area}`.toLowerCase();
+  const hay = `${t.title} ${t.description || ""} ${t.branch || ""} ${area} ${t.tool || ""}`.toLowerCase();
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
@@ -243,6 +243,8 @@ async function callTool(who: Who, name: string, a: Record<string, unknown>): Pro
         ...(t.status === "on_prerelease" ? { ships_in: d.pipeline?.next?.version || "the next update" } : {}),
         ...(t.status === "done" && rel ? { shipped_in: rel.version || rel.title } : {}),
         area: ((d.areas || []).find((x: any) => x.key === t.area) || {}).label || null,
+        // The tool the submitter picked in Submit a Ticket (0214); null for a dev's own.
+        tool: t.tool || null,
         assignee: t.assignee_name || null, reporter: t.reporter_name, created: t.created_at,
         attachments: (t.attachments || []).map((x: any) => x.name),
         code: (d.links || []).filter((l: any) => Number(l.ticket_id) === id).map((l: any) => ({ kind: l.kind, ref: l.ref, url: l.url, title: l.title, state: l.state, base: l.base, checks: l.checks })),

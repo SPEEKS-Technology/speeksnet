@@ -2164,11 +2164,15 @@ function toggleCalendar() {
 // toggleIdeaModal() lives with the rest of Submit a Ticket in "17. MODULE:
 // SUBMIT A TICKET". Recipients are read server side by idea-submit.
 
-// --- Submit an Idea: "Tool Based" ideas name their tool (2026-11-25) ---
-// An idea about the Picture Guide arrived from MPL with nothing to say so.
-// Category now has "Tool Based"; picking it un-grays "Which Tool?", which is
-// required while it's live. Any other category leaves the picker grayed and
-// DISABLED, so FormData doesn't send it and the email has no Tool line.
+// --- Submit a Ticket: "Which tool?" (Ethan 2026-11-25; Nick 2026-11-29) ---
+// An idea about the Picture Guide arrived from MPL with nothing to say so, so
+// Ethan gave the old Submit an Idea form a "Tool Based" category with a
+// "Which Tool?" picker. When the dev tracker's ticket form replaced that form,
+// Nick chose for the picker to REPLACE the form's "Which part of SPEEKSNET?"
+// question: store staff know the tool they were in, not which of the dev
+// tracker's eight areas it sits in. It is always shown now (no category gate),
+// starts on "Not sure", and is saved on the ticket as `tool` (migration 0214);
+// the area is a dev's call in triage.
 //
 // WHICH TOOLS: only what this person's ROLE has access to (Ethan: "if a role
 // doesn't have access to the picture guide, they shouldn't have anything to
@@ -2180,7 +2184,6 @@ function toggleCalendar() {
 // sources), so a new tool shows up here without a hand-kept list. "Inside a
 // tool" sub-tabs and plain page links are left out: an idea is about the
 // Claims tool, not about its Returns tab or "Workspace". Rebuilt on every open.
-const IDEA_TOOL_CATEGORY = 'Tool Based';
 function _ideaHas(feature) {
     const role = _jumpRoleClass();
     const name = sessionStorage.getItem('speeksUserName') || '';
@@ -2212,33 +2215,17 @@ function _ideaToolNames() {
         .filter(l => l && !seen[l.toLowerCase()] && (seen[l.toLowerCase()] = 1))
         .sort((a, b) => a.localeCompare(b));
 }
+// "Not sure" first and the default: a wrong tool misleads a dev more than none.
+// The custom dropdown's face is a separate button, so it is synced after.
 function _ideaFillTools() {
     const sel = document.getElementById('ideaTool');
     if (!sel) return;
     const keep = sel.value;
     const names = _ideaToolNames();
-    sel.innerHTML = '<option value="">Pick A Tool</option>' +
+    sel.innerHTML = '<option value="">Not sure</option>' +
         names.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
     // Reopening after a failed send keeps what they picked.
     if (keep && names.includes(keep)) sel.value = keep;
-    // Nobody is left with "Tool Based" and an empty list to choose from.
-    const catOpt = document.querySelector('#ideaCategory option[value="' + IDEA_TOOL_CATEGORY + '"]');
-    if (catOpt) catOpt.hidden = catOpt.disabled = !names.length;
-    _ideaToolGate();
-}
-// Grays the picker out unless Category is "Tool Based". The custom dropdown's
-// face is a separate button that only re-reads `disabled` on a sync, so it is
-// synced here rather than left showing a live chevron over a dead control.
-function _ideaToolGate() {
-    const cat = document.getElementById('ideaCategory');
-    const sel = document.getElementById('ideaTool');
-    if (!cat || !sel) return;
-    const on = cat.value === IDEA_TOOL_CATEGORY;
-    sel.disabled = !on;
-    sel.required = on;
-    if (!on) sel.value = '';
-    const wrap = document.getElementById('ideaToolWrap');
-    if (wrap) wrap.classList.toggle('idea-field-off', !on);
     const host = sel.closest('.dd-host');
     if (host && typeof _ddSync === 'function') _ddSync(host);
 }
@@ -12652,9 +12639,11 @@ function handleSignOut() {
 // email to the idea_submissions list still goes out, now carrying the ticket
 // number and a link to it. Plan: docs/plans/dev-tracker-HANDOFF.md.
 //
-// Short on purpose: what kind, which part of SPEEKSNET (or "Not sure"), what's
-// going on, an optional file. No title box — the idea-submit function takes
-// the first line of the description, and a dev retitles it in triage.
+// Short on purpose: what kind, which tool (or "Not sure" — the list is Ethan's,
+// see "Submit a Ticket: Which tool?" near toggleIdeaModal's old home; it
+// replaced "Which part of SPEEKSNET?" on 2026-11-29), what's going on, an
+// optional file. No title box — the idea-submit function takes the first line
+// of the description, and a dev retitles it in triage.
 //
 // "A project I want to build" is not a ticket: a tool, extension or script
 // built NEXT to SPEEKSNET goes through Projects for the DM's approval. That
@@ -12724,9 +12713,9 @@ function injectIdeaModal() {
                             <label class="idea-label" for="ideaType">What kind?</label>
                             <select id="ideaType" name="Type" class="idea-input" onchange="ideaTypeChanged(true)">${opt(IDEA_TYPES_FALLBACK)}</select>
                         </div>
-                        <div id="ideaAreaWrap">
-                            <label class="idea-label" for="ideaArea">Which part of SPEEKSNET?</label>
-                            <select id="ideaArea" name="Area" class="idea-input"><option value="">Not sure</option>${opt(IDEA_AREAS_FALLBACK)}</select>
+                        <div id="ideaToolWrap">
+                            <label class="idea-label" for="ideaTool">Which tool?</label>
+                            <select id="ideaTool" name="Tool" class="idea-input"><option value="">Not sure</option></select>
                         </div>
                     </div>
                     <div id="ideaTicketFields">
@@ -12784,17 +12773,14 @@ function _ideaResetForm() {
 
 function _ideaFillLists() {
     const typeSel = document.getElementById('ideaType');
-    const areaSel = document.getElementById('ideaArea');
-    if (!typeSel || !areaSel) return;
+    if (!typeSel) return;
     const types = (_ideaData && _ideaData.types && _ideaData.types.length) ? _ideaData.types : IDEA_TYPES_FALLBACK;
-    const areas = (_ideaData && _ideaData.areas && _ideaData.areas.length) ? _ideaData.areas : IDEA_AREAS_FALLBACK;
-    const keepType = typeSel.value, keepArea = areaSel.value;
+    const keepType = typeSel.value;
     const opt = list => list.map(x => `<option value="${escapeHtml(x.key)}">${escapeHtml(x.label)}</option>`).join('');
     typeSel.innerHTML = opt(types)
         + (_ideaCanProject() ? `<option value="${IDEA_PROJECT}">A project I want to build →</option>` : '');
-    areaSel.innerHTML = '<option value="">Not sure</option>' + opt(areas);
     if ([...typeSel.options].some(o => o.value === keepType)) typeSel.value = keepType;
-    if ([...areaSel.options].some(o => o.value === keepArea)) areaSel.value = keepArea;
+    _ideaFillTools();
     const who = document.getElementById('ideaWho');
     if (who) {
         const name = (sessionStorage.getItem('speeksUserName') || '').trim();
@@ -12815,7 +12801,7 @@ function ideaTypeChanged(byUser) {
         const err = document.getElementById('ideaError');
         if (err) { err.textContent = ''; err.style.display = 'none'; }
     }
-    show('ideaAreaWrap', !isProject);
+    show('ideaToolWrap', !isProject);
     show('ideaProjectNote', isProject);
     // The description stays: it's what they carry over to the project form.
     const file = document.getElementById('ideaFile');
@@ -12895,7 +12881,9 @@ function _ideaRenderMine() {
     const label = (rows, key) => { const x = (rows || []).find(r => r.key === key); return x ? x.label : (key || ''); };
     body.innerHTML = `<ul class="idea-mine">${list.map(t => {
         const s = IDEA_STATUS_WORDS[t.status] || { label: t.status, tone: 'muted' };
-        const bits = [label(_ideaData.types || IDEA_TYPES_FALLBACK, t.type), t.area ? label(_ideaData.areas || IDEA_AREAS_FALLBACK, t.area) : '', `sent ${_prjDate(t.created_at)}`].filter(Boolean);
+        // The tool they picked; a ticket from before 0214 has an area instead.
+        const where = t.tool || (t.area ? label(_ideaData.areas || IDEA_AREAS_FALLBACK, t.area) : '');
+        const bits = [label(_ideaData.types || IDEA_TYPES_FALLBACK, t.type), where, `sent ${_prjDate(t.created_at)}`].filter(Boolean);
         return `<li class="idea-mine-row">
             <div class="idea-mine-main">
                 <span class="idea-mine-id">SN-${escapeHtml(String(t.id))}</span>

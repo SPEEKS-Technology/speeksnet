@@ -4,7 +4,7 @@
 //   powershell -File scripts/browser-check.ps1 submit-ticket-check.js
 //
 // The popup every store uses. What these pin down:
-//   - it posts the NEW fields (Type, Area, Description, Attachment) with the
+//   - it posts the NEW fields (Type, Tool, Description, Attachment) with the
 //     PIN — the idea-submit function makes a ticket only when a PIN comes with
 //     the post, and falls back to the old email-only path without one
 //   - "Submitted" only after the server says so, with the ticket's number
@@ -58,19 +58,19 @@ t('popup: titled Submit a Ticket, with New Ticket and My Tickets tabs', function
     if (h !== 'Submit a Ticket') return 'title: ' + h;
     return (!!document.getElementById('ideaTabNew') && !!document.getElementById('ideaTabMine')) || 'missing a tab';
 });
-t('form: posts Type, Area, Description, Attachment — not the old Name / Category', function () {
+t('form: posts Type, Tool, Description, Attachment — not Area, nor the old Name / Category', function () {
     ideaFresh();
     var names = Array.prototype.map.call(document.querySelectorAll('#ideaForm [name]'), function (f) { return f.name; }).join(',');
-    return names === 'Type,Area,Description,Attachment' || 'fields: ' + names;
+    return names === 'Type,Tool,Description,Attachment' || 'fields: ' + names;
 });
-t('form: the types 0188 seeded, and Area starts on "Not sure"', function () {
+t('form: the types 0188 seeded, and Which tool? starts on "Not sure"', function () {
     _featureOv = { role: {}, user: { 'projects-request': { 'browser check': false } } };
     try {
         ideaFresh();
         var ty = opts('ideaType').join(',');
         if (ty !== 'bug,suggestion,improvement,task') return 'types: ' + ty;
-        var a = document.getElementById('ideaArea');
-        return (a.value === '' && a.options[0].text === 'Not sure') || 'area starts on ' + a.value;
+        var a = document.getElementById('ideaTool');
+        return (a.value === '' && a.options[0].text === 'Not sure') || 'tool starts on ' + a.value;
     } finally { _featureOv = { role: {}, user: {} }; }
 });
 t('form: the server\'s lists replace the fallback, without dev-only types', function () {
@@ -79,7 +79,7 @@ t('form: the server\'s lists replace the fallback, without dev-only types', func
     _featureOv = { role: {}, user: { 'projects-request': { 'browser check': false } } };
     try {
         _ideaFillLists();
-        return (opts('ideaType').join(',') === 'bug,question' && opts('ideaArea').join(',') === ',b2b') || opts('ideaType') + ' / ' + opts('ideaArea');
+        return opts('ideaType').join(',') === 'bug,question' || opts('ideaType').join(',');
     } finally { _featureOv = { role: {}, user: {} }; _ideaData = null; }
 });
 t('project: offered to someone who can request a project, not to anyone else', function () {
@@ -92,13 +92,13 @@ t('project: offered to someone who can request a project, not to anyone else', f
         return opts('ideaType').indexOf(IDEA_PROJECT) === -1 || 'offered without projects-request';
     } finally { _featureOv = { role: {}, user: {} }; }
 });
-t('project: choosing it hides Area and the file, and relabels the button', function () {
+t('project: choosing it hides Which tool? and the file, and relabels the button', function () {
     _featureOv = { role: {}, user: { 'projects-request': { 'browser check': true } } };
     try {
         ideaFresh();
         document.getElementById('ideaType').value = IDEA_PROJECT;
         ideaTypeChanged();
-        if (document.getElementById('ideaAreaWrap').style.display !== 'none') return 'Area still shown';
+        if (document.getElementById('ideaToolWrap').style.display !== 'none') return 'Which tool? still shown';
         if (document.getElementById('ideaFile').parentElement.style.display !== 'none') return 'file still shown';
         if (document.getElementById('ideaProjectNote').style.display === 'none') return 'no explanation';
         var b = document.getElementById('submitIdeaBtn').textContent;
@@ -168,6 +168,42 @@ t('submit: no PIN, no post — and it says why', function () {
     if (IDEA_SENT.length !== sent) return 'posted without a PIN (it would land on the old email-only path)';
     return /PIN/.test(document.getElementById('ideaError').textContent) || 'error: ' + document.getElementById('ideaError').textContent;
 });
+// "Which tool?" (Ethan's list, 2026-11-25; replaced the area question 2026-11-29).
+// The list is the person's Feature Access, so a tool switched off for them is
+// not offered — checked with the real _ideaToolNames over the real JUMP_PLACES.
+t('tool: lists only the tools this person has (Feature Access), after "Not sure"', function () {
+    var was = _featureOv;
+    try {
+        _featureOv = { role: {}, user: { 'widget-ops-pictureguide': { 'browser check': true } } };
+        ideaFresh();
+        var on = opts('ideaTool');
+        if (on[0] !== '') return 'first option is ' + on[0];
+        if (on.indexOf('Picture Guide') === -1) return 'Picture Guide missing when granted: ' + on.join('|');
+        _featureOv = { role: {}, user: { 'widget-ops-pictureguide': { 'browser check': false } } };
+        ideaFresh();
+        return opts('ideaTool').indexOf('Picture Guide') === -1 || 'Picture Guide offered when switched off';
+    } finally { _featureOv = was; }
+});
+t('tool: a pick survives the list being rebuilt (the GET answering late)', function () {
+    var was = _featureOv;
+    try {
+        _featureOv = { role: {}, user: { 'widget-ops-pictureguide': { 'browser check': true } } };
+        ideaFresh();
+        document.getElementById('ideaTool').value = 'Picture Guide';
+        _ideaFillLists();
+        return document.getElementById('ideaTool').value === 'Picture Guide' || 'pick lost: ' + document.getElementById('ideaTool').value;
+    } finally { _featureOv = was; }
+});
+t('my tickets: shows the tool picked, or the area on an older ticket', function () {
+    var now = new Date().toISOString();
+    var b = mineStage([
+        { id: 1010, title: 'T', type: 'bug', tool: 'Picture Guide', area: null, status: 'triage', created_at: now },
+        { id: 1011, title: 'U', type: 'bug', tool: null, area: 'b2b', status: 'triage', created_at: now },
+    ]);
+    var m = Array.prototype.map.call(b.querySelectorAll('.idea-mine-meta'), function (x) { return x.textContent; });
+    if (!/Picture Guide/.test(m[0])) return 'tool not shown: ' + m[0];
+    return /B2B/.test(m[1]) || 'area not shown: ' + m[1];
+});
 function mineStage(tickets, me) {
     ideaFresh();
     _ideaData = { me: me || { name: 'Browser Check', test: false }, types: [{ key: 'bug', label: 'Bug' }], areas: [{ key: 'b2b', label: 'B2B' }], tickets: tickets };
@@ -208,7 +244,13 @@ t('my tickets: empty, and a test account, each say something', function () {
 var SUBMIT_DONE = (function () {
     ideaFresh();
     document.getElementById('ideaType').value = 'suggestion';
-    document.getElementById('ideaArea').value = 'b2b';
+    // Granted for this person so the pick is on the list (FormData is read
+    // synchronously, before submitIdea's first await, so restoring after is safe).
+    var wasOv = _featureOv;
+    _featureOv = { role: {}, user: { 'widget-ops-pictureguide': { 'browser check': true } } };
+    _ideaFillTools();
+    document.getElementById('ideaTool').value = 'Picture Guide';
+    _featureOv = wasOv;
     document.getElementById('ideaDesc').value = 'Sort the B2B list by brand';
     var sent = IDEA_SENT.length;
     var p = withPin(function () { return submitIdea(); });
@@ -219,8 +261,8 @@ t('submit: posts the fields with the PIN, then shows the ticket number', functio
     if (!post || post.opts.method !== 'POST') return 'nothing posted';
     if ((post.opts.headers || {})['x-user-pin'] !== '9999') return 'no x-user-pin header';
     var fd = post.opts.body;
-    if (fd.get('Type') !== 'suggestion' || fd.get('Area') !== 'b2b' || fd.get('Description') !== 'Sort the B2B list by brand') {
-        return 'body: ' + fd.get('Type') + ' / ' + fd.get('Area') + ' / ' + fd.get('Description');
+    if (fd.get('Type') !== 'suggestion' || fd.get('Tool') !== 'Picture Guide' || fd.get('Description') !== 'Sort the B2B list by brand') {
+        return 'body: ' + fd.get('Type') + ' / ' + fd.get('Tool') + ' / ' + fd.get('Description');
     }
     return SUBMIT_DONE.done.then(function () {
         if (document.getElementById('ideaForm').style.display !== 'none') return 'form still showing';

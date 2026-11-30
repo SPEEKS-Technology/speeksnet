@@ -129,7 +129,7 @@ function dvFixture(opts) {
             { id: 16, version: 'v3.11.0', title: 'v3.11.0', status: 'published', published_at: new Date(now - 20 * day - 23000).toISOString() },
         ],
         tickets: [
-            T(1000, 'triage', { source: 'idea', title: 'From the shop floor', attachments: [{ name: 'photo.jpg', url: 'https://example.invalid/signed' }, { name: 'old.pdf', url: null }] }),
+            T(1000, 'triage', { source: 'idea', title: 'From the shop floor', tool: 'Picture Guide', attachments: [{ name: 'photo.jpg', url: 'https://example.invalid/signed' }, { name: 'old.pdf', url: null }] }),
             T(1001, 'backlog', { priority: 'low', title: 'Low one' }),
             T(1002, 'backlog', { priority: 'urgent', assignee_id: 'n', assignee_name: 'Nick Hettinger', title: 'Urgent one' }),
             T(1003, 'in_progress', { area: 'claims', type: 'suggestion', title: 'Sort the B2B list by brand', branch: 'feat/b2b-sort', branch_done: true }),
@@ -461,6 +461,19 @@ t('panel: attachments link out; an expired one says so', function () {
     var ok = a.length === 2 && a[0].tagName === 'A' && a[1].tagName === 'SPAN' && /expired/.test(a[1].title);
     Dev.closePanel();
     return ok || 'attachments wrong';
+});
+
+t('panel: the tool a submitter picked shows as a Tool row, and search finds it', function () {
+    dvStage(); Dev.open(1000);
+    var dts = Array.prototype.map.call(document.querySelectorAll('.dv-props dt'), function (d) { return d.textContent; });
+    var i = dts.indexOf('Tool');
+    var shown = i !== -1 && /Picture Guide/.test(document.querySelectorAll('.dv-props dd')[i].textContent);
+    Dev.open(1001);
+    var none = Array.prototype.every.call(document.querySelectorAll('.dv-props dt'), function (d) { return d.textContent !== 'Tool'; });
+    Dev.closePanel();
+    if (!shown) return 'no Tool row on the submitted ticket';
+    if (!none) return 'a Tool row on a ticket with no tool';
+    return Dev.matchesQuery(Dev.idx.byId.get(1000), 'picture guide') || 'search does not match the tool';
 });
 
 // ---- the top bar -------------------------------------------------------------

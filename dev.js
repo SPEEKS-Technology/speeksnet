@@ -287,7 +287,7 @@ function matchesQuery(t, q) {
     const n = q.replace(/^(sn-?|#)/i, '');
     if (/^\d+$/.test(n)) return String(t.id).startsWith(n) || String(t.github_number || '') === n;
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const hay = `${t.title} ${t.description || ''} ${t.reporter_name || ''} ${t.assignee_name || ''} ${t.branch || ''} ${labelOf('areas', t.area)} ${labelOf('types', t.type)}`.toLowerCase();
+    const hay = `${t.title} ${t.description || ''} ${t.reporter_name || ''} ${t.assignee_name || ''} ${t.branch || ''} ${labelOf('areas', t.area)} ${t.tool || ''} ${labelOf('types', t.type)}`.toLowerCase();
     return words.every((w) => hay.includes(w));
 }
 const shown = (t) => !S.query.trim() || matchesQuery(t, S.query.trim());
@@ -736,6 +736,7 @@ function renderPanel() {
                 ${prop('assignee', 'Assignee', `${avatar(t.assignee_name)}<span class="${t.assignee_name ? '' : 'placeholder'}">${esc(t.assignee_name || 'Unassigned')}</span>`, w)}
                 ${prop('type', 'Type', `<span class="dv-ty" style="--c:${typeColor(t.type)}"><i></i></span><span>${esc(labelOf('types', t.type))}</span>`, w)}
                 ${prop('area', 'Area', `${ICON.box}<span class="${t.area ? '' : 'placeholder'}">${esc(t.area ? labelOf('areas', t.area) : 'No area')}</span>`, w)}
+                ${t.tool ? `<dt>Tool</dt><dd><span class="dv-prop" style="cursor:default" title="The tool the submitter picked in Submit a Ticket">${ICON.box}<span>${esc(t.tool)}</span></span></dd>` : ''}
                 ${prop('due', 'Due', `${ICON.calendar}<span class="${t.due ? '' : 'placeholder'}">${esc(t.due ? new Date(t.due + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'No due date')}</span>`, w)}
                 ${prop('stores', 'Stores', `${ICON.store}<span class="${(t.stores || []).length ? '' : 'placeholder'}">${esc((t.stores || []).length ? t.stores.join(', ') : 'None')}</span>`, w)}
                 <dt>Reporter</dt><dd><span class="dv-prop" style="cursor:default">${avatar(t.reporter_name)}<span>${esc(t.reporter_name || '')}${t.reporter_store ? ` · ${esc(t.reporter_store)}` : ''}</span></span></dd>
