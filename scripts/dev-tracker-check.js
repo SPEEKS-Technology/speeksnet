@@ -518,6 +518,32 @@ t('open in Claude: in the ticket panel and the branch menu', function () {
     return (btn && inMenu) || 'panel button ' + btn + ', branch menu ' + inMenu;
 });
 
+t('open in Claude: the Claude Code link carries the prompt and the repo folder, encoded', function () {
+    var u = Dev.claudeLink('Fix SN-1 & "more"\nline two', 'code', 'C:\\Users\\nick\\Github Repos\\speeksnet');
+    if (u.indexOf('claude://code/new?q=') !== 0) return u;
+    var q = decodeURIComponent(u.split('q=')[1].split('&')[0]);
+    var f = decodeURIComponent(u.split('folder=')[1] || '');
+    return (q === 'Fix SN-1 & "more"\nline two' && f === 'C:\\Users\\nick\\Github Repos\\speeksnet') || q + ' | ' + f;
+});
+t('open in Claude: the chat link has no folder; a long prompt is cut with a note to paste the full one', function () {
+    var u = Dev.claudeLink('x', 'chat', 'C:\\repo');
+    if (u !== 'claude://claude.ai/new?q=x') return u;
+    var long = new Array(20001).join('a');
+    var q = decodeURIComponent(Dev.claudeLink(long, 'chat', '').split('q=')[1]);
+    return (q.length < 14000 && /full prompt is on your clipboard/.test(q)) || 'length ' + q.length;
+});
+t('open in Claude: the first time, it asks where to open (Claude Code by default) before going anywhere', function () {
+    var had = Dev.claudePrefs();
+    try { localStorage.removeItem('dv.claude.target'); } catch (_) {}
+    dvStage();
+    Dev.openInClaude(Dev.idx.byId.get(1001));
+    var m = document.querySelector('.dv-claude-modal');
+    var checked = m && m.querySelector('input[name="dvClaudeTarget"]:checked');
+    Dev.closeModal();
+    try { if (had.target) localStorage.setItem('dv.claude.target', had.target); } catch (_) {}
+    return (m && checked && checked.value === 'code') || 'no settings dialog, or not defaulting to Claude Code';
+});
+
 // ---- the top bar -------------------------------------------------------------
 t('history: the Live pill opens the Release history panel; it folds the old name+number split into one', function () {
     dvStage();

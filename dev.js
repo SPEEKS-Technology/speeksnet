@@ -823,7 +823,7 @@ function renderPanel() {
         <div class="dv-panel-top">
             ${S.histBack ? `<button class="dv-btn dv-btn-ghost dv-btn-sm" data-act="hist-back" title="Back to the Release history (Esc)">${ICON.back}History</button>` : ''}
             <span class="dv-panel-id"><b>SN-${t.id}</b>${t.github_number ? `<span>· was #${t.github_number}</span>` : ''}${t.source === 'idea' ? '<span>· from Submit a Ticket</span>' : ''}</span>
-            <button class="dv-btn dv-btn-sm dv-push dv-claude-btn" data-act="claude-ticket" title="Copy a ready prompt for Claude (O)">${ICON.claude}<span>Open in Claude</span></button>
+            <span class="dv-split dv-push"><button class="dv-btn dv-btn-sm dv-claude-btn" data-act="claude-ticket" title="Open this ticket in Claude (O)">${ICON.claude}<span>Open in Claude</span></button><button class="dv-btn dv-btn-sm dv-claude-btn dv-split-more" data-act="claude-settings" title="Where Open in Claude goes" aria-label="Open in Claude settings">${ICON.chev}</button></span>
             <button class="dv-icon-btn" data-act="copy-link" title="Copy a link to this ticket">${ICON.link}</button>
             ${t.github_number ? `<a class="dv-icon-btn" href="${REPO_URL}/issues/${t.github_number}" target="_blank" rel="noopener" title="The old GitHub issue">${ICON.external}</a>` : ''}
             ${canDelete(t) ? `<button class="dv-icon-btn dv-danger-btn" data-act="delete" title="Delete this ticket${t.github_number ? ' and its GitHub issue' : ''}">${ICON.trash}</button>` : ''}
@@ -1435,11 +1435,70 @@ function claudePromptForBranch(name) {
     out.push('', ...WORKFLOW_RULES);
     return out.join('\n');
 }
+// OPENS CLAUDE (Nick, 2026-11-30: "make it so the open with claude button
+// actually opens claude desktop and maybe even a new conversation"). Claude
+// Desktop's documented links (support.claude.com "Open Claude Desktop with a
+// link"; code.claude.com/docs/en/deep-links):
+//   claude://code/new?q=…&folder=…   a new Claude Code session in the Code tab,
+//                                    in that folder (Desktop asks to confirm
+//                                    a folder from a link, every time)
+//   claude://claude.ai/new?q=…       a new chat (q is cut at ~14,000 chars)
+// Either way the prompt is FILLED IN, not sent: you read it and press Enter.
+// Each person picks where it goes and their own repo folder once (it differs
+// per machine), kept in this browser; the full prompt also goes on the
+// clipboard, in case a link is cut short or Desktop isn't installed.
+const CLAUDE_TARGETS = [
+    { key: 'code', label: 'Claude Code (Desktop, Code tab)', hint: 'A new session in your repo folder' },
+    { key: 'chat', label: 'A Claude chat (Desktop)', hint: 'A new conversation' },
+    { key: 'copy', label: 'Just copy the prompt', hint: 'Paste it wherever you like' },
+];
+const CLAUDE_LINK_MAX = { code: 12000, chat: 13500 };
+function claudePrefs() { return { target: store.get('claude.target') || '', folder: store.get('claude.folder') || '' }; }
+function claudeLink(text, target, folder) {
+    const max = CLAUDE_LINK_MAX[target] || 12000;
+    const q = text.length > max ? text.slice(0, max - 120) + '\n\n[Cut short to fit the link — the full prompt is on your clipboard.]' : text;
+    if (target === 'chat') return `claude://claude.ai/new?q=${encodeURIComponent(q)}`;
+    return `claude://code/new?q=${encodeURIComponent(q)}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}`;
+}
+// A custom-scheme link opened from a click: the browser hands it to Desktop
+// (and may ask once whether to allow it). The page itself doesn't navigate.
+function launch(url) {
+    const a = document.createElement('a');
+    a.href = url; a.rel = 'noopener'; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+}
 function openInClaude(what) {
     closePop();
     const text = typeof what === 'string' ? claudePromptForBranch(what) : claudePromptForTicket(what);
-    copy(text, 'Prompt copied — paste it into Claude');
+    const p = claudePrefs();
+    if (!p.target) { claudeSettings(what); return text; }   // first time: where to?
+    copy(text, p.target === 'copy' ? 'Prompt copied — paste it into Claude' : 'Opening Claude — the prompt is on your clipboard too');
+    if (p.target !== 'copy') launch(claudeLink(text, p.target, p.folder));
     return text;
+}
+// Where Open in Claude goes, and this machine's repo folder. Shown the first
+// time, and from the ⌄ beside the button.
+function claudeSettings(then) {
+    closePop();
+    const p = claudePrefs();
+    const cur = p.target || 'code';
+    const m = openModal(`<div class="dv-modal-top">${ICON.claude}Open in Claude<button class="dv-icon-btn" data-act="modal-close" title="Close (Esc)">${ICON.x}</button></div>
+        <div class="dv-modal-body dv-claude-set">
+            <p>Where should a ticket open? The prompt is filled in, not sent — you read it and press Enter.</p>
+            ${CLAUDE_TARGETS.map((t) => `<label class="dv-radio"><input type="radio" name="dvClaudeTarget" value="${t.key}" ${t.key === cur ? 'checked' : ''}><span><b>${esc(t.label)}</b><small>${esc(t.hint)}</small></span></label>`).join('')}
+            <label for="dvClaudeFolder" class="dv-claude-folder-l">Your speeksnet folder on this computer <span class="dv-muted">(for Claude Code; optional)</span></label>
+            <input class="dv-input dv-mono" id="dvClaudeFolder" placeholder="C:\\Users\\you\\Github Repos\\speeksnet" value="${esc(p.folder)}" spellcheck="false" autocomplete="off">
+            <p class="dv-muted" style="font-size:11.5px">Claude Desktop asks you to confirm a folder that comes from a link. Kept in this browser only.</p>
+        </div>
+        <div class="dv-modal-foot"><button class="dv-btn dv-btn-ghost" data-act="modal-close">Cancel</button><button class="dv-btn dv-btn-primary" id="dvClaudeSave">${then ? 'Save and open' : 'Save'}</button></div>`, 'dv-claude-modal');
+    m.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeModal(); } });
+    $('#dvClaudeSave', m).addEventListener('click', () => {
+        const target = ($('input[name="dvClaudeTarget"]:checked', m) || {}).value || 'code';
+        store.set('claude.target', target);
+        store.set('claude.folder', ($('#dvClaudeFolder', m).value || '').trim().replace(/^"|"$/g, ''));
+        closeModal();
+        if (then) openInClaude(then); else toast('Open in Claude settings saved');
+    });
 }
 
 // ---- the Claude connector (dev-mcp, 0209) ---------------------------------
@@ -1471,7 +1530,7 @@ async function connector() {
     closePop();
     const m = openModal(`<div class="dv-modal-top">${ICON.code}Claude connector<button class="dv-icon-btn" data-act="modal-close" title="Close (Esc)">${ICON.x}</button></div>
         <div class="dv-modal-body dv-conn">
-            <p>Lets Claude work the pipeline as you: read, create, edit and triage tickets, start branches and put tickets on them, tick them done, comment, set the next update, sync with GitHub, read past patch notes — and delete tickets or merged branches, after asking you. It can't merge or go live. What it changes shows in the history as <b>Claude, for ${esc((me().name || '').split(/\s+/)[0])}</b>. The rules it follows are in <span class="dv-mono">docs/DEVELOPMENT-WORKFLOW.md</span>.</p>
+            <p>Lets Claude work the pipeline as you: read, create, edit and triage tickets, start branches and put tickets on them, tick them done, comment, set the next update, sync with GitHub, read past patch notes — merge a branch into pre-release, and delete tickets or merged branches — each only after asking you. It can't go live or touch main. What it changes shows in the history as <b>Claude, for ${esc((me().name || '').split(/\s+/)[0])}</b>. The rules it follows are in <span class="dv-mono">docs/DEVELOPMENT-WORKFLOW.md</span>.</p>
             <div id="dvConnNew"></div>
             <div class="dv-conn-h">Your keys</div>
             <div id="dvConnKeys"><div class="dv-emptybox">Loading…</div></div>
@@ -1650,6 +1709,7 @@ function onClick(e) {
         case 'move': return t && moveMenu(t, el);
         case 'claude-ticket': return t && openInClaude(t);
         case 'claude-branch': return openInClaude(d.branch);
+        case 'claude-settings': return claudeSettings();
         case 'delete': return t && deleteTicket(t);
         case 'copy-link': return t && copy(`${location.origin}${location.pathname}#SN-${t.id}`, `Link to SN-${t.id} copied`);
         case 'desc-edit': S.editingDesc = true; return renderPanel();
@@ -1827,7 +1887,7 @@ window.Dev = {
     S, idx, setData, renderAll, renderShell, renderBoard, renderPanel, open, closePanel,
     lanes, backlogTickets, laneTickets, preTickets, tidyBranches, stageOf, matchesQuery, personFor,
     moveTicket, toggleDone, setSize, saveNextTitle, moveMenu, branchMenu, newBranch, connector, meMenu, openHistory, toggleRelease, releaseText,
-    untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout, deleteTicket, canDelete, openInClaude, claudePromptForTicket, claudePromptForBranch,
+    untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout, deleteTicket, canDelete, openInClaude, claudePromptForTicket, claudePromptForBranch, claudeLink, claudeSettings, claudePrefs,
     stIcon, priIcon, slugify, eventText, onClick, onKey, onInput, onDrop, picker, menu, closePop,
     newTicket, closeModal, toast, optimistic, setStatus, pickFor, openFromHash, syncHash, load, listen,
     stub: (fn) => { stub = fn; },

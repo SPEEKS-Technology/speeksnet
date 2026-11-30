@@ -28,6 +28,7 @@ src = 'const Deno = { env: { get: () => "" } };\n'
   + ' if (body.action === "delete_ticket") return { success: true, github: { result: "deleted", issue: 66 } };'
   + ' if (body.action === "set_next") return { success: true, pipeline: { next: { version: "v4.0.0", size: body.size || "minor", title: body.title || "", needs_title: body.size === "overhaul" } } };'
   + ' if (body.action === "status") return { success: true, ticket: { id: body.id, status: body.to } };'
+  + ' if (body.action === "merge_branch") return body.confirm ? { success: true, merged: body.branch, pr: 700, url: "u", moved: ["SN-1001 in_progress→on_prerelease"] } : { success: true, preview: true, branch: body.branch, ships: ["SN-1001 Low one"], blockers: [], warnings: [], confirm: "merge " + body.branch + " into pre-release" };'
   + ' if (body.action === "reconcile") return { success: true, since: "x", counts: { prs: 1, branches: 2 }, linked: 0, moved: [] };'
   + ' return { success: true, ticket: { id: body.id, status: "backlog" } }; }\n'
   + src + '\nexport { callTool, TOOLS, instructions, __sent, };\nexport function __setData(d: any) { __data = d; }\n';
@@ -85,6 +86,11 @@ check('set_next_update: nothing to set is refused', /size, a title/.test(err), e
 await M.callTool(who, 'sync_github', {});
 check('sync_github: a reconcile on github-webhook', last().fn === 'github-webhook' && last().body.action === 'reconcile', JSON.stringify(last()));
 
+const pv = await M.callTool(who, 'merge_branch', { branch: 'feat/x' });
+check('merge_branch: no confirm = a preview with the exact phrase, nothing confirmed', pv.preview === true && pv.confirm === 'merge feat/x into pre-release' && !('confirm' in posts().slice(-1)[0].body), JSON.stringify([pv, posts().slice(-1)[0]]));
+const mg = await M.callTool(who, 'merge_branch', { branch: 'feat/x', confirm: 'merge feat/x into pre-release' });
+check('merge_branch: with the phrase, the merge is asked for and reported', last().body.confirm === 'merge feat/x into pre-release' && mg.merged === 'feat/x' && mg.into === 'pre-release', JSON.stringify(mg));
+check('merge_branch: marked destructive; instructions say never to confirm alone', M.TOOLS.find((t) => t.name === 'merge_branch').annotations.destructiveHint === true && /Never fill in confirm/.test(M.instructions(who)), 'missing');
 const hist = await M.callTool(who, 'release_history', {});
 check('release_history: newest first, the name+number pair folded into one', hist.updates.length === 2 && hist.updates[0].version === 'v3.12.3' && hist.updates[1].name === 'Main November Update', JSON.stringify(hist.updates.map((u) => [u.version, u.name])));
 check('release_history: both halves\' tickets in the one update\'s notes', hist.updates[1].tickets === 2 && hist.updates[1].notes.Fixed && hist.updates[1].notes.New, JSON.stringify(hist.updates[1]));

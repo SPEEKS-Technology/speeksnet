@@ -16,9 +16,12 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 // their GitHub issues) and merged branches, set the next update's size and
 // title, sync with GitHub, and read the release history. Deletes are
 // permanent, so its instructions say to get the person's yes first.
-// It still CAN'T merge or Go live: merging is a PR on GitHub after the person
-// says yes, and Go live is a person's button in the suite. Nor can it make or
-// see connector keys.
+// And (same day: "you can still allow it to merge branches even to pre
+// release … separate tools that require extra confirmation") merge_branch:
+// a preview first, then the merge only with the exact confirm phrase, which
+// its description and the instructions say to send only after the person's
+// yes. It still CAN'T Go live or touch main (Go live isn't built yet), nor
+// make or see connector keys.
 //
 // WHO: every developer has their own key, made in the suite (your menu →
 // Claude connector), shown once, stored only as a SHA-256 (dev_mcp_keys).
@@ -242,6 +245,11 @@ const TOOLS = [
     }, additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
   { name: "sync_github", description: "Re-read GitHub now (PRs, branches, commits) and bring the board up to date — what the nightly sync does. Use it after pushing or merging if dev_board looks stale. At most once every two minutes.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
+  { name: "merge_branch", description: "Merge a branch into pre-release — which SHIPS it: everything on the branch goes out in the next update. TWO STEPS. 1) Call with just branch: a preview that changes nothing — the PR (one is opened if there isn't), the tickets that ship, behind/conflicts, the PR's checks, blockers and warnings, and the exact confirm phrase. 2) Show the person that preview, ask in so many words (\"Merging feat/x puts SN-565, SN-571 in the next update (v3.15.0). Merge it?\"), and only after an explicit yes call again with confirm set to the phrase exactly. Never confirm on your own. Not into main: that's Go live.",
+    inputSchema: { type: "object", properties: {
+      branch: { type: "string" },
+      confirm: { type: "string", description: "Only after the person said yes: exactly the phrase the preview returned, \"merge <branch> into pre-release\"." },
+    }, required: ["branch"], additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: true } },
   { name: "release_history", description: "What shipped in past updates: each live update's version, name, date and its patch notes (ticket titles grouped New / Improved / Fixed / Behind the scenes). version narrows it to one update.",
     inputSchema: { type: "object", properties: {
       version: { type: "string", description: "e.g. v3.14.0" },
@@ -302,13 +310,13 @@ Follow docs/DEVELOPMENT-WORKFLOW.md in the repo. In short:
 1. Work starts from a ticket: find it (dev_board, search_tickets) or create_ticket and tell the user the number. Titles become the patch notes verbatim.
 2. Branch from pre-release only: start_branch (kind feat|fix|chore, a name for the work). Put the tickets it's for on it.
 3. Tick tickets done (mark_done) as their part is finished; mention SN-n in commit messages.
-4. PRs go into pre-release, never main, with "Closes SN-n" per ticket in the body. NEVER merge without the user saying so — ask like: "Merging feat/x puts SN-565, SN-571 in the next update (v3.13.0). Merge it?"
-5. Never push, merge or open a PR to main, tag, make a GitHub release, bump APP_VERSION, or go live. Go live is a person's button in the suite.
+4. PRs go into pre-release, never main, with "Closes SN-n" per ticket in the body. Merging SHIPS the branch, so: merge_branch without confirm first (a preview), show it, ask like "Merging feat/x puts SN-565, SN-571 in the next update (v3.13.0). Merge it?", and only after an explicit yes call it again with the confirm phrase. Never fill in confirm on your own judgement.
+5. Never push, merge or open a PR to main, tag, make a GitHub release, bump APP_VERSION, or go live. Go live is a person's button in the suite (not built yet).
 6. Migrations and edge functions go live when applied or deployed — only with the user's OK, and say so on the ticket (comment).
 7. Keep the board true as you go: update_ticket when the scope or wording changes, comment what you did, accept_ticket to triage new submissions.
 8. delete_ticket and delete_branch are PERMANENT (a ticket's GitHub issue goes too). Name exactly what will be deleted and get the user's explicit yes before calling either.
 
-You can't merge or go live from here: merging is a PR on GitHub (after the user says yes), and Go live is a person's button in the suite (${SUITE}).`;
+You can merge a branch into pre-release (merge_branch, two steps, with the user's yes). You can't go live or touch main from here: Go live is a person's button in the suite (${SUITE}).`;
 }
 
 async function callTool(who: Who, name: string, a: Record<string, unknown>): Promise<unknown> {
@@ -426,6 +434,16 @@ async function callTool(who: Who, name: string, a: Record<string, unknown>): Pro
       const r = await call("dev-tickets", who, body);
       const n = r.pipeline?.next || {};
       return { next_update: { version: n.version, size: n.size, title: n.title || null, ...(n.needs_title && !String(n.title || "").trim() ? { warning: `A ${n.size} update needs a title.` } : {}) } };
+    }
+    case "merge_branch": {
+      const branch = String(a.branch || "").trim();
+      if (!branch) throw new Error("Which branch?");
+      const r = await call("github-webhook", who, { action: "merge_branch", branch, ...(a.confirm ? { confirm: String(a.confirm) } : {}) });
+      if (r.preview) {
+        const next = (await read()).pipeline?.next;
+        return { preview: true, ...r, success: undefined, ships_in: next?.version || "the next update" };
+      }
+      return { merged: r.merged, pr: r.pr, url: r.url, into: "pre-release", moved: r.moved };
     }
     case "sync_github": {
       const r = await call("github-webhook", who, { action: "reconcile" });

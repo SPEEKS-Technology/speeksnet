@@ -22,6 +22,9 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //       delete_ticket {id}                 2026-11-30: delete an unshipped ticket
 //                                          for good, and its GitHub issue (see
 //                                          deleteTicket; needs Issues: write)
+//       merge_branch {branch, confirm?}    2026-11-30: preview, then merge into
+//                                          pre-release (mergeBranchAction; needs
+//                                          Pull requests: write)
 //
 // PHASE 5 WRITES (D7: mechanical steps only). Creating and deleting a branch are
 // the first things SPEEKSNET does TO GitHub; they need the App's Contents
@@ -772,6 +775,98 @@ async function deleteTicket(sb: Sb, who: { name: string; id: string }, b: any): 
   return { success: true, deleted: id, github };
 }
 
+// ---- Merge a branch into pre-release (Nick, 2026-11-30) ---------------------
+// "You can still allow it to merge branches even to pre release … just have
+// them as separate tools that require extra confirmation." Merging into
+// pre-release IS shipping: everything on the branch goes out in the next
+// update. So it's two calls:
+//   merge_branch {branch}               → a PREVIEW, changes nothing: the PR
+//                                          (or that one will be opened), what
+//                                          ships, behind/conflicts, the PR's
+//                                          checks, and the exact `confirm`
+//   merge_branch {branch, confirm}      → merges, only if confirm is exactly
+//                                          "merge <branch> into pre-release"
+// No open PR into pre-release → one is opened first, its body a "Closes SN-n"
+// line per ticket on the branch. Refused (not just warned) when GitHub says it
+// conflicts, or a PR check is an error (a migration number already taken).
+// Behind pre-release is a warning: GitHub can merge it, but the workflow says
+// bring pre-release in first. Needs the App's Pull requests: Read and write.
+// The merge is then processed at once (tickets → the next update), not left
+// for the webhook delivery. Logged as a 'write' row like every GitHub write.
+async function mergeBranchAction(sb: Sb, who: { name: string; id: string }, b: any): Promise<any> {
+  const branch = String(b.branch || "").trim();
+  if (!branch) return { success: false, error: "Which branch?" };
+  if (branch === "main" || branch === "pre-release") return { success: false, status: 403, error: `${branch} isn't merged into pre-release from here.` };
+  const want = `merge ${branch} into pre-release`;
+  const path = branch.split("/").map(encodeURIComponent).join("/");
+  const br = await gh(`/repos/${REPO}/branches/${path}`);
+  if (!br) return { success: false, status: 404, error: `${branch} isn't on GitHub.` };
+  const cmp = await gh(`/repos/${REPO}/compare/pre-release...${path}`).catch(() => null);
+  const ahead = Number(cmp?.ahead_by) || 0, behind = Number(cmp?.behind_by) || 0;
+  if (!ahead) return { success: false, status: 409, error: `${branch} has nothing that isn't already on pre-release.` };
+  const [owner] = REPO.split("/");
+  const open = await gh(`/repos/${REPO}/pulls?state=open&base=pre-release&head=${encodeURIComponent(`${owner}:${branch}`)}`) || [];
+  let pr: any = open[0] ? await gh(`/repos/${REPO}/pulls/${open[0].number}`) : null;   // the full one has mergeable
+  const { data: tickets } = await sb.from("dev_tickets").select("id, title, type, status, branch_done")
+    .eq("branch", branch).in("status", ["triage", "backlog", "in_progress", "in_review"]).order("id");
+  const { data: rel } = await sb.rpc("dev_next_release");
+  let checks: Check[] = [];
+  if (pr) {
+    const { data: l } = await sb.from("dev_ticket_links").select("checks").eq("kind", "pr").eq("ref", String(pr.number)).limit(1).maybeSingle();
+    checks = Array.isArray(l?.checks) ? l!.checks : [];
+  }
+  const blockers: string[] = [];
+  const warnings: string[] = [];
+  if (pr && pr.mergeable === false) blockers.push("GitHub says it conflicts with pre-release — merge pre-release into the branch and fix the conflicts first.");
+  for (const c of checks) if (c.level === "error") blockers.push(c.text);
+  for (const c of checks) if (c.level === "warn" || c.level === "todo") warnings.push(c.text);
+  if (behind) warnings.push(`${behind} commit${behind === 1 ? "" : "s"} behind pre-release — the workflow says merge pre-release into it first.`);
+  const notDone = (tickets || []).filter((t: any) => !t.branch_done);
+  if (notDone.length) warnings.push(`Not ticked done on the branch: ${notDone.map((t: any) => `SN-${t.id}`).join(", ")} — they ship anyway.`);
+  if (!(tickets || []).length) warnings.push("No tickets on this branch — it ships with no patch note unless one is written (create_ticket already_merged).");
+  const preview = {
+    branch, ahead, behind,
+    pr: pr ? { number: pr.number, url: pr.html_url, title: pr.title, mergeable: pr.mergeable } : "none open — one will be opened into pre-release",
+    ships: (tickets || []).map((t: any) => `SN-${t.id} ${t.title}`),
+    next_update_id: rel || null,
+    blockers, warnings,
+  };
+  if (String(b.confirm || "") !== want) {
+    return { success: true, preview: true, ...preview, confirm: want,
+      note: blockers.length ? "It can't be merged until the blockers are fixed." : `Nothing has changed. To merge, call again with confirm: "${want}" — only after the person has seen this and said yes.` };
+  }
+  if (blockers.length) return { success: false, status: 409, error: `Not merged: ${blockers.join(" ")}` };
+  // Open the PR if there isn't one.
+  if (!pr) {
+    const body = ((tickets || []).map((t: any) => `Closes SN-${t.id}`).join("\n") || "No tickets on this branch.")
+      + `\n\nOpened and merged from the SPEEKSNET Development suite by ${who.name}.`;
+    const title = (tickets || []).length === 1 ? tickets![0].title : branch;
+    const w = await ghWrite("POST", `/repos/${REPO}/pulls`, { title, head: branch, base: "pre-release", body });
+    await logWrite(sb, who, "open_pr", w.ok, { branch, status: w.status, pr: w.data?.number, error: w.ok ? undefined : w.data?.message });
+    if (!w.ok) return { success: false, status: 502, error: writeRefusedPr(w.status, w.data) };
+    pr = w.data;
+  }
+  const w = await ghWrite("PUT", `/repos/${REPO}/pulls/${pr.number}/merge`, {
+    merge_method: "merge", commit_title: `Merge pull request #${pr.number} from ${owner}/${branch}`, sha: pr.head?.sha,
+  });
+  await logWrite(sb, who, "merge_pr", w.ok, { branch, pr: pr.number, into: "pre-release", tickets: (tickets || []).map((t: any) => t.id), status: w.status, sha: w.data?.sha, error: w.ok ? undefined : w.data?.message });
+  if (!w.ok) {
+    if (w.status === 409) return { success: false, status: 409, error: "GitHub refused: the branch moved since the preview — preview it again." };
+    if (w.status === 405) return { success: false, status: 409, error: `GitHub won't merge it yet: ${String(w.data?.message || "").slice(0, 200)}` };
+    return { success: false, status: 502, error: writeRefusedPr(w.status, w.data) };
+  }
+  // Process the merge now: the tickets move into the next update at once.
+  const run = new Run(sb, true);
+  run.actor = who;
+  const merged = await gh(`/repos/${REPO}/pulls/${pr.number}`);
+  if (merged) { await run.pr(merged, "closed"); await run.branchRow(branch).catch(() => null); }
+  return { success: true, merged: branch, pr: pr.number, url: pr.html_url, sha: w.data?.sha, moved: run.summary.moved };
+}
+const writeRefusedPr = (status: number, data: any) =>
+  status === 403 && /not accessible by integration/i.test(String(data?.message || ""))
+    ? "The GitHub App can't open or merge PRs yet — switch its Pull requests permission to Read and write (GitHub → the speeksnet App → Permissions & events) and accept the update."
+    : `GitHub said ${status}: ${String(data?.message || "").slice(0, 200)}`;
+
 async function branchAction(sb: Sb, who: { name: string; id: string }, action: string, b: any): Promise<any> {
   const run = new Run(sb, true);
   run.actor = who;
@@ -975,8 +1070,8 @@ Deno.serve(async (req: Request) => {
   // old one-ticket branch), link/mark (the suite's own tidying) — and nothing
   // here can merge or touch main. A delete is permanent, so the connector's
   // instructions tell Claude to confirm with the person first.
-  if (viaClaude && !["start_branch", "delete_branch", "delete_ticket", "reconcile"].includes(action)) {
-    return json({ success: false, error: `Through Claude: start_branch, delete_branch, delete_ticket or reconcile — not ${action}.` }, 403);
+  if (viaClaude && !["start_branch", "delete_branch", "delete_ticket", "reconcile", "merge_branch"].includes(action)) {
+    return json({ success: false, error: `Through Claude: start_branch, delete_branch, delete_ticket, merge_branch or reconcile — not ${action}.` }, 403);
   }
   const first = String(u.name || "").trim().split(/\s+/)[0];
   const who = { name: viaClaude ? `Claude, for ${first}` : String(u.name), id: String(u.id) };
@@ -992,10 +1087,12 @@ Deno.serve(async (req: Request) => {
     const r = await runReconcile(sb, who, days);
     return json({ success: r.ok, ...r });
   }
-  if (!["start_work", "start_branch", "delete_branch", "link_branch", "mark_branch", "delete_ticket"].includes(action)) return json({ success: false, error: "Unknown action" }, 400);
+  if (!["start_work", "start_branch", "delete_branch", "link_branch", "mark_branch", "delete_ticket", "merge_branch"].includes(action)) return json({ success: false, error: "Unknown action" }, 400);
   try {
-    const r = action === "delete_ticket" ? await deleteTicket(sb, who, b) : await branchAction(sb, who, action, b);
-    if (r.success) await broadcastChange();
+    const r = action === "delete_ticket" ? await deleteTicket(sb, who, b)
+      : action === "merge_branch" ? await mergeBranchAction(sb, who, b)
+      : await branchAction(sb, who, action, b);
+    if (r.success && !r.preview) await broadcastChange();
     return json(r, r.success ? 200 : (r.status || 400));
   } catch (e) {
     return json({ success: false, error: (e as Error).message }, 500);

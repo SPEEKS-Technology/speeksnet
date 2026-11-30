@@ -76,6 +76,9 @@ notes are written automatically from the titles of the tickets that merged.
 - **Do not merge without the user saying so.** Merging puts the work in the next
   update. Ask in these words or close to them:
   > Merging `feat/x` puts SN-565, SN-571 in the next update (v3.13.0). Merge it?
+- With the connector, merge through `merge_branch`: call it first without
+  `confirm` (a preview — what ships, blockers, warnings), show that, ask, and only
+  after an explicit yes call it again with the exact confirm phrase it returned.
 - Before merging, check:
   - the branch is up to date with `pre-release`
   - the PR's checks pass (the suite shows migration / cache-buster /
@@ -134,11 +137,12 @@ A Claude connector for development work. It's separate from the read-only
 | `set_next_update` | The next update's size (minor / major / overhaul) and title |
 | `sync_github` | Re-read GitHub now, as the nightly sync does (once per 2 minutes) |
 | `release_history` | Past updates and their patch notes |
+| `merge_branch` | Merge a branch into `pre-release` (ships it) — a preview first, then only with the exact confirm phrase after the user says yes |
 
 Since 2026-11-30 it can do nearly everything a developer can in the suite
-(Nick: "it's just the 2 of us developing"). It still has **no Go live and no
-merge**: merging happens on GitHub (a PR into `pre-release`, after the user
-says yes), and sync takes it from there. The two deletes are permanent, so
+(Nick: "it's just the 2 of us developing"). It can **merge into `pre-release`** (`merge_branch`: a
+preview, the user's yes, then the confirm phrase) but has **no Go live** and
+never touches `main`. The two deletes are permanent, so
 Claude names what it will delete and waits for a yes. Every action shows in
 the ticket's history as **"Claude, for Nick"** (or Ethan).
 

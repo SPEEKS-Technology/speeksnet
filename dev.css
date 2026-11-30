@@ -671,3 +671,16 @@ body.dv-resizing * { cursor: col-resize !important; }
 .dv-claude-btn:hover { background: var(--accent-soft); }
 .dv-claude-btn .dv-ico, .dv-claude-btn svg { width: 13px; height: 13px; }
 @media (max-width: 560px) { .dv-claude-btn span { display: none; } }
+/* Open in Claude's split button and its settings (2026-11-30). */
+.dv-split { display: inline-flex; }
+.dv-split > .dv-btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.dv-split > .dv-split-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-width: 0; padding: 0 5px; }
+.dv-split-more .dv-ico { width: 11px; height: 11px; }
+.dv-claude-set p { margin: 0 0 12px; }
+.dv-radio { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; cursor: pointer; }
+.dv-radio:has(input:checked) { border-color: var(--accent-ring); background: var(--accent-soft); }
+.dv-radio input { margin-top: 3px; accent-color: var(--accent); }
+.dv-radio span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dv-radio small { color: var(--text-3); font-size: 11.5px; }
+.dv-claude-folder-l { display: block; margin: 14px 0 6px; font-size: 12px; color: var(--text-2); }
+.dv-claude-set .dv-input { width: 100%; box-sizing: border-box; }
