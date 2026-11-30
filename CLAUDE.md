@@ -144,7 +144,9 @@ own files with **`-Js dev.js -Css dev.css`** (runner options, opt-in):
 `dev-tracker-page-check.js -Html dev.html`; plus `dev-header-check.js -Html
 b2b.html` for its door in the other pages' header. A check sets
 `window.DEV_NO_BOOT = true` so dev.js doesn't boot (and leave for index.html),
-and swaps the network once with `Dev.stub(fn)`.
+and swaps the network once with `Dev.stub(fn)`. How GitHub sync moves tickets
+(`github-webhook`, Deno) has its own Node test: `node --experimental-strip-types
+scripts/github-webhook-sim.mjs` — run it, and add a scenario, when you change that.
 
 A `-Html` check that changes `sessionStorage` must put it back before the file
 ends: the page's own init runs after the check script, and a page gate reading a

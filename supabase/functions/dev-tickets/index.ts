@@ -454,6 +454,22 @@ Deno.serve(async (req: Request) => {
     if (error) return json({ success: false, error: error.message }, 500);
     await event(row.id, "created", { to_value: status });
     if (onBranch) await event(row.id, "branch", { to_value: onBranch, note: merged ? `Written for ${onBranch}, already merged into pre-release` : `Put on ${onBranch}` });
+    // A patch note for an already-merged branch is linked to the PR that
+    // merged it (0210's record), merge commit and all: that sha reaching main
+    // is how github-webhook's reachedMain() moves it to Done. Without it the
+    // ticket stayed On pre-release after the update shipped, and showed up in
+    // the next one's notes too (2026-11-29 launch review). Best-effort: no
+    // record (a merge sync hasn't seen yet) leaves it as before.
+    if (merged && onBranch) {
+      const { data: pr } = await sb.from("dev_prerelease_prs").select("*").eq("head", onBranch).is("shipped_at", null)
+        .order("merged_at", { ascending: false }).limit(1).maybeSingle();
+      if (pr) {
+        await sb.from("dev_ticket_links").insert({
+          ticket_id: row.id, kind: "pr", ref: String(pr.pr_number), url: pr.url, title: pr.title, state: "merged",
+          base: "pre-release", head: pr.head, author: pr.author, merged_at: pr.merged_at, sha: pr.merge_sha,
+        });
+      }
+    }
     await broadcastChange();
     return json({ success: true, ticket: row });
   }

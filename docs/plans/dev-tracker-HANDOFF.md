@@ -331,8 +331,37 @@ Three mockup rounds in `prototypes/dev-pipeline-mock.html`; the third is the one
     - **Every merge into pre-release reaches the patch notes** — `0210_dev_prerelease_prs` (applied). `github-webhook` records each PR merged into pre-release and marks it `shipped_at` when its merge commit is on main. The suite flags any not covered by a pre-release ticket (none on its branch, none linking the PR) as "Merged without a patch note", with **Write the note** (`create {prerelease: true}`, straight into the next update). The connector's `dev_board` lists them, and `create_ticket {already_merged}` writes one.
     - **The patch notes card** reads like the published note: version and title, a summary per section, an icon per section, a pencil to reword a line (the ticket's title), and copy-as-text.
     - **Deploy:** `dev-tickets`, `github-webhook`, `dev-mcp`. Then a 14-day reconcile backfills `dev_prerelease_prs`.
-5. **Go live** (Phase 6). Needs the GitHub App's Contents **and** Pull requests write.
+5. **Go live** (Phase 6). Needs the GitHub App's Contents **and** Pull requests write. **Deferred past launch** (Nick, 2026-11-29: "ship suite, Go live next") — the button stays drawn and disabled, releases stay by hand.
 6. **Lock `main`** (Phase 7).
+
+---
+
+## 6c. Launch (Nick, 2026-11-29: "a few development cycles to get it ready for launch")
+
+**Launch = PR #580 merges into `pre-release`** and ships with the next update. Go live (step 5) comes after, as its own piece of work.
+
+**Cycle 1 — caught up with `pre-release` (v3.14.0).** The branch was 100 commits behind. Conflicts: the six pages' cache-busters; the Settings cog (pre-release now shows it on phones — the dev button beside it stays phone-hidden); Projects' test sample data next to `_prjOpenDraft`; the Phone Alerts catalog entry next to the dev ones; and `idea-submit`, where pre-release's file is the **live** source and a superset of this branch's (ticket path + Ethan's Tool Based category + the email footer fix), so it was taken whole.
+
+**Cycle 2 — "Which tool?" replaces "Which part of SPEEKSNET?"** On 2026-11-25 Ethan gave the old idea form a "Tool Based" category with a Feature Access-filtered "Which Tool?" list (an MPL idea about the Picture Guide hadn't said which tool). Nick's call: that list **replaces** the ticket form's area question. Store staff know the tool, not the dev area; the area is a dev's field in triage.
+- `speeks.js` (just above `switchAnnTab`): Ethan's `_ideaHas` / `_ideaToolNames` kept; `_ideaFillTools` now fills `#ideaTool` with "Not sure" first; the category gate (`_ideaToolGate`, `IDEA_TOOL_CATEGORY`, `.idea-field-off`) is gone.
+- Migration **`0214_dev_ticket_tool`**: `dev_tickets.tool` (free text, max 80). `idea-submit` stores it and leads the email subject with it; `dev.js` shows a read-only **Tool** row and searches it; `dev-mcp` returns and searches it; My Tickets shows it (or the area on an older ticket).
+
+**Cycle 3 — a bug review of the suite and its functions, and the fixes.** An independent read-through found no XSS, no mixed-key bulk inserts, and sound `x-act-as` / key handling, but five ways GitHub sync moved tickets wrongly. All five are fixed, and `scripts/github-webhook-sim.mjs` replays each against an in-memory database (every scenario failed on the old code):
+1. **Branch tickets never reached Done.** `reachedMain()` needs a linked sha, and a ticket that rode in on its branch had none, so it sat On pre-release forever and reappeared in every later update's notes. `mergeBranch` now links the merged PR (merge commit as `sha`); "Write the note" tickets (`create {prerelease}`) link the PR from `dev_prerelease_prs`.
+2. **Done too early.** Any linked sha on main counted, so a "groundwork for SN-600" commit shipped months ago made SN-600 Done the moment it reached pre-release. Now the newest PR merged into pre-release decides; commits only count for a ticket with no such PR.
+3. **A PR that only mentioned a ticket shipped it.** "Part of SN-571" in feat/a's PR pulled SN-571 out of feat/b's column into the patch notes. Named tickets now ship only if they're on that PR's branch or on none, and a reconcile replay of a merge older than 3 days ships nothing.
+4. **Back to the Backlog didn't stick** for a ticket whose number is in a branch name: the next push, and every nightly reconcile, put it back. A branch name now attaches a ticket only if it has no branch history at all, and the status follows only if it's really on that branch.
+5. **The board could show stale data** after two quick moves (a load during a load was dropped). It's queued now.
+- Also: the public-secret cron trigger refuses within 15 minutes of another reconcile (it could burn the App's hourly GitHub limit), and `delete_branch` refuses a branch that still carries open tickets (a brand-new branch is "merged" too).
+- **Not fixed, by design for now:** the next update's `dev_releases` row is never closed, because releases are still made by hand. That's Go live's job (step 5).
+
+**Before the merge — in this order (each needs the Supabase connector authorised, and Nick's OK):**
+1. `list_migrations`, and `git ls-tree` every open branch — 0214 was free on every branch on 2026-11-29 (highest file 0213; 0212 on no branch), but the **database wasn't checked**. Renumber if taken.
+2. Apply 0214.
+3. Deploy `idea-submit` (after 0214: it writes `tool`), `dev-mcp`, `dev-tickets` and `github-webhook` (cycle 3 changed both).
+4. Merge `pre-release` into the branch again if it moved, re-run the suites, push, mark PR #580 ready, merge on Nick's say-so.
+
+**After it's live:** tell Ethan his Tool picker moved into the ticket form; the GitHub Issues close-out (Q6, ask first); then Go live.
 
 ---
 

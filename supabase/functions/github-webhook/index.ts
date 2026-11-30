@@ -178,6 +178,16 @@ async function signatureOk(raw: string, header: string | null): Promise<boolean>
   return diff === 0;
 }
 
+// A merged PR as a dev_ticket_links row. `sha` is the MERGE commit: the one
+// reachedMain() looks for on main.
+function mergedPrFields(pr: any): Record<string, unknown> {
+  return {
+    url: pr.html_url, title: String(pr.title || "").slice(0, 300), state: "merged",
+    base: String(pr.base?.ref || ""), head: pr.head?.ref || null, author: pr.user?.login || null,
+    merged_at: pr.merged_at || null, sha: pr.merge_commit_sha || null, head_sha: pr.head?.sha || null,
+  };
+}
+
 // ---- the work --------------------------------------------------------------
 // One run (a delivery or a reconcile): its own caches and a summary of what it
 // changed, which goes into github_sync_log.
@@ -271,7 +281,14 @@ class Run {
   // names get reused, so a ticket put on the branch afterwards stays put. The
   // join time is the newest 'branch' history row onto this branch. (0205's
   // dev_branch_merged() does the same move without that check — not called.)
-  async mergeBranch(head: string, mergedAt: string, prNumber: number) {
+  //
+  // Each ticket it moves gets the PR LINKED, merge commit and all (2026-11-29
+  // launch review): reachedMain() takes a ticket to Done by that sha reaching
+  // main. Before this, a ticket that rode in on its branch with no commit or PR
+  // naming it had no sha at all, so it sat On pre-release forever and turned up
+  // in every later update's patch notes.
+  async mergeBranch(head: string, pr: any) {
+    const mergedAt = String(pr.merged_at || "");
     const { data: on } = await this.sb.from("dev_tickets").select("id, status, github_number, branch")
       .eq("branch", head).in("status", ["triage", "backlog", "in_progress", "in_review"]);
     if (!(on || []).length) return;
@@ -285,7 +302,8 @@ class Run {
     for (const t of on || []) {
       // No history row = put there some way we don't know of; trust it.
       if ((joined.get(Number(t.id)) ?? 0) > cutoff) continue;
-      await this.move(t, "on_prerelease", `${head} merged into pre-release (PR #${prNumber})`, false, rid ? { release_id: rid } : {});
+      await this.move(t, "on_prerelease", `${head} merged into pre-release (PR #${pr.number})`, false, rid ? { release_id: rid } : {});
+      if (t.status === "on_prerelease") await this.link(t, "pr", String(pr.number), mergedPrFields(pr), `PR #${pr.number}: ${String(pr.title || "").slice(0, 160)}`);
     }
   }
   // 0210: every PR merged into pre-release, until its merge commit is on main.
@@ -324,8 +342,16 @@ class Run {
     }
     for (const t of await this.ticketsFor(name)) {
       await this.link(t, "branch", name, { url: `https://github.com/${REPO}/tree/${name}`, title: name, state: "active", head_sha: sha }, `Branch ${name}`);
-      await this.onBranch(t, name, `Branch ${name} names SN-${t.id}`);
-      await this.move(t, "in_progress", `Branch ${name} pushed`);
+      // Only the FIRST time (2026-11-29 launch review). Once a ticket has any
+      // branch history, where it sits is a person's call: a dev who dragged
+      // SN-565 back to the Backlog would otherwise see fix/sn-565-x pull it
+      // back on the next push — and every night, since the reconcile walks
+      // every branch. The status follows only if it's really on this branch.
+      if (!t.branch) {
+        const { data: placed } = await this.sb.from("dev_ticket_events").select("id").eq("ticket_id", t.id).eq("kind", "branch").limit(1);
+        if (!(placed || []).length) await this.onBranch(t, name, `Branch ${name} names SN-${t.id}`);
+      }
+      if (t.branch === name) await this.move(t, "in_progress", `Branch ${name} pushed`);
     }
   }
 
@@ -349,7 +375,7 @@ class Run {
     // and the merge itself, for the patch notes (0210), ticket or not.
     if (state === "merged" && base === "pre-release") {
       await this.prMerged(pr);
-      if (head) await this.mergeBranch(head, pr.merged_at, pr.number);
+      if (head) await this.mergeBranch(head, pr);
     }
     const tickets = await this.ticketsFor(`${pr.title}\n${pr.head?.ref || ""}`);
     for (const t of await this.ticketsFor(String(pr.body || ""), true)) if (!tickets.includes(t)) tickets.push(t);
@@ -371,8 +397,18 @@ class Run {
       if (state === "open") await this.move(t, "in_review", `PR #${pr.number} ${action === "ready_for_review" ? "ready for review" : "opened"}`);
       else if (state === "draft") await this.move(t, "in_progress", `Draft PR #${pr.number} opened`);
       else if (state === "merged" && base === "pre-release") {
-        // Named in the PR but on no branch: it shipped with this one. (Not on
-        // a replay of an old merge — the branch name may carry new work now.)
+        // Being NAMED in a merged PR ships a ticket only if it's on this PR's
+        // branch, or on no branch at all (2026-11-29 launch review). A ticket
+        // on another branch is still being built there — "Part of SN-571" in
+        // feat/a's PR must not pull SN-571 out of feat/b's column into the
+        // patch notes. It stays linked either way.
+        if (t.branch && t.branch !== head) continue;
+        // On no branch: it shipped with this one. On a REPLAY of an old merge
+        // (the reconcile), only if the merge is recent — an old PR that named
+        // a ticket since reopened must not ship it again. The branch name may
+        // carry new work now, so a replay never puts it on the branch.
+        const recent = Date.now() - Date.parse(pr.merged_at) < 3 * 86400000;
+        if (!t.branch && !this.live && !recent) continue;
         if (head && this.live) await this.onBranch(t, head, `Named in PR #${pr.number}`);
         const rid = await this.nextRelease();
         await this.move(t, "on_prerelease", `PR #${pr.number} merged into pre-release`, false, rid ? { release_id: rid } : {});
@@ -450,10 +486,19 @@ class Run {
   async reachedMain() {
     const { data: waiting } = await this.sb.from("dev_tickets").select("id, status, github_number").eq("status", "on_prerelease");
     if (!(waiting || []).length) return;
-    const { data: links } = await this.sb.from("dev_ticket_links").select("ticket_id, kind, ref, sha, state")
+    const { data: links } = await this.sb.from("dev_ticket_links").select("ticket_id, kind, ref, sha, state, base, merged_at")
       .in("ticket_id", (waiting || []).map((t: any) => t.id)).not("sha", "is", null);
     for (const t of waiting || []) {
-      const mine = (links || []).filter((l: any) => Number(l.ticket_id) === Number(t.id) && (l.kind !== "pr" || l.state === "merged"));
+      // WHICH sha says it's live (2026-11-29 launch review): the newest PR
+      // merged into pre-release — the merge that brought it there. Any older
+      // link (a "groundwork for SN-600" commit, or a PR that only mentioned it)
+      // may have reached main long before the real work did, and would mark
+      // it Done while its work is still only on pre-release. Commits count
+      // only for a ticket with no such PR (moved by hand, or from before 0192).
+      const all = (links || []).filter((l: any) => Number(l.ticket_id) === Number(t.id));
+      const merges = all.filter((l: any) => l.kind === "pr" && l.state === "merged" && l.base === "pre-release")
+        .sort((a: any, b: any) => Date.parse(b.merged_at || 0) - Date.parse(a.merged_at || 0));
+      const mine = merges.length ? merges.slice(0, 1) : all.filter((l: any) => l.kind !== "pr" || l.state === "merged");
       for (const l of mine) {
         if (await this.included(l.sha)) { await this.move(t, "done", `Reached main — live on speeksnet.com (${l.kind === "pr" ? "PR #" + l.ref : l.sha.slice(0, 7)})`); break; }
       }
@@ -742,6 +787,11 @@ async function branchAction(sb: Sb, who: { name: string; id: string }, action: s
     const br = await gh(`/repos/${REPO}/branches/${path}`);
     if (br?.protected) return { success: false, status: 403, error: `${name} is protected on GitHub.` };
     if (!row.merged) return { success: false, status: 409, error: `${name} has ${row.ahead} commit${row.ahead === 1 ? "" : "s"} that ${row.ahead === 1 ? "isn't" : "aren't"} on pre-release — only fully merged branches can be deleted here.` };
+    // A branch made a moment ago is 0 ahead too, so "merged" alone isn't
+    // enough: one still carrying open tickets is somebody's work (the board
+    // hides Delete for it; this is the server saying the same).
+    const { data: open } = await sb.from("dev_tickets").select("id").eq("branch", name).in("status", ["triage", "backlog", "in_progress", "in_review"]).limit(1);
+    if ((open || []).length) return { success: false, status: 409, error: `${name} still has open tickets on it — move them off first.` };
     const w = await ghWrite("DELETE", `/repos/${REPO}/git/refs/heads/${path}`);
     await logWrite(sb, who, "delete_branch", w.ok, { branch: name, sha: row.sha, status: w.status, error: w.ok ? undefined : w.data?.message });
     if (!w.ok) return { success: false, status: 502, error: writeRefused(w.status, w.data) };
@@ -812,6 +862,14 @@ Deno.serve(async (req: Request) => {
   // ---- the nightly reconcile ----
   if (url.searchParams.get("trigger") === "cron") {
     if (url.searchParams.get("secret") !== SYNC_SECRET) return json({ success: false, error: "forbidden" }, 403);
+    // The secret is in a PUBLIC repo, so anyone can press this. It can only
+    // start a reconcile, but each one spends GitHub API calls per branch, and
+    // a burst would use up the App's hourly limit and stall the webhook and
+    // Start a branch (2026-11-29 launch review). The cron runs nightly, so one
+    // per 15 minutes costs it nothing. The page's Sync button (PIN) is exempt.
+    const { data: recent } = await sb.from("github_sync_log").select("created_at").eq("kind", "reconcile")
+      .gte("created_at", new Date(Date.now() - 15 * 60000).toISOString()).limit(1);
+    if ((recent || []).length) return json({ success: false, error: "A reconcile ran in the last 15 minutes." }, 429);
     const r = await runReconcile(sb, { name: "GitHub (nightly)", id: null });
     return json({ success: r.ok, ...r });
   }

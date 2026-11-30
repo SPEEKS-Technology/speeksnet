@@ -251,9 +251,14 @@ function setData(json) {
     for (const n of Array.from(S.fresh)) if ((json.branches || []).some((b) => b.name === n)) S.fresh.delete(n);
 }
 
+// A load asked for while one is running is QUEUED, not dropped (2026-11-29
+// launch review): a write's follow-up load(true) landing mid-GET used to be
+// lost, the GET's older snapshot then put the ticket back where it was, and
+// the write's own realtime ping is muted for 3 s — so the board stayed wrong.
 async function load(quiet) {
-    if (S.loading) return;
+    if (S.loading) { S.reloadQueued = true; return; }
     S.loading = true;
+    S.reloadQueued = false;
     try {
         const json = await api(TICKETS_URL);
         setData(json);
@@ -266,6 +271,7 @@ async function load(quiet) {
         else if (!quiet) toast(`Couldn't refresh — ${e.message}`, { bad: true });
     } finally {
         S.loading = false;
+        if (S.reloadQueued) { S.reloadQueued = false; load(true); }
     }
 }
 

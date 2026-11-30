@@ -476,6 +476,16 @@ t('panel: the tool a submitter picked shows as a Tool row, and search finds it',
     return Dev.matchesQuery(Dev.idx.byId.get(1000), 'picture guide') || 'search does not match the tool';
 });
 
+t('load: one asked for while another is running is queued, not dropped', function () {
+    // The stub's GET never answers, so a load is "running" here by setting the flag.
+    var was = Dev.S.loading, wasQ = Dev.S.reloadQueued;
+    Dev.S.loading = true; Dev.S.reloadQueued = false;
+    try {
+        Dev.load(true);
+        return Dev.S.reloadQueued === true || 'a load during a load was dropped';
+    } finally { Dev.S.loading = was; Dev.S.reloadQueued = wasQ; }
+});
+
 // ---- the top bar -------------------------------------------------------------
 t('live: the pill shows the live version; its menu folds the old name+number split into one', function () {
     dvStage();
