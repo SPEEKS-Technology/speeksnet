@@ -13,7 +13,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //                                person submitted, with their status
 //   POST  + x-user-pin           multipart: Type, Area, Description,
 //                                Attachment (optional) → a ticket in Triage
-//   POST  without a PIN          the OLD form (Name, Category,
+//   POST  without a PIN          the OLD form (Name, Category, Tool,
 //                                Idea_Description, Attachment) → email only
 //
 // WHY THE OLD PATH STAYS: this function is live and speeksnet.com's current
@@ -56,7 +56,7 @@ const MAX_FILE = 10 * 1024 * 1024; // matches the bucket limit
 const LINK_TTL = 60 * 60 * 24 * 365;
 const SITE = "https://speeksnet.com";
 // The old form's categories (the PIN-less path only).
-const CATEGORIES = ["New Feature", "Process Improvement", "Bug Fix / Issue", "Other"];
+const CATEGORIES = ["New Feature", "Tool Based", "Process Improvement", "Bug Fix / Issue", "Other"];
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -114,6 +114,9 @@ async function sendMail(to: string[], subject: string, html: string) {
   }
 }
 
+// 2026-11-25: the footer cell's square background painted over the card's
+// rounded bottom corners (Outlook showed the border cut off), so the footer
+// carries its own 11px bottom radius (12px card minus the 1px border).
 function emailShell(eyebrow: string, heading: string, rows: [string, string][], desc: string,
   file: { name: string; url: string } | null, cta: { href: string; label: string } | null, footer: string): string {
   const row = ([k, v]: [string, string]) =>
@@ -121,14 +124,14 @@ function emailShell(eyebrow: string, heading: string, rows: [string, string][], 
     `<td style="padding:6px 0;color:#1a1c1e;font-size:14px;font-weight:600;">${v}</td></tr>`;
   return `<!doctype html><html><body style="margin:0;background:#f1f5f2;font-family:Arial,Helvetica,sans-serif;">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f2;padding:24px 12px;"><tr><td align="center">
-<table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border:1px solid #eaefeb;border-radius:12px;">
+<table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border:1px solid #eaefeb;border-radius:12px;border-collapse:separate;overflow:hidden;">
   <tr><td style="padding:20px 24px 8px;"><div style="font-size:12px;color:#1f9d57;font-weight:700;letter-spacing:.04em;">${eyebrow}</div>
     <div style="font-size:20px;color:#1a1c1e;font-weight:800;margin-top:4px;">${heading}</div></td></tr>
   <tr><td style="padding:8px 24px;"><table cellpadding="0" cellspacing="0">${rows.map(row).join("")}</table></td></tr>
   <tr><td style="padding:8px 24px 16px;"><div style="background:#f7faf8;border:1px solid #eaefeb;border-radius:8px;padding:14px 16px;color:#1a1c1e;font-size:14px;line-height:1.5;white-space:pre-wrap;">${esc(desc)}</div></td></tr>
   ${file ? `<tr><td style="padding:0 24px 16px;font-size:13px;color:#64707c;">Attachment: <a href="${esc(file.url)}" style="color:#1f9d57;font-weight:700;">${esc(file.name)}</a></td></tr>` : ""}
   ${cta ? `<tr><td style="padding:0 24px 22px;"><a href="${esc(cta.href)}" style="display:inline-block;background:#1f9d57;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:10px 18px;border-radius:8px;">${esc(cta.label)}</a></td></tr>` : ""}
-  <tr><td style="padding:14px;text-align:center;color:#9aa6ad;font-size:10.5px;border-top:1px solid #eaefeb;background:#f7faf8;">${footer}</td></tr>
+  <tr><td style="padding:14px;text-align:center;color:#9aa6ad;font-size:10.5px;border-top:1px solid #eaefeb;background:#f7faf8;border-radius:0 0 11px 11px;">${footer}</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -273,6 +276,15 @@ Deno.serve(async (req: Request) => {
   const store = String(form.get("Store") || "").trim().toUpperCase().slice(0, 10);
   if (!name) return json({ success: false, error: "Your name is missing — try signing out and back in." }, 400);
   if (!desc) return json({ success: false, error: "Please describe your idea." }, 400);
+  // 2026-11-25: "Tool Based" ideas name their tool — an MPL idea about the
+  // Picture Guide arrived with nothing to say so. The popup only enables
+  // "Which Tool?" for this category, listing the tools the person's role has
+  // (Feature Access), so the name is free text here, capped. A tool sent with
+  // any other category is ignored, and Tool Based without one is refused rather
+  // than mailed as an idea about nothing in particular.
+  const tool = category === "Tool Based"
+    ? String(form.get("Tool") || "").replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  if (category === "Tool Based" && !tool) return json({ success: false, error: "Pick which tool it's about." }, 400);
 
   let file: FileRef | null = null;
   if (hasFile) {
@@ -282,11 +294,15 @@ Deno.serve(async (req: Request) => {
   }
   const to = await recipients(sb);
   try {
-    const rows: [string, string][] = [["From", esc(name)]];
+    const rows: [string, string][] = [];
+    if (tool) rows.push(["Tool", esc(tool)]);
+    rows.push(["From", esc(name)]);
     if (store) rows.push(["Store", esc(store)]);
     rows.push(["Sent", esc(whenNow())]);
-    await sendMail(to, `New SPEEKS Idea: ${category} — ${name}`,
-      emailShell("NEW IDEA", esc(category), rows, desc, file, null, "Sent from Submit an Idea on SPEEKSNET."));
+    // The tool leads the subject and the heading, so it reads from the inbox list.
+    await sendMail(to, `New SPEEKS Idea: ${tool ? `${tool} — ` : ""}${category} — ${name}`,
+      emailShell("NEW IDEA", esc(tool ? `${tool} · ${category}` : category), rows, desc, file, null,
+        "Sent from Submit an Idea on SPEEKSNET."));
   } catch (e) {
     return json({ success: false, error: `The email did not send (${String((e as Error)?.message || e)}).` }, 502);
   }
