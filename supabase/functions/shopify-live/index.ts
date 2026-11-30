@@ -32,12 +32,13 @@
 //       isTrading        Mon-Fri 10:00-19:00, Sat 10:00-16:00, never Sunday
 //
 //   Inside the refresh window: refresh every minute.
-//   Outside it: refresh only if the cache is over an hour stale. That is the
-//   overnight pause — 11 refreshes between close and open instead of 660 — done
-//   with the staleness check rather than a second cron, so DST needs no care.
-//   A long heartbeat rather than a hard stop, on purpose: nothing scheduled reads
-//   this cache overnight, but a manager opening the app at 07:30 should not be
-//   looking at last night 9pm numbers. CLOSED_STALE_MS = Infinity for a true stop.
+//   Outside it: refresh only once the cache is ~5 minutes old, so overnight the
+//   dashboard moves every 5 minutes — ~130 refreshes between 9pm and 8am
+//   instead of 660. Done with the staleness check rather than a second cron, so
+//   DST needs no care. It was an hourly heartbeat until 2026-11-30, when Ethan
+//   asked for 5 minutes: online orders land overnight and on Sundays, and the
+//   project moved Nano -> Micro the same day to carry the round-the-clock cron
+//   (migration 0216). CLOSED_STALE_MS = Infinity for a true stop.
 //
 // COST: one ShopifyQL query, one recent-orders query and one refunds query per
 // store. The ShopifyQL one is ~10 points; the orders one is ~80, because it
@@ -71,7 +72,11 @@ let FORCE_ORDERS = new Set<string>();
 const TZ = "America/Chicago";
 
 // Stale threshold for the closed-hours cadence.
-const CLOSED_STALE_MS = 60 * 60 * 1000;   // overnight heartbeat — see the header
+// 4.5 minutes, not 5: synced_at is stamped when a refresh FINISHES, a few
+// seconds after the minute, so at the 5th per-minute firing the cache is only
+// ~4m55s old. A 5:00 threshold would skip that firing and slip every overnight
+// refresh to 6 minutes.
+const CLOSED_STALE_MS = 4.5 * 60 * 1000;   // overnight cadence — see the header
 
 // shop domain -> the store code used everywhere else on the site.
 const SHOP_TO_CODE: Record<string, string> = {
