@@ -41,6 +41,9 @@ const SHOP_TO_CODE: Record<string, string> = {
 // Thresholds. Each is deliberately looser than the thing it watches, so a single
 // slow run never pages anybody.
 const RENAG_HOURS         = 24;  // an unfixed problem is raised again after this
+// A read that timed out (after its retry) is mailed only once it has failed on
+// every pass for this long. See the note above `read` in collect().
+const HOLD_TIMEOUT_MIN    = 40;
 const SWEEP_STALE_MIN     = 90;  // live sweep runs every 20 min per store
 // How far back the duplicate scan reads Shopify. This bounds only the SECOND
 // copy's creation date, never ours — our side comes from the ebay_orders ledger,
@@ -80,6 +83,9 @@ type Fixer = "store" | "ethan" | "claude";
 type Issue = {
   key: string; store: string | null; severity: "critical" | "warning";
   title: string; detail: string; fix: Fixer;
+  // Minutes this issue must stay open, on every pass in a row, before it is
+  // mailed. Unset = mail on first sight. See HOLD_TIMEOUT_MIN.
+  holdMin?: number;
 };
 
 const FIX_LABEL: Record<Fixer, string> = {
@@ -303,14 +309,26 @@ async function collect(sb: any): Promise<{ issues: Issue[]; counts: Record<strin
   // times out twice in a row still alerts, because ten-plus seconds of stall is
   // worth knowing about. Re-awaiting `qb` is the retry: a supabase-js builder
   // sends a fresh request on every await, it does not cache the first result.
+  //
+  // AND A TIMEOUT IS NOT MAILED UNTIL IT STAYS (2026-11-30). Ethan: only mail
+  // what we truly need to fix. On 11-30 at 12:15 CT the box stalled ~20s — both
+  // tries above timed out, the mail went, and the 12:30 pass read the same view
+  // in 0.1s. Nobody could have fixed anything. So a timeout is recorded in
+  // ebay_alert_state as usual (first_seen survives only while every pass keeps
+  // failing — one clean pass deletes the row) but held from the inbox until it
+  // has been failing for HOLD_TIMEOUT_MIN: three-plus passes in a row, which is
+  // no longer a load spike, it is a database in trouble. Every OTHER read error
+  // still mails on first sight, untouched.
   const read = async (name: string, qb: any): Promise<any[]> => {
     let { data, error } = await qb;
-    if (error && /statement timeout/i.test(error.message || "")) {
+    const timedOut = () => !!error && /statement timeout/i.test(error.message || "");
+    if (timedOut()) {
       await new Promise((r) => setTimeout(r, 3000));
       ({ data, error } = await qb);
     }
     if (error) {
       push({
+        ...(timedOut() ? { holdMin: HOLD_TIMEOUT_MIN } : {}),
         key: `watchdog_read:${name}`, store: null, severity: "critical",
         title: `This error check is partly blind`,
         detail: `We cannot read ${name}, so any problem in it goes unreported — meaning a quiet `
@@ -923,6 +941,10 @@ Deno.serve(async (req: Request) => {
     const renagBefore = new Date(Date.now() - RENAG_HOURS * 3600_000).toISOString();
     const toAlert = issues.filter((i) => {
       const p = priorBy[i.key];
+      // Held: still recorded below (that is what carries first_seen to the next
+      // pass), just not mailed until it has been open holdMin minutes.
+      if (i.holdMin && (!p?.first_seen
+          || Date.now() - new Date(p.first_seen).getTime() < i.holdMin * 60_000)) return false;
       return !p || !p.last_alerted || p.last_alerted < renagBefore;
     });
 
