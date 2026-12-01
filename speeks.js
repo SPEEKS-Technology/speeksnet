@@ -31925,6 +31925,7 @@ function closeB2BAlertBubble() {
 //   * B2B Deals Waiting -- the old card, now for every OTHER stage (pickup,
 //     routing, approval, the quote). Pricing and listing have a cadence of
 //     their own above, and repeating them here would be the same nag twice.
+//     Corp can switch this one off too (b2b_stage, added 2026-12-01).
 //
 // The email half is the notify digest, off the same rules and the same view
 // (b2b_unlisted_value), so the inbox and the feed agree. Corp's on-site
@@ -32103,25 +32104,41 @@ async function checkB2BReminders() {
         _b2bPricingCard(deals, muted);
         // Its own try: the weekly card failing must not take the others with it.
         _b2bUnlistedCard(muted).catch(() => {});
-        // Pricing and listing have their own cards now (see the banner above).
-        const mine = deals.filter(d => d.stage !== 'pricing' && d.stage !== 'listing').filter(_b2bActionFor);
-        if (!mine.length) { b.style.display = 'none'; return; }
-
-        // Lead with the oldest, since that's the one actually holding things up.
-        const oldest = mine.reduce((a, d) => _b2bDaysIn(d) > _b2bDaysIn(a) ? d : a, mine[0]);
-        const stage = B2B_STAGE[oldest.stage]?.label || oldest.stage;
-        const t = document.getElementById('b2bAlertBubbleText');
-        if (t) {
-            const n = mine.length;
-            t.innerHTML = `<b>B2B deals need you</b><br>${n} deal${n === 1 ? '' : 's'} waiting`
-                + ` — oldest is ${escapeHtml(oldest.ref)} at ${escapeHtml(stage)}, ${_b2bDaysIn(oldest)}d in stage.`;
-            // The feed prefers an authored one-liner over scraping the bubble.
-            t.dataset.summary = `${n} deal${n === 1 ? '' : 's'} waiting · oldest ${oldest.ref} at ${stage}, ${_b2bDaysIn(oldest)}d`;
-        }
-        b.style.display = 'flex';
+        _b2bWaitingCard(deals, muted);
     } catch (_) {
         // a failed poll just leaves the bubble as it was
     }
+}
+
+// B2B Deals Waiting: every deal at a stage this person acts on, other than
+// pricing and listing (those have their own cards -- see the banner above).
+//
+// Corp can switch it off (Ethan, 2026-11-13: "a notification I can't disable").
+// The DM is on the delegated approval gates, so every deal sitting at Awaiting
+// Approval or Out For Quote put this card on the DM's feed, and the two B2B switches
+// in Settings covered every B2B card but this one. Its feed key is b2b_stage,
+// the same key as the email switch for the same thing ("B2B Deals Waiting On
+// Me"), as the other two switches already share theirs. Stores still always
+// get it -- the server refuses feed_muted for anyone who is not corp.
+function _b2bWaitingCard(deals, muted) {
+    const b = _b2bBubbleEl();
+    if (!b) return;
+    if (muted && muted.has('b2b_stage')) { b.style.display = 'none'; return; }
+    const mine = deals.filter(d => d.stage !== 'pricing' && d.stage !== 'listing').filter(_b2bActionFor);
+    if (!mine.length) { b.style.display = 'none'; return; }
+
+    // Lead with the oldest, since that's the one actually holding things up.
+    const oldest = mine.reduce((a, d) => _b2bDaysIn(d) > _b2bDaysIn(a) ? d : a, mine[0]);
+    const stage = B2B_STAGE[oldest.stage]?.label || oldest.stage;
+    const t = document.getElementById('b2bAlertBubbleText');
+    if (t) {
+        const n = mine.length;
+        t.innerHTML = `<b>B2B deals need you</b><br>${n} deal${n === 1 ? '' : 's'} waiting`
+            + ` — oldest is ${escapeHtml(oldest.ref)} at ${escapeHtml(stage)}, ${_b2bDaysIn(oldest)}d in stage.`;
+        // The feed prefers an authored one-liner over scraping the bubble.
+        t.dataset.summary = `${n} deal${n === 1 ? '' : 's'} waiting · oldest ${oldest.ref} at ${stage}, ${_b2bDaysIn(oldest)}d`;
+    }
+    b.style.display = 'flex';
 }
 
 // ============================================================================
