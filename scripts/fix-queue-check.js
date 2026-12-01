@@ -153,7 +153,8 @@ t('I Fixed It is held back while a title or category fix is open', function () {
     fqAs('Manager'); fqSetup([fqCard(1, 300, [FQ_PHOTO, FQ_TITLE])]);
     var h = _fqHtml(false);
     if (!/lr-btn lr-btn-main" disabled/.test(h)) return 'I Fixed It is pressable';
-    return h.indexOf('Use or dismiss the title and category fixes first') >= 0 || 'no reason given';
+    // The Details box (0218) holds it back too, so the hint names all three.
+    return h.indexOf('Answer the title, details and category boxes first') >= 0 || 'no reason given';
 });
 
 t('a pure reorder has no I Fixed It — Fix The Order is the fix', function () {
@@ -202,6 +203,8 @@ t('an empty list is an all clear, a failed read is not', function () {
 });
 
 t('Today has the two jobs, a tile per store, the listers and the notes', function () {
+    // Full Listing Review is paused (2026-11-30); this pins how it works when on.
+    _FR_PAUSED = false; try {
     fqAs('District Manager'); fqSetup([]); tdSetup();
     var h = _tdHtml();
     if (h.indexOf('3 Reviews Ready For You') < 0) return 'full review job does not say how many are ready';
@@ -216,15 +219,19 @@ t('Today has the two jobs, a tile per store, the listers and the notes', functio
     if (h.indexOf('2 Spot Check Notes') < 0 || h.indexOf('openSpotNotes()') < 0) return 'no Spot Check Notes row';
     if (h.indexOf('4 Listing Health Notes') < 0 || h.indexOf('openListingHealthTool()') < 0) return 'no Listing Health Notes row';
     return h.indexOf('Passes You Disagreed With') < 0 || 'the checks count is back';
+    } finally { _FR_PAUSED = true; }
 });
 
 t('the Spot Check is gone: no screen, no handlers', function () {
+    // Full Listing Review is paused (2026-11-30); this pins how it works when on.
+    _FR_PAUSED = false; try {
     fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
     var h = _dmHtml();
     _lrMode = 'today';
     if (h.indexOf('Reviews Ready For You') < 0) return 'a stale spot mode did not fall back to Today';
     var gone = ['spOpen', 'spTick', 'spAgree', 'spGrade', 'spPickPhoto', '_spScreenHtml'].filter(function (n) { return typeof window[n] !== 'undefined'; });
     return !gone.length || 'still defined: ' + gone.join(', ');
+    } finally { _FR_PAUSED = true; }
 });
 
 t('Confirm Fixes is its own screen', function () {
@@ -410,10 +417,13 @@ t('the store reads each photo on its own line, with the photo', function () {
 });
 
 t('Today greys the Full Listing Review card when nothing is ready', function () {
+    // Full Listing Review is paused (2026-11-30); this pins how it works when on.
+    _FR_PAUSED = false; try {
     fqAs('District Manager'); fqSetup([]); tdSetup();
     _tdData.fullLeft = 0; _tdData.stores[0].fullLeft = 0;
     var h = _tdHtml();
     return (h.indexOf('lr-job lr-job-off') >= 0 && h.indexOf('All Caught Up') >= 0 && h.indexOf('Tomorrow’s Top 10 Arrive At 6am.') >= 0) || 'not greyed';
+    } finally { _FR_PAUSED = true; }
 });
 
 t('the viewer arrows are drawn, not typed, so they sit centred', function () {
@@ -523,6 +533,8 @@ t('the listing description is shown through an allow-list, never raw', function 
 });
 
 t('Today shows Full Listing Review to the DM, and its screen flags parts', function () {
+    // Full Listing Review is paused (2026-11-30); this pins how it works when on.
+    _FR_PAUSED = false; try {
     fqAs('District Manager'); fqSetup([]); tdSetup();
     var h = _tdHtml();
     if (h.indexOf('Reviews Ready For You') < 0 || h.indexOf('frOpen()') < 0) return 'no Full Listing Review job';
@@ -537,6 +549,7 @@ t('Today shows Full Listing Review to the DM, and its screen flags parts', funct
     if (s.indexOf('lr-part lr-part-flagged') < 0) return 'the flagged part is not marked';
     if (s.indexOf('Send Back To LEE') < 0 || s.indexOf('Looks Good') < 0) return 'no Looks Good / Send Back';
     return s.indexOf('Flagged So Far') >= 0 || 'no Flagged So Far list';
+    } finally { _FR_PAUSED = true; }
 });
 
 t('a manager never sees Full Listing Review', function () {
@@ -677,8 +690,12 @@ t('Just Mine shows only my listings and my send-backs, and the counts follow', f
         if ((mine.match(/<button type="button" class="lr-row/g) || []).length !== 3) return 'Just Mine is not three rows';
         if (mine.indexOf('Listing 2<') >= 0) return 'somebody else’s listing is on Just Mine';
         if (mine.indexOf('All 3') < 0 || mine.indexOf('Category 0') < 0) return 'counts do not follow Just Mine';
+        // An empty tab is greyed and the list moves on (2026-11-30), so asking
+        // for it lands on the next tab that has work.
         fqFilter('category');
-        if (_fqHtml(false).indexOf('Nothing Of Yours To Fix In This Group') < 0) return 'empty message wrong';
+        var moved = _fqHtml(false);
+        if (_fqFilter === 'category') return 'an empty tab should hand over to the next';
+        if (moved.indexOf('lr-filter-done" disabled onclick="fqFilter(\'category\')') < 0) return 'empty Category tab is not greyed';
         fqAs('District Manager'); _lrMode = 'store';
         if (_dmHtml().indexOf('Just Mine') >= 0) return 'the DM’s store view has the switch';
         return true;

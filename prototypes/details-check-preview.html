@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Details Check Preview</title>
+<link rel="stylesheet" href="../styles.css?v=preview">
+<style>
+  /* Throwaway design preview (prototypes/ is never linked from the app).
+     The page chrome below is the preview's own; everything inside .pv-card is
+     drawn with the Fix Queue's real classes from styles.css, plus the new
+     .dtk-* rules at the bottom, which are the only new CSS the build would add.
+     Data: the 2026-11-30 photo test (details-photo-probe) on real listings,
+     their real photos, and two free-check examples from the sweep. Nothing here
+     calls Supabase or Shopify, and no button saves anything. */
+  body { background:#f1f5f9; padding:24px 16px 40px; font-family:-apple-system,'Segoe UI',Roboto,sans-serif; display:block; }
+  .pv-wrap { width:100%; box-sizing:border-box; max-width:1400px; margin:0 auto; }
+  .pv-top { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px; }
+  .pv-top h1 { font-size:18px; margin:0 12px 0 0; color:#0f172a; }
+  .pv-tabs { display:flex; gap:6px; flex-wrap:wrap; }
+  .pv-tabs button { font-weight:800; font-size:13px; padding:8px 14px; border-radius:8px; border:1.5px solid #cbd5e1; background:#fff; cursor:pointer; color:#334155; }
+  .pv-tabs button.on { background:#0f172a; color:#fff; border-color:#0f172a; }
+  .pv-note { font-size:12px; color:#64748b; flex-basis:100%; }
+  .pv-card { padding:18px !important; overflow:visible !important; box-sizing:border-box; width:100%; }
+  .pv-saved { margin-top:12px; padding:10px 12px; border-radius:10px; background:#f0f7ff; border:1px solid #cfe0f7; font-size:13px; color:#1e3a5f; }
+  .pv-saved ul { margin:6px 0 0 18px; padding:0; }
+
+  /* ---- NEW: the Details fix box (would move into styles.css) ---- */
+  .lr-c-de { background:#e7f6f3; color:#0f6b5c; }
+  .lr-filters { grid-template-columns: repeat(5, minmax(0, 1fr)); }  /* a fifth filter: Details */
+  .dtk-rows { display:flex; flex-direction:column; gap:10px; margin:10px 0 4px; }
+  .dtk-row { border:1px solid var(--cb-line, #e2e8f0); border-radius:12px; padding:10px 12px; background:#fff; }
+  .dtk-row-skip { opacity:.55; }
+  .dtk-f { display:flex; align-items:center; gap:8px; font-weight:800; font-size:14px; color:#0f172a; margin-bottom:8px; }
+  .dtk-f .dtk-keep { margin-left:auto; font-weight:600; font-size:12px; color:#64748b; display:flex; align-items:center; gap:5px; cursor:pointer; }
+  .dtk-cols { display:grid; grid-template-columns: minmax(0,1fr) 22px minmax(0,1fr); gap:8px; align-items:start; }
+  .dtk-k { display:block; font-size:11px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#64748b; margin-bottom:4px; }
+  .dtk-was-v { font-size:14px; color:#b4352d; text-decoration:line-through; text-decoration-thickness:1.5px; word-break:break-word; }
+  .dtk-where { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+  .dtk-where span { font-size:11px; font-weight:700; padding:2px 7px; border-radius:999px; background:#eef1f4; color:#475569; }
+  .dtk-arrow { align-self:center; text-align:center; color:#94a3b8; font-weight:900; padding-top:16px; }
+  .dtk-now input, .dtk-now select { width:100%; box-sizing:border-box; font-size:14px; font-weight:700; padding:8px 10px; border-radius:8px; border:1.5px solid #9fd8cc; background:#f6fcfa; color:#0f172a; }
+  .dtk-now input:focus { outline:none; border-color:#0f6b5c; }
+  .dtk-now input.dtk-blank { border-color:#f2c48a; background:#fffaf2; }
+  .dtk-src { display:block; font-size:12px; color:#0f6b5c; margin-top:5px; }
+  .dtk-src-none { color:#a16207; }
+  .dtk-proof { display:flex; gap:10px; align-items:center; margin-top:10px; padding-top:10px; border-top:1px dashed #e2e8f0; }
+  .dtk-proof button { flex:0 0 auto; width:56px; height:56px; padding:0; border:1.5px solid #e2e8f0; border-radius:8px; overflow:hidden; background:#f8fafc; cursor:zoom-in; position:relative; }
+  .dtk-proof img { width:100%; height:100%; object-fit:cover; display:block; }
+  .dtk-proof .dtk-pn { position:absolute; left:3px; top:3px; background:rgba(15,23,42,.8); color:#fff; font-size:10px; font-weight:800; border-radius:4px; padding:0 4px; }
+  .dtk-proof span { font-size:13px; color:#334155; line-height:1.35; }
+  .dtk-picks { display:flex; flex-direction:column; gap:6px; }
+  .dtk-pick { display:flex; gap:8px; align-items:center; font-size:14px; padding:7px 10px; border:1.5px solid #e2e8f0; border-radius:8px; cursor:pointer; }
+  .dtk-pick input { margin:0; }
+  .dtk-pick small { margin-left:auto; color:#64748b; font-size:11px; font-weight:700; }
+  .dtk-pick.on { border-color:#0f6b5c; background:#f6fcfa; }
+  .dtk-title { margin-top:12px; }
+  .dtk-ok { margin-top:10px; }
+  .dtk-ok summary { cursor:pointer; font-size:13px; font-weight:800; color:#178048; }
+  .dtk-ok ul { margin:6px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:4px; }
+  .dtk-ok li { font-size:13px; color:#334155; }
+  .dtk-ok li b { color:#0f172a; }
+  .dtk-ok li::before { content:'✓ '; color:#178048; font-weight:900; }
+  .dtk-dm-wrong { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .dtk-dm-wrong li { font-size:13px; color:#334155; }
+  .dtk-dm-wrong li b { color:#0f172a; }
+  .dtk-dm-wrong s { color:#b4352d; }
+  .dtk-dm-wrong em { font-style:normal; color:#0f6b5c; font-weight:700; }
+  .dtk-dm-state { display:inline-flex; gap:6px; align-items:center; font-size:12px; font-weight:700; color:#475569; margin-top:6px; }
+  .dtk-verdict { font-size:14px; padding:10px 12px; border-radius:10px; margin:4px 0 12px; line-height:1.4; }
+  .dtk-verdict-bad { background:var(--cb-red-tint, #fcecec); color:#7f1d1d; }
+  .dtk-verdict-ok { background:var(--cb-sage-tint, #e8f7ee); color:#14532d; }
+  .dtk-tbl { width:100%; border-collapse:collapse; font-size:13px; table-layout:fixed; }
+  .dtk-tbl th:nth-child(1) { width:20%; } .dtk-tbl th:nth-child(2) { width:24%; } .dtk-tbl th:nth-child(3) { width:20%; }
+  .dtk-tbl td { overflow-wrap:anywhere; }
+  .dtk-tbl th { text-align:left; font-size:11px; letter-spacing:.04em; text-transform:uppercase; color:#64748b; padding:6px 8px; border-bottom:1px solid #e2e8f0; }
+  .dtk-tbl td { padding:8px; border-bottom:1px solid #eef1f5; vertical-align:top; color:#334155; }
+  .dtk-tbl s { color:#b4352d; }
+  .dtk-tbl .dtk-good { color:#0f6b5c; font-weight:800; }
+  .dtk-tbl .dtk-proof button { width:44px; height:44px; }
+  .dtk-checked { margin-top:12px; }
+  .dtk-checked ul { margin:4px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:3px; }
+  .dtk-checked li { font-size:13px; color:#334155; }
+  .dtk-checked li::before { content:'✓ '; color:#178048; font-weight:900; }
+  .dtk-dm-foot { display:flex; gap:10px; align-items:center; margin-top:12px; padding-top:10px; border-top:1px solid #eef1f5; }
+  .dtk-dm-foot .lr-flag { position:static; }
+  .dtk-sec { display:block; font-size:12px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#475569; margin:14px 0 0; }
+  .dtk-miss { font-size:11px; font-weight:800; padding:2px 8px; border-radius:999px; background:#fdf3e1; color:#8a5a00; }
+  .dtk-ta { width:100%; box-sizing:border-box; font:inherit; font-size:14px; padding:8px 10px; border-radius:8px; border:1.5px solid #f2c48a; background:#fffaf2; resize:vertical; }
+  .dtk-ta:focus { outline:none; border-color:#b7791f; }
+  .dtk-move { display:inline-block; font-size:14px; font-weight:800; color:#0f6b5c; padding:7px 0; }
+  .dtk-fake { display:inline-block; font-size:11px; font-weight:800; padding:2px 8px; border-radius:6px; background:#fef3c7; color:#92400e; border:1px dashed #d97706; margin-bottom:6px; }
+  @media (max-width: 640px) {
+    .dtk-cols { grid-template-columns: 1fr; }
+    .dtk-arrow { display:none; }
+  }
+</style>
+</head>
+<body>
+<div class="pv-wrap">
+  <div class="pv-top">
+    <h1>Details Check — Design Preview</h1>
+    <span class="pv-note">A preview only: real listings and the real photo-test results, nothing saves. The store's list normally holds one store; these come from four so every case shows. One view for everyone: the manager and ASM work it, and you see the same box when you open a store's list from Today.</span>
+  </div>
+  <div class="pv-card cb-panel ec-panel"><div id="pvBody"></div></div>
+</div>
+<script>
+var D = {"listings":{"MO03-2942A-R3R4":{"store":"MPL","price":"1319.99","title":"iBuyPower Custom PC Ryzen 3 3100 3.80GHz 8GB RAM 256GB SSD XFX Radeon RX 550","createdAt":"2026-10-13T18:32:32Z","tags":["AYanick","market"],"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376790708s8mua9j_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376790708s8mua9j_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375791829yink0i4_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375791829yink0i4_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375732136ci2f727_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375732136ci2f727_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375737348kb04jmo_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375737348kb04jmo_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933757171930ni6ghy_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933757171930ni6ghy_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375754149qd8iiwm_240x240.jpg?v=1793377444","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375754149qd8iiwm_1200x1200.jpg?v=1793377444"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933757623978sysphe_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933757623978sysphe_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376624154pdun8iv_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376624154pdun8iv_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933766492163tzztbl_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933766492163tzztbl_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376758036l1d9cfa_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376758036l1d9cfa_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376800156g9gjudj_240x240.jpg?v=1793377444","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376800156g9gjudj_1200x1200.jpg?v=1793377444"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376853732f42pwd8_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376853732f42pwd8_1200x1200.jpg?v=1793377443"}]},"MO01-6261B2-CB1R1":{"store":"LEE","price":"14.99","title":"Nintendo GameCube Memory Card Black 251","createdAt":"2026-11-19T22:50:53Z","tags":["market","pickuponly","RProstak"],"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128623387dp24zeh_240x240.jpg?v=1795128655","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128623387dp24zeh_1200x1200.jpg?v=1795128655"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128628089pb9c026_240x240.jpg?v=1795128655","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128628089pb9c026_1200x1200.jpg?v=1795128655"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17951286361961uvka3e_240x240.jpg?v=1795128655","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17951286361961uvka3e_1200x1200.jpg?v=1795128655"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128640948orkrsz0_240x240.jpg?v=1795128655","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128640948orkrsz0_1200x1200.jpg?v=1795128655"}]},"MO02-5585A-R2R2":{"store":"WSP","price":"429.99","title":"Sony Alpha A7 II 24.3MP Mirrorless Digital Camera","createdAt":"2026-11-30T20:24:48Z","tags":["WTolon"],"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796069764392_ylivkyp_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796069764392_ylivkyp_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070117370_lm61490_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070117370_lm61490_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070105687_pk8iotk_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070105687_pk8iotk_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070138613_e1mvrt5_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070138613_e1mvrt5_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070157037_4lyy0io_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070157037_4lyy0io_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070186243_2sdj971_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070186243_2sdj971_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070205274_7cb1bdy_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070205274_7cb1bdy_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070226933_vtu69bc_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070226933_vtu69bc_1200x1200.jpg?v=1796070291"}]},"MO04-2540A-R4R2":{"store":"BAL","price":"259.99","title":"Anker Prime Docking Station 140W Max TB5 Docking Station A2306 Multi-Colored","createdAt":"2026-11-05T17:35:47Z","qty":1,"online":true,"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899723434yrui4h1_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899723434yrui4h1_1200x1200.jpg?v=1793900150"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17938997324212qbhlup_240x240.jpg?v=1793900149","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17938997324212qbhlup_1200x1200.jpg?v=1793900149"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899749055z1nvxdg_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899749055z1nvxdg_1200x1200.jpg?v=1793900150"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899763613roglshd_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899763613roglshd_1200x1200.jpg?v=1793900150"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899780659dw31gxa_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899780659dw31gxa_1200x1200.jpg?v=1793900150"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899790672x6fbkow_240x240.jpg?v=1793900149","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899790672x6fbkow_1200x1200.jpg?v=1793900149"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899840564n77ja4c_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899840564n77ja4c_1200x1200.jpg?v=1793900150"}]},"MO01-5900B-R3R3":{"store":"LEE","price":"38.99","title":"Gamesir T7 Controller GST7001","createdAt":"2026-10-28T16:13:44Z","qty":1,"online":true,"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203904513bsdu8fa_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203904513bsdu8fa_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203924254qyrf53s_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203924254qyrf53s_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203935095rg37dx4_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203935095rg37dx4_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203956795ez5lvfp_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203956795ez5lvfp_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203974281t6hcowf_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203974281t6hcowf_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203986733me73ceu_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203986733me73ceu_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203996484pnvn95x_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203996484pnvn95x_1200x1200.jpg?v=1793204027"}]},"MO04-1648C-E10":{"store":"BAL","price":"21.99","title":"Razer DeathAdder Essential RZ01-0385 Wired Mouse White","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906629hy0e446_240x240.jpg?v=1784580662","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906629hy0e446_1200x1200.jpg?v=1784580662"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906630d9nkxzh_240x240.jpg?v=1784580663","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906630d9nkxzh_1200x1200.jpg?v=1784580663"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906764h776kwt_240x240.jpg?v=1784580663","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906764h776kwt_1200x1200.jpg?v=1784580663"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/178457990787918xji8m_240x240.jpg?v=1784580663","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/178457990787918xji8m_1200x1200.jpg?v=1784580663"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579907543zchtk9w_240x240.jpg?v=1784580663","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579907543zchtk9w_1200x1200.jpg?v=1784580663"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579907546985nhc3_240x240.jpg?v=1784580662","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579907546985nhc3_1200x1200.jpg?v=1784580662"}]},"MO01-4127B2-F1R1":{"store":"LEE","price":"13.99","title":"Grand Theft Auto IV (Microsoft Xbox 360, 2008)","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1778185923268uk056l8_240x240.jpg?v=1778185935","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1778185923268uk056l8_1200x1200.jpg?v=1778185935"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17781859232698u5i6h3_240x240.jpg?v=1778185935","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17781859232698u5i6h3_1200x1200.jpg?v=1778185935"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1778185923267xzjtkzp_240x240.jpg?v=1778185935","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1778185923267xzjtkzp_1200x1200.jpg?v=1778185935"}]},"MO04-1405A-R5R3":{"store":"BAL","price":"35.99","title":"Linksys Dual-Wifi Band Router Dual Band WiFi 5 EA7450 Dual-Band Wireless AP","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222776358v86mnqd_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222776358v86mnqd_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222798256frn0m15_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222798256frn0m15_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222819645av6dlv2_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222819645av6dlv2_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222841637pygx74a_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222841637pygx74a_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222851533ou98rux_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222851533ou98rux_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222872643mhfs3k7_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222872643mhfs3k7_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222886489yjyksu4_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222886489yjyksu4_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222901160bbmklv3_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222901160bbmklv3_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222918807aecx7da_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222918807aecx7da_1200x1200.jpg?v=1786223034"}]},"MO02-B2B411-QTY5-R5R3":{"store":"WSP","price":"26.99","title":"Dell D6000 Laptop Docking Station Black","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/A4B972B2-03F0-42D9-80DE-2FDE95DC569A_240x240.jpg?v=1785086706","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/A4B972B2-03F0-42D9-80DE-2FDE95DC569A_1200x1200.jpg?v=1785086706"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/3C79A80B-DA97-4F99-A57D-1B47D0306EA0_240x240.jpg?v=1785086706","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/3C79A80B-DA97-4F99-A57D-1B47D0306EA0_1200x1200.jpg?v=1785086706"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/D6F0330D-98A3-42E6-B93D-C2682B53B690_240x240.jpg?v=1785086706","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/D6F0330D-98A3-42E6-B93D-C2682B53B690_1200x1200.jpg?v=1785086706"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/678340A6-F77B-4752-A6BE-21CC17BEF88E_240x240.jpg?v=1785086705","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/678340A6-F77B-4752-A6BE-21CC17BEF88E_1200x1200.jpg?v=1785086705"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/6A699EBC-6222-4A59-A186-EFA25C0E4583_240x240.jpg?v=1785086705","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/6A699EBC-6222-4A59-A186-EFA25C0E4583_1200x1200.jpg?v=1785086705"}]}},"probe":{"MO02-5585A-R2R2":{"wrong":[{"field":"Model","where":["filter_attributes","title_attributes"],"listing_says":"Alpha A6000","photo_shows":"Alpha A7 II","photo":8,"seen":"the body label reads ILCE-7M2, which is the Sony Alpha A7 II, not an A6000"}],"confirmed":[{"field":"Brand","photo":1,"seen":"SONY branding on front of camera body"},{"field":"Mount Type","photo":5,"seen":"lens barrel marked E-mount"},{"field":"Model","photo":8,"seen":"body label reads ILCE-7M2 (Sony Alpha A7 II)"}]},"MO03-2942A-R3R4":{"wrong":[{"field":"Processor","where":["filter_attributes","title_attributes"],"listing_says":"Ryzen 3 3100","photo_shows":"Ryzen 7 9700X","photo":2,"seen":"System About screen shows AMD Ryzen 7 9700X 8-Core Processor"},{"field":"Memory (RAM)","where":["filter_attributes","title_attributes"],"listing_says":"8GB RAM","photo_shows":"32GB RAM","photo":2,"seen":"System About screen shows Installed RAM 32.0 GB"},{"field":"Storage 1","where":["filter_attributes","title_attributes"],"listing_says":"256GB","photo_shows":"1 TB","photo":2,"seen":"System About screen shows Storage 954 GB (1TB class)"},{"field":"GPU/Graphics Card Brand","where":["filter_attributes","title_attributes"],"listing_says":"XFX","photo_shows":"AMD","photo":2,"seen":"Graphics card listed as AMD Radeon RX 7800 XT and AMD Radeon(TM) Graphics, no XFX brand shown"},{"field":"GPU/Graphics Card Model","where":["filter_attributes","title_attributes"],"listing_says":"Radeon RX 550","photo_shows":"Radeon RX 7800 XT","photo":2,"seen":"Graphics card field lists AMD Radeon RX 7800 XT (16 GB)"}],"confirmed":[{"field":"Processor","photo":2,"seen":"About screen shows AMD Ryzen 7 9700X 8-Core Processor, matching spec table"},{"field":"Processor Speed","photo":5,"seen":"Task Manager CPU shows base speed 3.80 GHz"},{"field":"Memory Size + Type","photo":3,"seen":"Task Manager Memory shows 32.0 GB DDR5"},{"field":"Storage 1","photo":4,"seen":"Task Manager Disk 0 shows Capacity 954 GB, matching 1TB spec"},{"field":"Storage Type 1","photo":4,"seen":"Task Manager Disk 0 (C:) Type listed as SSD (NVMe)"},{"field":"VRAM","photo":6,"seen":"Task Manager GPU shows Dedicated GPU memory 16.0 GB"},{"field":"Case Brand","photo":1,"seen":"Front panel badge reads iBUYPOWER"}]},"MO01-6261B2-CB1R1":{"wrong":[{"field":"Model","where":["filter_attributes","title_attributes"],"listing_says":"2 GameCube Games","photo_shows":"GameCube Memory Card","photo":2,"seen":"back label reads 'Nintendo GameCube Memory Card 251 DOL-014'"},{"field":"Compatible Model","where":["spec table","filter_attributes"],"listing_says":"Nintendo 64","photo_shows":"Nintendo GameCube","photo":2,"seen":"back label clearly reads Nintendo GameCube, not Nintendo 64"}],"confirmed":[{"field":"Brand","photo":2,"seen":"back label reads 'Nintendo'"},{"field":"Model","photo":2,"seen":"back label reads 'GameCube Memory Card 251'"},{"field":"MPN","photo":2,"seen":"back label reads 'Memory Card 251'"},{"field":"Color","photo":1,"seen":"card body is black plastic"}]},"KS01-7549D4-CB1R1":{"wrong":[],"confirmed":[{"field":"Platform","photo":1,"seen":"cartridge reads Nintendo GAME BOY"},{"field":"Game Name","photo":1,"seen":"label reads TETRIS"},{"field":"Case/Box","photo":1,"seen":"loose cartridge only, no box visible"}]},"KS01-6446E2-QTY21-E4":{"wrong":[],"confirmed":[{"field":"Brand","photo":1,"seen":"label reads 'SKhynix' on the module sticker"},{"field":"Model","photo":1,"seen":"label reads HMT42GR7AFR4C-RD T8 AD"},{"field":"MPN","photo":1,"seen":"label reads PC3-14900R-13-13-E2"},{"field":"Memory Size","photo":1,"seen":"label reads 16GB 2Rx4"},{"field":"Memory Type","photo":1,"seen":"module and chips marked SK hynix DDR3 (H5TQ4G43AFR)"}]},"MO01-6217A1-R1R1":{"wrong":[],"confirmed":[{"field":"Game Name","photo":1,"seen":"front cover reads Trophy Bass 2"},{"field":"Platform","photo":3,"seen":"disc shows PC icon and Sierra PC branding"},{"field":"Release Year","photo":2,"seen":"back cover copyright reads 1996"},{"field":"Case/Box","photo":1,"seen":"jewel case shown"},{"field":"Manual","photo":3,"seen":"insert reference card visible inside case"},{"field":"Inserts","photo":3,"seen":"Fishing Screen Quick Reference insert present inside case"}]},"MO02-5509A-E3":{"wrong":[],"confirmed":[{"field":"Case Size","photo":7,"seen":"caseback engraving reads '46MM'"},{"field":"Case Material","photo":7,"seen":"caseback engraving reads '46MM ALUMINUM CASE'"},{"field":"Connectivity","photo":7,"seen":"caseback engraving reads 'GPS'"},{"field":"Model","photo":7,"seen":"caseback engraving reads 'WATCH SERIES 11'"},{"field":"Band Size","photo":7,"seen":"band engraving reads 'M/L'"},{"field":"Band Color and Type","photo":6,"seen":"black sport band with pin-and-tuck buckle visible on flat lay"}]},"MO03-2045A1-CB1R1":{"wrong":[],"confirmed":[{"field":"Platform","photo":1,"seen":"PS5 logo on case front"},{"field":"Game Name","photo":1,"seen":"Dragon Ball Sparking! Zero on case front"},{"field":"Case/Box","photo":1,"seen":"game case shown present"}]},"MO04-2440A-E10":{"wrong":[],"confirmed":[{"field":"Brand","photo":7,"seen":"label reads SONY"},{"field":"Model","photo":7,"seen":"label reads MODEL NO. DSC-H5"},{"field":"Megapixel","photo":1,"seen":"front of camera reads 7.2 MEGA PIXEL"},{"field":"Color","photo":1,"seen":"camera body is black"},{"field":"Mount Type","photo":1,"seen":"fixed lens, no mount visible"}]},"MO04-1648C-E10":{"wrong":[],"confirmed":[{"field":"Brand","photo":2,"seen":"label reads RAZER"},{"field":"Model","photo":2,"seen":"label reads DEATHADDER ESSENTIAL"},{"field":"MPN","photo":2,"seen":"label reads MODEL NO.: RZ01-0385"},{"field":"Type","photo":1,"seen":"plainly a wired mouse with USB cable"},{"field":"Connectivity","photo":2,"seen":"USB wired cable and connector shown"},{"field":"Color","photo":1,"seen":"mouse body is white"}]}}};
+var L = D.listings, P = D.probe;
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function money(n) { return '$' + Number(n).toFixed(2); }
+var PLACE = { 'title': 'Title', 'spec table': 'Spec Table', 'filter_attributes': 'Hidden Fields', 'title_attributes': 'Hidden Fields', 'other_attributes': 'Hidden Fields' };
+function places(where) { var s = []; (where || []).forEach(function (w) { var n = PLACE[w] || w; if (s.indexOf(n) < 0) s.push(n); }); return s; }
+
+// What the build will fix (see the test write-up): "where" is worked out in
+// code, not trusted to the model. For the preview that means adding Title when
+// the wrong value is in the title, and the GPU Model cell the model missed.
+var EXTRA_WHERE = { 'MO03-2942A-R3R4': true };
+function cardFor(sku) {
+  var l = L[sku], pr = P[sku];
+  var c = { sku: sku, store: l.store, title: l.title, price: l.price, photos: l.photos, rows: [], kind: 'photo', newTitle: null };
+  if (pr && pr.wrong.length) {
+    var t = l.title;
+    pr.wrong.forEach(function (w) {
+      // Dropped: "GPU Brand XFX -> AMD". Windows names the CHIP maker, not the
+      // card's maker, so an XFX RX 7800 XT reads "AMD" too. The build gets a
+      // rule for it (never a board partner from a Windows screen).
+      if (/GPU\/Graphics Card Brand/.test(w.field)) return;
+      var wh = w.where.slice();
+      if (EXTRA_WHERE[sku] && l.title.indexOf(w.listing_says) >= 0 && wh.indexOf('title') < 0) wh.unshift('title');
+      if (sku === 'MO03-2942A-R3R4' && w.field === 'GPU/Graphics Card Model') wh.push('spec table');
+      if (wh.indexOf('title') >= 0) t = t.split(w.listing_says).join(w.photo_shows);
+      c.rows.push({ field: w.field, was: w.listing_says, now: w.photo_shows, where: wh, photo: w.photo, seen: w.seen,
+        alsoWas: sku === 'MO03-2942A-R3R4' && w.field === 'GPU/Graphics Card Model' ? 'Radeon 7 9700X' : null });
+    });
+    if (t !== l.title) c.newTitle = t.replace(/\b1 TB\b/, '1TB');
+  }
+  c.confirmed = pr ? pr.confirmed : [];
+  return c;
+}
+var CARDS = [cardFor('MO03-2942A-R3R4'), cardFor('MO02-5585A-R2R2'), cardFor('MO01-6261B2-CB1R1')];
+// Free checks (no photo proof): the listing disagrees with itself, and an empty row.
+CARDS.push({ sku: 'MO04-2540A-R4R2', store: 'BAL', title: L['MO04-2540A-R4R2'].title, price: L['MO04-2540A-R4R2'].price, photos: L['MO04-2540A-R4R2'].photos,
+  kind: 'self', rows: [{ field: 'MPN', picks: [['Title', 'A2306'], ['Spec Table', 'A83B5'], ['Hidden Fields', 'A2206']] }], confirmed: [] });
+CARDS.push({ sku: 'MO01-5900B-R3R3', store: 'LEE', title: L['MO01-5900B-R3R3'].title, price: L['MO01-5900B-R3R3'].price, photos: L['MO01-5900B-R3R3'].photos,
+  kind: 'blank', rows: [{ field: 'FCC ID', blank: true }], confirmed: [] });
+// Linksys (BAL): REAL — Ports is empty in the spec table, but the listing's
+// own hidden fields say it. Dell D6000 (WSP): REAL — Connectivity is empty;
+// other D6000 listings say USB-C / Thunderbolt 4 / Dell Docking Port.
+CARDS.splice(4, 0, { sku: 'MO04-1405A-R5R3', store: 'BAL', title: L['MO04-1405A-R5R3'].title, price: L['MO04-1405A-R5R3'].price, photos: L['MO04-1405A-R5R3'].photos,
+  kind: 'blank', rows: [{ field: 'Ports', sug: 'USB-A 3.0 Port, LAN Port', src: 'this listing’s own hidden fields' }], confirmed: [] });
+CARDS.splice(5, 0, { sku: 'MO02-B2B411-QTY5-R5R3', store: 'WSP', title: L['MO02-B2B411-QTY5-R5R3'].title, price: L['MO02-B2B411-QTY5-R5R3'].price, photos: L['MO02-B2B411-QTY5-R5R3'].photos,
+  kind: 'blank', rows: [{ field: 'Connectivity', choices: ['USB-C', 'Thunderbolt 4', 'Dell Docking Port'], src: 'other Dell D6000 listings' }], confirmed: [] });
+// GTA IV (LEE): REAL — the description has no Functionality condition section.
+// Its What's Included finding is MADE UP to show the layout: the photo test
+// never asked about what's included (that question is not written yet).
+CARDS.push({ sku: 'MO01-4127B2-F1R1', store: 'LEE', title: L['MO01-4127B2-F1R1'].title, price: L['MO01-4127B2-F1R1'].price, photos: L['MO01-4127B2-F1R1'].photos,
+  kind: 'mixed', confirmed: [],
+  cond: [{ field: 'Functionality Condition' }],
+  items: [{ name: 'Manual', move: 'off', photo: 3, seen: 'the open case shows the disc only — no manual', fake: true },
+          { name: 'Map Insert', move: 'on', photo: 3, seen: 'a fold-out map is in the case beside the disc', fake: true }],
+  rows: [] });
+
+var sel = 0, view = 'store', saved = {}, skip = {};
+
+function photosStrip(c) {
+  return '<div class="lr-strip">' + c.photos.map(function (p, i) {
+    return '<a class="lr-ph" href="' + esc(p.url) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + esc(p.thumb) + '" alt="Photo ' + (i + 1) + '"><span class="lr-n">' + (i + 1) + '</span></a>';
+  }).join('') + '</div>';
+}
+function proof(c, r) {
+  var p = c.photos[r.photo - 1];
+  return '<div class="dtk-proof"><button type="button" onclick="window.open(\'' + esc(p.url) + '\')" aria-label="Open photo ' + r.photo + '"><img src="' + esc(p.thumb) + '" alt=""><span class="dtk-pn">' + r.photo + '</span></button>'
+    + '<span><b>Photo ' + r.photo + '</b> — ' + esc(r.seen) + '</span></div>';
+}
+function rowPhoto(c, r, i) {
+  var key = c.sku + i, off = skip[key];
+  var wh = places(r.where).map(function (w) { return '<span>' + esc(w) + '</span>'; }).join('');
+  return '<div class="dtk-row' + (off ? ' dtk-row-skip' : '') + '">'
+    + '<div class="dtk-f">' + esc(r.field)
+    + '<label class="dtk-keep"><input type="checkbox" ' + (off ? '' : 'checked') + ' onchange="pvSkip(\'' + key + '\', !this.checked)"> Change It</label></div>'
+    + '<div class="dtk-cols">'
+    + '<div><span class="dtk-k">Listing Says</span><span class="dtk-was-v">' + esc(r.was) + '</span>'
+    + (r.alsoWas ? '<span class="dtk-was-v" style="display:block;margin-top:3px">' + esc(r.alsoWas) + '</span>' : '')
+    + '<div class="dtk-where">' + wh + '</div></div>'
+    + '<div class="dtk-arrow">→</div>'
+    + '<div class="dtk-now"><span class="dtk-k">Change It To</span><input value="' + esc(r.now) + '" ' + (off ? 'disabled' : '') + ' aria-label="New value for ' + esc(r.field) + '">'
+    + '<span class="dtk-src' + (off ? ' dtk-src-none' : '') + '">' + (off ? 'Not changing it — when you save, you’ll be asked why it’s right as it is' : 'From the photo — change it if that is wrong') + '</span></div>'
+    + '</div>' + proof(c, r) + '</div>';
+}
+function rowSelf(c, r, i) {
+  var key = 'pick' + c.sku + i, cur = saved[key] == null ? -1 : saved[key];
+  return '<div class="dtk-row"><div class="dtk-f">' + esc(r.field) + '</div>'
+    + '<span class="dtk-k">Which One Is On The Item?</span><div class="dtk-picks">'
+    + r.picks.map(function (p, k) {
+      return '<label class="dtk-pick' + (cur === k ? ' on' : '') + '"><input type="radio" name="' + key + '" ' + (cur === k ? 'checked' : '') + ' onchange="pvPick(\'' + key + '\',' + k + ')"> ' + esc(p[1]) + '<small>' + esc(p[0]) + '</small></label>';
+    }).join('')
+    + '<label class="dtk-pick' + (cur === 9 ? ' on' : '') + '"><input type="radio" name="' + key + '" ' + (cur === 9 ? 'checked' : '') + ' onchange="pvPick(\'' + key + '\',9)"> None Of These — <input style="border:0;border-bottom:1.5px solid #cbd5e1;font-size:14px;padding:2px 4px;width:140px" placeholder="Type It"></label>'
+    + '</div><span class="dtk-src dtk-src-none">The photos don’t show it — read it off the item. Whatever you pick goes everywhere the listing says it.</span></div>';
+}
+function rowBlank(c, r) {
+  var ctl, src;
+  if (r.sug) {
+    ctl = '<input value="' + esc(r.sug) + '" aria-label="Value for ' + esc(r.field) + '">';
+    src = '<span class="dtk-src">Suggested from ' + esc(r.src) + ' — change it if that is wrong</span>';
+  } else if (r.choices) {
+    ctl = '<select aria-label="Value for ' + esc(r.field) + '"><option value="">Choose…</option>'
+      + r.choices.map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '<option value="__type">Something Else — Type It</option></select>';
+    src = '<span class="dtk-src">Choices from ' + esc(r.src) + '</span>';
+  } else {
+    ctl = '<input class="dtk-blank" placeholder="Type It From The Item" aria-label="Value for ' + esc(r.field) + '">';
+    src = '<span class="dtk-src dtk-src-none">Nothing to suggest — the photos don’t show it and no other listing has it. It’s usually on the back or bottom label. If the item has none, type N/A.</span>';
+  }
+  return '<div class="dtk-row"><div class="dtk-f">' + esc(r.field) + '<span class="dtk-miss">Empty</span></div>'
+    + '<div class="dtk-cols"><div><span class="dtk-k">Listing Says</span><span style="font-size:14px;color:#a16207;font-weight:700">Empty</span><div class="dtk-where"><span>Spec Table</span></div></div>'
+    + '<div class="dtk-arrow">→</div>'
+    + '<div class="dtk-now"><span class="dtk-k">Fill It In</span>' + ctl + src + '</div></div></div>';
+}
+
+function fixBox(c, ro) {
+  var head, say, body, go;
+  if (c.kind === 'photo') {
+    if (!c.rows.length) return '';
+    head = c.rows.length === 1 ? '1 Detail Doesn’t Match The Photos' : c.rows.length + ' Details Don’t Match The Photos';
+    say = '<p class="lr-say">The photos show what’s really in the box. Check each one and save — we make the change everywhere the listing says it, the same way Use This Title does. Nothing to edit in Shopify.</p>';
+    body = '<div class="dtk-rows">' + c.rows.map(function (r, i) { return rowPhoto(c, r, i); }).join('') + '</div>';
+    var nt = titleNow(c);
+    if (nt !== c.title) body += '<div class="dtk-title"><span class="dtk-k">The Title Changes Too</span><div class="lr-diff"><span class="lr-old">' + esc(c.title) + '</span><span class="lr-new">' + esc(nt) + '</span></div></div>';
+    go = 'Save These Changes';
+  } else if (c.kind === 'self') {
+    head = 'The Listing Says Two Different Things';
+    say = '<p class="lr-say">The title, the spec table and the hidden fields don’t agree, and the photos don’t settle it.</p>';
+    body = '<div class="dtk-rows">' + c.rows.map(function (r, i) { return rowSelf(c, r, i); }).join('') + '</div>';
+    go = 'Save';
+  } else if (c.kind === 'mixed') {
+    // One box per listing however many kinds of finding it has: each kind is a
+    // section with its own small heading, and one Save writes them all.
+    head = 'Missing And Wrong Details';
+    say = '<p class="lr-say">Fill in what’s missing and check what the photos show, then save — we write it all into the listing for you.</p>';
+    body = '<span class="dtk-sec">Missing From The Description</span><div class="dtk-rows">' + c.cond.map(function (r) {
+      return '<div class="dtk-row"><div class="dtk-f">' + esc(r.field) + '<span class="dtk-miss">Missing</span></div>'
+        + '<textarea class="dtk-ta" rows="3" placeholder="What you tested and how it went — e.g. Tested on an Xbox 360: the game loads, saves and plays with no skips."></textarea>'
+        + '<span class="dtk-src dtk-src-none">Required. It goes into the listing under “' + esc(r.field) + '”, the way the other listings show it.</span></div>';
+    }).join('') + '</div>'
+      + '<span class="dtk-sec">What’s Included</span><div class="dtk-rows">' + c.items.map(function (it, i) {
+        var key = c.sku + 'it' + i, off = skip[key], p = c.photos[it.photo - 1];
+        return '<div class="dtk-row' + (off ? ' dtk-row-skip' : '') + '">'
+          + (it.fake ? '<span class="dtk-fake">Made-up example — shows the layout only</span>' : '')
+          + '<div class="dtk-f">' + esc(it.name)
+          + '<label class="dtk-keep"><input type="checkbox" ' + (off ? '' : 'checked') + ' onchange="pvSkip(\'' + key + '\', !this.checked)"> Change It</label></div>'
+          + '<div class="dtk-cols"><div><span class="dtk-k">Listing Says</span><span style="font-size:14px">' + (it.move === 'off' ? 'Included' : 'Not Included') + '</span><div class="dtk-where"><span>Items Included</span><span>Hidden Fields</span></div></div>'
+          + '<div class="dtk-arrow">→</div>'
+          + '<div class="dtk-now"><span class="dtk-k">Change It To</span><span class="dtk-move">' + (it.move === 'off' ? 'Not Included' : 'Included') + '</span>'
+          + '<span class="dtk-src' + (off ? ' dtk-src-none' : '') + '">' + (off ? 'Not changing it — when you save, you’ll be asked why it’s right as it is' : (it.move === 'off' ? 'Takes it off Items Included, adds it to Not Included' : 'Adds it to Items Included, takes it off Not Included')) + '</span></div></div>'
+          + '<div class="dtk-proof"><button type="button" onclick="window.open(\'' + esc(p.url) + '\')"><img src="' + esc(p.thumb) + '" alt=""><span class="dtk-pn">' + it.photo + '</span></button><span><b>Photo ' + it.photo + '</b> — ' + esc(it.seen) + '</span></div></div>';
+      }).join('') + '</div>';
+    go = 'Save These Changes';
+  } else {
+    head = 'A Spec Row Is Empty';
+    say = '<p class="lr-say">PayMore’s listing tool made this row but nothing was typed in it. Check the suggestion and save — we fill it in on the listing for you.</p>';
+    body = '<div class="dtk-rows">' + c.rows.map(function (r, i) { return rowBlank(c, r, i); }).join('') + '</div>';
+    go = 'Save';
+  }
+  var acts = ro ? '' : '<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" onclick="pvSave(\'' + c.sku + '\')">' + go + '</button>'
+    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="alert(\'Not Wrong… asks why, the same as the title and photo boxes. The note comes to Listing Health Notes.\')">Not Wrong…</button></div>';
+  // No "Checked And Right" here (Ethan, 2026-11-30): the store only needs what
+  // to fix. That list is the DM's audit and lives in Full Listing Review.
+  var done = saved[c.sku] ? '<div class="pv-saved"><b>Preview only — nothing was saved.</b> In the app this would:<ul>' + saved[c.sku] + '</ul>Then it comes off the list, and the next listing opens.</div>' : '';
+  var who = '<span class="lr-from-who">For the manager and ASM. Not sent to the person who listed it.</span>';
+  return '<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-de">Details</span><b>' + head + '</b></div>' + who + say + body + acts + done + '</div>';
+}
+
+function storeView() {
+  var rows = CARDS.map(function (c, i) {
+    return '<button type="button" class="lr-row' + (i === sel ? ' lr-row-on' : '') + '" onclick="pvPick2(' + i + ')">'
+      + '<span class="lr-thumb"><img src="' + esc(c.photos[0].thumb) + '" alt="" loading="lazy"></span>'
+      + '<span class="lr-row-mid"><span class="lr-row-t">' + esc(c.title) + '</span><span class="lr-chips"><span class="lr-chip lr-c-de">Details</span>'
+      + (c.newTitle ? '<span class="lr-chip lr-c-ti">Title</span>' : '') + '</span></span>'
+      + '<span class="lr-row-p">' + money(c.price) + '</span></button>';
+  }).join('');
+  var c = CARDS[sel];
+  var filters = [['All', 12], ['Photos', 2], ['Title', 2], ['Details', 8], ['Category', 0]].map(function (f, k) {
+    return '<button type="button" class="lr-filter' + (k === 3 ? ' lr-filter-on' : '') + '">' + f[0] + ' ' + f[1] + '</button>';
+  }).join('');
+  return '<div class="lr-split"><section class="lr-list"><div class="lr-list-h"><div class="lr-list-title"><h2>To Fix</h2><span class="lr-count">12</span><span class="lr-sort">Sorted By Price, Highest First</span></div>'
+    + '<div class="lr-filters">' + filters + '</div></div><div class="lr-rows">' + rows + '</div></section>'
+    + '<section class="lr-detail"><div class="lr-detail-in">'
+    + '<div class="lr-head"><div class="lr-head-t"><h3>' + esc(c.title) + '</h3><span class="lr-meta">' + esc(c.sku) + ' · ' + esc(c.store) + '</span></div>'
+    + '<div class="lr-head-r"><span class="lr-price">' + money(c.price) + '</span></div></div>'
+    + photosStrip(c) + '<div class="lr-fixes">' + fixBox(c) + '</div></div></section></div>';
+}
+
+// The title as it would read with only the ticked changes in it.
+function titleNow(c) {
+  var t = c.title;
+  c.rows.forEach(function (r, i) { if (!skip[c.sku + i] && (r.where || []).indexOf('title') >= 0) t = t.split(r.was).join(r.now); });
+  return t.replace(/\b1 TB\b/, '1TB');
+}
+
+// ---- DM: Full Listing Review ----
+// One listing at a time, the way the review itself works. The Details box
+// answers one question for the DM: "did the photo check find anything, and is
+// it right?" — so it says that in a sentence, then shows the same
+// Listing Says / Photos Show pairs the store sees, then what it checked.
+var dmSel = 0;
+function dmView() {
+  var c = dmSel === 0 ? CARDS[0] : cardFor('MO04-1648C-E10');
+  var caught = c.rows.length > 0;
+  var tabs = '<div class="lr-filters" style="grid-template-columns:repeat(2,minmax(0,1fr));max-width:460px;margin-bottom:14px">'
+    + '<button type="button" class="lr-filter' + (dmSel === 0 ? ' lr-filter-on' : '') + '" onclick="dmPick(0)">Example: It Found Problems</button>'
+    + '<button type="button" class="lr-filter' + (dmSel === 1 ? ' lr-filter-on' : '') + '" onclick="dmPick(1)">Example: It Found Nothing</button></div>';
+  var verdict = caught
+    ? '<div class="dtk-verdict dtk-verdict-bad"><b>' + c.rows.length + ' details don’t match the photos.</b> Already sent to the manager and ASM to fix — you don’t need to send it back for these.</div>'
+    : '<div class="dtk-verdict dtk-verdict-ok"><b>Nothing wrong.</b> Every detail it could read in the photos matches the listing.</div>';
+  var table = caught ? '<table class="dtk-tbl"><thead><tr><th>Detail</th><th>Listing Says</th><th>Photos Show</th><th>Proof</th></tr></thead><tbody>'
+    + c.rows.map(function (r) {
+      var p = c.photos[r.photo - 1];
+      return '<tr><td><b>' + esc(r.field) + '</b></td><td><s>' + esc(r.was) + '</s><div class="dtk-where">' + places(r.where).map(function (w) { return '<span>' + esc(w) + '</span>'; }).join('') + '</div></td>'
+        + '<td class="dtk-good">' + esc(r.now) + '</td>'
+        + '<td><div class="dtk-proof" style="margin:0;padding:0;border:0"><button type="button" onclick="window.open(\'' + esc(p.url) + '\')"><img src="' + esc(p.thumb) + '" alt=""><span class="dtk-pn">' + r.photo + '</span></button><span>' + esc(r.seen) + '</span></div></td></tr>';
+    }).join('') + '</tbody></table>' : '';
+  // A detail already in the wrong list is left out here, even when one place
+  // (the spec table) had it right — "Processor: right" under "Processor: wrong"
+  // reads as a contradiction.
+  var wrongF = c.rows.map(function (r) { return r.field.toLowerCase(); });
+  var conf = c.confirmed.filter(function (k) { return wrongF.indexOf(k.field.toLowerCase()) < 0; });
+  var checked = conf.length ? '<div class="dtk-checked"><span class="dtk-k">' + (caught ? 'Also Checked — These Match' : 'What It Checked In The Photos') + '</span><ul>'
+    + conf.map(function (k) { return '<li><b>' + esc(k.field) + '</b> — photo ' + k.photo + ': ' + esc(k.seen) + '</li>'; }).join('') + '</ul></div>' : '';
+  var flag = '<div class="dtk-dm-foot"><button type="button" class="lr-flag" onclick="alert(\'Flag works like your other parts: say what it got wrong. If it missed something, that counts as a checker miss; if it called something wrong that was right, that comes back as a rule to fix.\')">Flag</button>'
+    + '<span class="lr-dim">' + (caught ? 'Flag it if one of these is wrong, or it missed something.' : 'Flag it if you can see a detail it missed.') + '</span></div>';
+  return tabs
+    + '<div class="lr-head"><div class="lr-head-t"><h3>' + esc(c.title) + '</h3><span class="lr-meta">' + esc(c.sku) + '</span></div><div class="lr-head-r"><span class="lr-price">' + money(c.price) + '</span></div></div>'
+    + photosStrip(c)
+    + '<div class="lr-part" style="margin-top:12px"><span class="lr-part-h">Details — Checked Against The Photos</span>'
+    + '<div class="lr-part-v">' + verdict + table + checked + flag + '</div></div>'
+    + '<div class="lr-dim" style="margin-top:10px;font-size:12px">Sits in your Full Listing Review under Photos, above Title and Price — the rest of the review is unchanged.</div>';
+}
+function dmPick(i) { dmSel = i; draw(); }
+
+// ---- the Not Wrong question, the app's own lt-ask box ----
+var ASK_X = '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>';
+function ask(o) {
+  return new Promise(function (resolve) {
+    var el = document.createElement('div'); el.className = 'lt-ask-ov open';
+    el.innerHTML = '<div class="lt-ask-card" role="dialog" aria-modal="true"><div class="lt-ask-head"><span class="lt-ask-ico lta-warn"><svg viewBox="0 0 24 24">' + ASK_X + '</svg></span>'
+      + '<div class="lt-ask-titles"><span class="lt-ask-eyebrow">Not Wrong</span><span class="lt-ask-title">' + esc(o.title) + '</span></div>'
+      + '<button type="button" class="lt-ask-close" aria-label="Close">&times;</button></div>'
+      + '<div class="lt-ask-body">' + o.body + '<div class="lt-ask-note"><label for="pvAskNote">Why Is It Right?</label>'
+      + '<input id="pvAskNote" class="lt-ask-input" type="text" maxlength="300" autocomplete="off" placeholder="' + esc(o.placeholder) + '">'
+      + '<span class="lt-ask-hint">Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.</span></div></div>'
+      + '<div class="lt-ask-acts"><button type="button" class="lt-ask-cancel">Cancel</button><button type="button" class="lt-ask-go lta-warn" disabled>Not Wrong</button></div></div>';
+    document.body.appendChild(el);
+    var box = el.querySelector('#pvAskNote'), go = el.querySelector('.lt-ask-go');
+    function done(v) { el.remove(); resolve(v); }
+    box.addEventListener('input', function () { go.disabled = !box.value.trim(); });
+    go.onclick = function () { if (box.value.trim()) done(box.value.trim()); };
+    el.querySelector('.lt-ask-cancel').onclick = function () { done(null); };
+    el.querySelector('.lt-ask-close').onclick = function () { done(null); };
+    setTimeout(function () { box.focus(); }, 30);
+  });
+}
+
+function draw() { document.getElementById('pvBody').innerHTML = storeView(); }
+function pvView(v) { draw(); }
+function pvPick2(i) { sel = i; draw(); }
+function pvSkip(k, off) { skip[k] = off; draw(); }
+function pvPick(k, v) { saved[k] = v; draw(); }
+async function pvSave(sku) {
+  var c = CARDS.filter(function (x) { return x.sku === sku; })[0], lines = [];
+  var box = document.querySelector('.lr-fixes');
+  if (c.kind === 'photo') {
+    var ins = box.querySelectorAll('.dtk-now input'), vals = [].map.call(ins, function (x) { return x.value; });
+    // AN UNTICKED ROW IS A "NOT WRONG" FOR THAT DETAIL (Ethan, 2026-11-30):
+    // asked one at a time, with a required note, exactly like the title and
+    // photo boxes' Not Wrong. Cancel on any of them saves nothing.
+    var notes = [];
+    for (var i = 0; i < c.rows.length; i++) {
+      if (!skip[sku + i]) continue;
+      var r = c.rows[i];
+      var note = await ask({ title: 'Is ' + r.field + ' Right As It Is?', placeholder: 'e.g. the photo shows a different unit',
+        body: '<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Listing Says</span><span class="lt-cur">' + esc(r.was) + '</span></div>'
+          + '<div class="lt-now" style="margin-top:6px"><span class="lt-lab">The Photo Check Said</span><span class="lt-cur">' + esc(r.now) + ' (photo ' + r.photo + ')</span></div></div>' });
+      if (note === null) return;
+      notes.push('<li><b>Not Wrong — ' + esc(r.field) + '</b>: “' + esc(note) + '” → Listing Health Notes. ' + esc(r.field) + ' stays as it is.</li>');
+    }
+    c.rows.forEach(function (r, i) { if (skip[sku + i]) return; lines.push('<li>Save <b>' + esc(r.field) + '</b> = “' + esc(vals[i]) + '” in ' + places(r.where).join(', ') + '</li>'); });
+    var nt = titleNow(c);
+    if (nt !== c.title) lines.push('<li>Save <b>Title</b> = “' + esc(nt) + '”</li>');
+    lines = lines.concat(notes);
+  } else if (c.kind === 'mixed') {
+    var ta = box.querySelector('.dtk-ta').value.trim();
+    if (!ta) { lines.push('<li>Nothing — the Functionality Condition is required (the button stays grey until it’s written).</li>'); saved[sku] = lines.join(''); draw(); return; }
+    var itNotes = [];
+    for (var j = 0; j < c.items.length; j++) {
+      var it = c.items[j];
+      if (!skip[sku + 'it' + j]) { lines.push('<li>' + (it.move === 'off' ? 'Take <b>' + esc(it.name) + '</b> off Items Included and add it to Not Included' : 'Add <b>' + esc(it.name) + '</b> to Items Included and take it off Not Included') + ' (the description’s list and its fields)</li>'); continue; }
+      var nn = await ask({ title: it.move === 'off' ? 'Is ' + it.name + ' Included After All?' : 'Is ' + it.name + ' Really Not Included?', placeholder: 'e.g. the manual is in the case, photo 3 just doesn’t show it',
+        body: '<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">The Photo Check Said</span><span class="lt-cur">' + esc(it.seen) + ' (photo ' + it.photo + ')</span></div></div>' });
+      if (nn === null) return;
+      itNotes.push('<li><b>Not Wrong — ' + esc(it.name) + '</b>: “' + esc(nn) + '” → Listing Health Notes. ' + (it.move === 'off' ? 'It stays on Items Included.' : 'It stays off Items Included.') + '</li>');
+    }
+    lines.unshift('<li>Write the <b>Functionality Condition</b> into the description (and its field): “' + esc(ta) + '”</li>');
+    lines = lines.concat(itNotes);
+  } else if (c.kind === 'self') {
+    var k = saved['pick' + sku + '0'];
+    lines.push(k == null ? '<li>Nothing — pick one first (the button stays grey until you do).</li>' : '<li><b>MPN</b> = the one you picked, in the Title, Spec Table and Hidden Fields</li>');
+  } else {
+    var el = box.querySelector('.dtk-now input, .dtk-now select'), v = el ? el.value : '';
+    lines.push(v && v !== '__type' ? '<li>Fill <b>' + esc(c.rows[0].field) + '</b> = “' + esc(v) + '” in the Spec Table and its hidden field</li>' : '<li>Nothing — fill it in first (the button stays grey until you do).</li>');
+  }
+  saved[sku] = lines.join('');
+  draw();
+}
+draw();
+</script>
+</body>
+</html>

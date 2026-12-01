@@ -303,7 +303,14 @@ async function pqStates(store: string, ids: string[]) {
 // to know how many listing reviews are ready for me at a given time"). The same
 // list fullList shows with no search — the newest day's ten plus older picks not
 // reviewed — counting only the ones not reviewed yet.
+// ⚠️ PAUSED (Ethan, 2026-11-30: "The DM full review section can be cleared and
+// grayed out for now because these most recent additions to the listing review
+// stuff should help automate a lot of my manual reviews"). No daily ten is
+// picked and nothing counts as ready; the picks and reviews already made stay
+// in their tables. FULL_REVIEW_ON=1 brings it back.
+const FULL_PAUSED = () => Deno.env.get("FULL_REVIEW_ON") !== "1";
 async function fullReady(stores: string[], test = false) {
+  if (FULL_PAUSED()) return Object.fromEntries(stores.map(s => [s, { ready: 0, missed: 0, passed: 0 }]));
   const since = ctDay(new Date(Date.now() - 14 * 86400000));
   const picks = await rows(`listing_full_picks?store_code=in.(${stores.join(",")})&day=gte.${since}&select=store_code,day,product_id&limit=2000`);
   const done = new Set<string>();
@@ -434,7 +441,7 @@ const loadListerIx = async () => listerIndex(await rows("users?select=name,role,
 // Everything open against a store's listings, from the three tools, keyed by
 // product id. One read per source per store.
 
-type Line = { kind: "photos" | "title" | "label" | "category" | "ethan"; [k: string]: unknown };
+type Line = { kind: "photos" | "title" | "label" | "category" | "ethan" | "details" | "relist"; [k: string]: unknown };
 
 async function photoLines(store: string): Promise<Map<string, any>> {
   const pq = await rows(`picture_quality_reviews?store_code=eq.${store}&status=eq.open`
@@ -464,11 +471,28 @@ async function categoryLines(store: string): Promise<Map<string, any>> {
   return out;
 }
 
+// THE DETAILS CHECK (listing-details, 0218): wrong / blank spec values, What's
+// Included and the condition sections, or a re-list into the right collection.
+// Its own card with its own Save and Not Wrong — deciding it never touches the
+// Photos, Title or Category card on the same listing.
+// ⚠️ TEST ROWS (Ethan's examples before launch) show only to the DM / CEO and
+// to test accounts, never to the store's real manager and ASM.
+async function detailLines(store: string, scope: Scope): Promise<Map<string, any>> {
+  const showTest = scope.corp || scope.test;
+  // A TEST RUN that found nothing still shows (to the DM only), so every listing
+  // in the run can be found and judged (Ethan, 2026-11-30: "mark them so I know
+  // which ones got graded").
+  const d = await rows(`listing_details?store_code=eq.${store}${showTest
+      ? "&or=(status.in.(open,waiting,fixed),and(test.is.true,status.eq.clean))" : "&status=in.(open,waiting,fixed)&test=is.false"}`
+    + `&select=product_id,sku,title,price,kind,status,findings,decisions,test,checked_at,decided_by,decided_at&limit=1000`).catch(() => []);
+  return new Map(d.map((r: any) => [r.product_id, r]));
+}
+
 // A title row whose name finding came from the LABEL CHECK (listing-titles,
 // source "label") is a label catch: same approve, its own word on the card.
 const isLabel = (t: any) => (t?.findings || []).some((f: any) => f?.source === "label" || f?.photo?.source === "label");
 
-function linesFor(pid: string, pq: any, lt: any, cat: any, card: any): Line[] {
+function linesFor(pid: string, pq: any, lt: any, cat: any, card: any, dt: any = null): Line[] {
   const out: Line[] = [];
   if (pq) out.push({ kind: "photos", verdict: pq.verdict, findings: pq.findings || [], reorder: pq.reorder || null,
                      deletion: pq.deletion || null, sheet: pq.sheet_name || null, sheetSlug: pq.sheet_slug || null,
@@ -480,6 +504,12 @@ function linesFor(pid: string, pq: any, lt: any, cat: any, card: any): Line[] {
                      suggested: lt.suggested_title, findings: lt.findings || [], ebayTitle: lt.ebay_title || null });
   if (cat) out.push({ kind: "category", ...cat });
   if (card?.ticks && card.status !== "done") out.push({ kind: "ethan", ticks: card.ticks });
+  // A Details card being rechecked (0219: a manual fix waiting for its re-grade)
+  // rides along as a line too, so a listing with other open boxes still shows it.
+  if (dt) out.push(dt.kind === "relist"
+    ? { kind: "relist", relist: dt.findings?.relist || null, waiting: dt.status === "waiting", test: !!dt.test }
+    : { kind: "details", findings: dt.findings || {}, test: !!dt.test, recheck: dt.status === "fixed", clean: dt.status === "clean",
+        returned: dt.decisions?.returned || null, fixedBy: dt.decided_by || null, fixedAt: dt.decided_at || null });
   return out;
 }
 
@@ -487,34 +517,40 @@ function linesFor(pid: string, pq: any, lt: any, cat: any, card: any): Line[] {
 
 async function queueView(scope: Scope, asked: string) {
   const store = scope.stores.includes(asked) ? asked : scope.stores[0];
-  const [pq, lt, cat, cardsRaw, noPhotos] = await Promise.all([
+  const [pq, lt, cat, cardsRaw, noPhotos, dt] = await Promise.all([
     photoLines(store), titleLines(store), categoryLines(store),
     rows(`${CARDS(scope.test)}?store_code=eq.${store}&status=neq.done&select=*`),
     rows(`listing_no_photos?store_code=eq.${store}&select=product_id,sku,title,price,product_handle,product_created_at&order=product_created_at.desc&limit=200`).catch(() => []),
+    detailLines(store, scope),
   ]);
   const cards = new Map<string, any>(cardsRaw.filter((c: any) => !fullHidden(scope, c)).map((c: any) => [c.product_id, c]));
-  const ids = [...new Set([...pq.keys(), ...lt.keys(), ...cat.keys(), ...cards.keys()])];
+  const ids = [...new Set([...pq.keys(), ...lt.keys(), ...cat.keys(), ...cards.keys(), ...dt.keys()])];
   const shop = await minis(store, ids).catch(() => new Map<string, Mini>());
   const ix = await loadListerIx();
   const open: any[] = [], waiting: any[] = [];
   for (const pid of ids) {
     const card = cards.get(pid) || null;
-    const lines = linesFor(pid, pq.get(pid), lt.get(pid), cat.get(pid), card);
+    const lines = linesFor(pid, pq.get(pid), lt.get(pid), cat.get(pid), card, dt.get(pid));
     const m = shop.get(pid);
-    const waitingNow = card && ["fixed", "regrading", "confirm"].includes(card.status);
+    // Being Rechecked: a card the store marked fixed, OR a listing whose only
+    // line is a Details card waiting for its re-grade (0219).
+    const dtOnlyRecheck = lines.length > 0 && lines.every((l: any) => l.kind === "details" && l.recheck);
+    const waitingNow = (card && ["fixed", "regrading", "confirm"].includes(card.status)) || dtOnlyRecheck;
     // A card nothing is wrong with and nobody is waiting on is not a card.
     if (!lines.length && !waitingNow) continue;
     const lister = m ? listerFrom(m.tags, ix, store) : null;
     const c = {
       productId: pid,
-      sku: m?.sku || pq.get(pid)?.sku || lt.get(pid)?.sku || cat.get(pid)?.sku || card?.sku || "",
-      title: m?.title || pq.get(pid)?.title || lt.get(pid)?.current_title || cat.get(pid)?.title || card?.title || "",
-      price: m?.price ?? lt.get(pid)?.price ?? card?.price ?? null,
+      sku: m?.sku || pq.get(pid)?.sku || lt.get(pid)?.sku || cat.get(pid)?.sku || card?.sku || dt.get(pid)?.sku || "",
+      title: m?.title || pq.get(pid)?.title || lt.get(pid)?.current_title || cat.get(pid)?.title || card?.title || dt.get(pid)?.title || "",
+      price: m?.price ?? lt.get(pid)?.price ?? card?.price ?? dt.get(pid)?.price ?? null,
       handle: m?.handle || "", createdAt: m?.createdAt || null,
       lister: lister?.name || (m ? rawListerTag(m.tags) : null) || lt.get(pid)?.lister_tag || card?.lister_tag || null,
       photos: m?.photos || [],
       lines,
-      card: card ? { status: card.status, round: card.round, returnedKind: card.returned_kind, returnedNote: card.returned_note,
+      card: !card && dtOnlyRecheck ? { status: "fixed", round: 1, returnedKind: null, returnedNote: null, returnedBy: null, returnedAt: null,
+                     fixedBy: dt.get(pid)?.decided_by || null, fixedAt: dt.get(pid)?.decided_at || null, regrade: null, assignedTo: null, assigneeSeenAt: null }
+          : card ? { status: card.status, round: card.round, returnedKind: card.returned_kind, returnedNote: card.returned_note,
                      returnedBy: card.returned_by, returnedAt: card.returned_at, fixedBy: card.fixed_by, fixedAt: card.fixed_at,
                      regrade: card.regrade, assignedTo: card.assigned_to || null, assigneeSeenAt: card.assignee_seen_at || null } : null,
     };
@@ -560,11 +596,12 @@ async function queueView(scope: Scope, asked: string) {
 async function countsView(scope: Scope) {
   const counts: Record<string, number> = {};
   await Promise.all(scope.stores.map(async st => {
-    const [pq, lt, cat, cardsAll] = await Promise.all([photoLines(st), titleLines(st), categoryLines(st),
-      rows(`${CARDS(scope.test)}?store_code=eq.${st}&status=neq.done&select=product_id,status,ticks,returned_kind,assigned_to`)]);
+    const [pq, lt, cat, cardsAll, dt] = await Promise.all([photoLines(st), titleLines(st), categoryLines(st),
+      rows(`${CARDS(scope.test)}?store_code=eq.${st}&status=neq.done&select=product_id,status,ticks,returned_kind,assigned_to`),
+      detailLines(st, scope)]);
     const cards = cardsAll.filter((c: any) => !fullHidden(scope, c));
     const waiting = new Set(cards.filter((c: any) => c.status !== "open").map((c: any) => c.product_id));
-    const ids = new Set([...pq.keys(), ...lt.keys(), ...cat.keys(),
+    const ids = new Set([...pq.keys(), ...lt.keys(), ...cat.keys(), ...[...dt].filter(([, v]: any) => !["fixed", "clean"].includes(v.status)).map(([k]) => k),
       ...cards.filter((c: any) => c.status === "open" && c.ticks).map((c: any) => c.product_id)]);
     counts[st] = [...ids].filter(id => !waiting.has(id)).length;
   }));
@@ -1296,7 +1333,7 @@ async function daily(onlyStore?: string) {
     // daily ten below covers the same high-priced listings, and its verdict on a
     // photo-check pass is written to listing_spot_checks instead.)
     // 4. The Full Listing Review's ten, from yesterday's listings.
-    r.fullPicks = await pickFull(st, ctDay(new Date(Date.now() - 86400000)));
+    r.fullPicks = FULL_PAUSED() ? "paused" : await pickFull(st, ctDay(new Date(Date.now() - 86400000)));
     report[st] = r;
   }
   return report;

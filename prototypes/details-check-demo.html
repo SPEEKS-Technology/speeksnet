@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Details Check Demo</title>
+<link rel="stylesheet" href="../styles.css?v=demo">
+<style>
+  /* Clickable demo (prototypes/ is never linked from the app). Real listings,
+     their real photos, and findings from the 2026-11-30 photo tests, drawn with
+     the Fix Queue's own classes from styles.css plus the .dtk-* rules below
+     (the only new CSS the build adds). Nothing here calls Supabase or Shopify;
+     every button only changes this page. */
+  body { background:#f1f5f9; padding:20px 16px 40px; font-family:-apple-system,'Segoe UI',Roboto,sans-serif; display:block; }
+  .pv-wrap { width:100%; box-sizing:border-box; max-width:1400px; margin:0 auto; }
+  .pv-top { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; }
+  .pv-top h1 { font-size:18px; margin:0 10px 0 0; color:#0f172a; }
+  .pv-tabs { display:flex; gap:6px; flex-wrap:wrap; }
+  .pv-tabs button { font-weight:800; font-size:13px; padding:8px 14px; border-radius:8px; border:1.5px solid #cbd5e1; background:#fff; cursor:pointer; color:#334155; }
+  .pv-tabs button.on { background:#0f172a; color:#fff; border-color:#0f172a; }
+  .pv-store { font-size:13px; font-weight:700; color:#334155; display:flex; align-items:center; gap:6px; }
+  .pv-store select { font-size:13px; font-weight:700; padding:6px 8px; border-radius:8px; border:1.5px solid #cbd5e1; }
+  .pv-note { font-size:12px; color:#64748b; flex-basis:100%; }
+  .pv-reset { margin-left:auto; font-size:12px; font-weight:700; color:#64748b; background:none; border:0; text-decoration:underline; cursor:pointer; }
+  .pv-card { padding:18px !important; overflow:visible !important; box-sizing:border-box; width:100%; }
+
+  /* ---- NEW: the Details box (would move into styles.css) ---- */
+  .lr-c-de { background:#e7f6f3; color:#0f6b5c; }
+  .lr-c-rl { background:#fdf3e1; color:#8a5a00; }
+  .lr-filters.dtk-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .lr-filter[disabled] { opacity:.45; cursor:not-allowed; }
+  .dtk-sec { display:block; font-size:12px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#475569; margin:14px 0 0; }
+  .dtk-rows { display:flex; flex-direction:column; gap:10px; margin:8px 0 4px; }
+  .dtk-row { border:1px solid var(--cb-line, #e2e8f0); border-radius:12px; padding:10px 12px; background:#fff; }
+  .dtk-row-skip { background:#fafafa; }
+  .dtk-row-skip .dtk-now, .dtk-row-skip .dtk-was-v { opacity:.55; }
+  .dtk-row-err { border-color:#e5484d; box-shadow:0 0 0 2px #fde2e2; }
+  .dtk-f { display:flex; align-items:center; gap:8px; font-weight:800; font-size:14px; color:#0f172a; margin-bottom:8px; flex-wrap:wrap; }
+  .dtk-keep { margin-left:auto; font-weight:600; font-size:12px; color:#64748b; display:flex; align-items:center; gap:5px; cursor:pointer; }
+  .dtk-tag { font-size:11px; font-weight:800; padding:2px 8px; border-radius:999px; }
+  .dtk-tag-miss { background:#fdf3e1; color:#8a5a00; }
+  .dtk-tag-must { background:#fcecec; color:#b4352d; }
+  .dtk-cols { display:grid; grid-template-columns: minmax(0,1fr) 22px minmax(0,1fr); gap:8px; align-items:start; }
+  .dtk-k { display:block; font-size:11px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#64748b; margin-bottom:4px; }
+  .dtk-was-v { display:block; font-size:14px; color:#b4352d; text-decoration:line-through; text-decoration-thickness:1.5px; word-break:break-word; }
+  .dtk-empty { font-size:14px; color:#a16207; font-weight:700; }
+  .dtk-plain { font-size:14px; color:#0f172a; }
+  .dtk-where { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+  .dtk-where span { font-size:11px; font-weight:700; padding:2px 7px; border-radius:999px; background:#eef1f4; color:#475569; }
+  .dtk-arrow { align-self:center; text-align:center; color:#94a3b8; font-weight:900; padding-top:16px; }
+  .dtk-now input, .dtk-now select { width:100%; box-sizing:border-box; font-size:14px; font-weight:700; padding:8px 10px; border-radius:8px; border:1.5px solid #9fd8cc; background:#f6fcfa; color:#0f172a; font-family:inherit; }
+  .dtk-now input.dtk-blank, .dtk-now select.dtk-blank { border-color:#f2c48a; background:#fffaf2; }
+  .dtk-now input:focus, .dtk-now select:focus, .dtk-ta:focus { outline:none; border-color:#0f6b5c; }
+  .dtk-move { display:inline-block; font-size:14px; font-weight:800; color:#0f6b5c; padding:7px 0; }
+  .dtk-src { display:block; font-size:12px; color:#0f6b5c; margin-top:5px; }
+  .dtk-src-warn { color:#a16207; }
+  .dtk-src-bad { color:#b4352d; font-weight:700; }
+  .dtk-proof { display:flex; gap:10px; align-items:center; margin-top:10px; padding-top:10px; border-top:1px dashed #e2e8f0; }
+  .dtk-proof button { flex:0 0 auto; width:56px; height:56px; padding:0; border:1.5px solid #e2e8f0; border-radius:8px; overflow:hidden; background:#f8fafc; cursor:zoom-in; position:relative; }
+  .dtk-proof img { width:100%; height:100%; object-fit:cover; display:block; }
+  .dtk-pn { position:absolute; left:3px; top:3px; background:rgba(15,23,42,.8); color:#fff; font-size:10px; font-weight:800; border-radius:4px; padding:0 4px; }
+  .dtk-proof span { font-size:13px; color:#334155; line-height:1.35; }
+  .dtk-picks { display:flex; flex-direction:column; gap:6px; }
+  .dtk-pick { display:flex; gap:8px; align-items:center; font-size:14px; padding:7px 10px; border:1.5px solid #e2e8f0; border-radius:8px; cursor:pointer; }
+  .dtk-pick small { margin-left:auto; color:#64748b; font-size:11px; font-weight:700; }
+  .dtk-pick.on { border-color:#0f6b5c; background:#f6fcfa; }
+  .dtk-pick input[type=text] { border:0; border-bottom:1.5px solid #cbd5e1; font-size:14px; padding:2px 4px; width:150px; font-family:inherit; }
+  .dtk-ta { width:100%; box-sizing:border-box; font:inherit; font-size:14px; padding:8px 10px; border-radius:8px; border:1.5px solid #f2c48a; background:#fffaf2; resize:vertical; }
+  .dtk-auto { margin-top:12px; padding:8px 10px; border-radius:8px; background:#f6f8fa; font-size:12px; color:#475569; }
+  .dtk-auto b { color:#0f172a; }
+  .dtk-title { margin-top:12px; }
+  .dtk-err { font-size:13px; font-weight:700; color:#b4352d; margin:8px 0 0; }
+  .dtk-relist { display:grid; grid-template-columns: minmax(0,1fr) 22px minmax(0,1fr); gap:8px; align-items:center; margin:10px 0 4px; }
+  .dtk-coll { border:1px solid var(--cb-line, #e2e8f0); border-radius:10px; padding:10px 12px; font-size:14px; font-weight:800; color:#0f172a; }
+  .dtk-coll small { display:block; font-size:11px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#64748b; margin-bottom:3px; }
+  .dtk-coll-was { color:#b4352d; text-decoration:line-through; }
+  .dtk-coll-to { border-color:#9fd8cc; background:#f6fcfa; color:#0f6b5c; }
+  .dtk-done { border:1px solid #cfe9df; background:#f3fbf7; border-radius:12px; padding:12px 14px; }
+  .dtk-done h4 { margin:0 0 6px; font-size:15px; color:#14532d; }
+  .dtk-done ul { margin:6px 0 10px 18px; padding:0; font-size:13px; color:#1f3d2f; }
+  .dtk-done.dtk-done-nw { border-color:#f2d9a9; background:#fffaf0; }
+  .dtk-done.dtk-done-nw h4 { color:#8a5a00; }
+  .dtk-demo { display:inline-block; font-size:11px; font-weight:800; padding:2px 8px; border-radius:6px; background:#eef2ff; color:#3730a3; margin-left:6px; }
+  /* DM Today */
+  .dtk-tiles { display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap:12px; margin-top:12px; }
+  .dtk-tile { text-align:left; border:1px solid var(--cb-line, #e2e8f0); border-radius:14px; background:#fff; padding:14px; cursor:pointer; font-family:inherit; }
+  .dtk-tile:hover { border-color:#0f6b5c; box-shadow:0 2px 8px rgba(15,107,92,.12); }
+  .dtk-tile h3 { margin:0 0 8px; font-size:18px; color:#0f172a; }
+  .dtk-tile .dtk-tn { display:flex; justify-content:space-between; font-size:13px; color:#334155; padding:3px 0; }
+  .dtk-tile .dtk-tn b { font-size:15px; }
+  .dtk-back { font-size:13px; font-weight:800; color:#0f6b5c; background:none; border:0; cursor:pointer; padding:0; margin-bottom:10px; }
+  /* photo lightbox */
+  .dtk-lb { position:fixed; inset:0; background:rgba(15,23,42,.85); display:flex; align-items:center; justify-content:center; z-index:9999; cursor:zoom-out; padding:20px; }
+  .dtk-lb img { max-width:100%; max-height:100%; border-radius:8px; }
+  @media (max-width: 640px) { .dtk-cols, .dtk-relist { grid-template-columns: 1fr; } .dtk-arrow { display:none; } }
+</style>
+</head>
+<body>
+<div class="pv-wrap">
+  <div class="pv-top">
+    <h1>Details Check — Demo</h1>
+    <div class="pv-tabs">
+      <button type="button" id="tabMgr" class="on" onclick="pvView('mgr')">Manager / ASM</button>
+      <button type="button" id="tabDm" onclick="pvView('dm')">DM</button>
+    </div>
+    <label class="pv-store" id="pvStoreWrap">Signed in at
+      <select id="pvStore" onchange="pvStore(this.value)"></select></label>
+    <button type="button" class="pv-reset" onclick="pvReset()">Reset The Demo</button>
+    <span class="pv-note">A clickable demo: real listings and photos, findings from the photo tests. Every button works on this page only — nothing is saved to Shopify. Photos, Title and Category are the tools stores already have; they are greyed out here so only the new Details cards show.</span>
+  </div>
+  <div class="pv-card cb-panel ec-panel"><div id="pvBody"></div></div>
+</div>
+<script>
+var D = {"listings":{"MO03-2942A-R3R4":{"store":"MPL","price":"1319.99","title":"iBuyPower Custom PC Ryzen 3 3100 3.80GHz 8GB RAM 256GB SSD XFX Radeon RX 550","createdAt":"2026-10-13T18:32:32Z","tags":["AYanick","market"],"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376790708s8mua9j_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376790708s8mua9j_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375791829yink0i4_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375791829yink0i4_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375732136ci2f727_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375732136ci2f727_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375737348kb04jmo_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375737348kb04jmo_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933757171930ni6ghy_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933757171930ni6ghy_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375754149qd8iiwm_240x240.jpg?v=1793377444","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793375754149qd8iiwm_1200x1200.jpg?v=1793377444"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933757623978sysphe_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933757623978sysphe_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376624154pdun8iv_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376624154pdun8iv_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933766492163tzztbl_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/17933766492163tzztbl_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376758036l1d9cfa_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376758036l1d9cfa_1200x1200.jpg?v=1793377443"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376800156g9gjudj_240x240.jpg?v=1793377444","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376800156g9gjudj_1200x1200.jpg?v=1793377444"},{"thumb":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376853732f42pwd8_240x240.jpg?v=1793377443","url":"https://cdn.shopify.com/s/files/1/0959/8759/7632/files/1793376853732f42pwd8_1200x1200.jpg?v=1793377443"}]},"MO01-6261B2-CB1R1":{"store":"LEE","price":"14.99","title":"Nintendo GameCube Memory Card Black 251","createdAt":"2026-11-19T22:50:53Z","tags":["market","pickuponly","RProstak"],"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128623387dp24zeh_240x240.jpg?v=1795128655","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128623387dp24zeh_1200x1200.jpg?v=1795128655"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128628089pb9c026_240x240.jpg?v=1795128655","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128628089pb9c026_1200x1200.jpg?v=1795128655"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17951286361961uvka3e_240x240.jpg?v=1795128655","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17951286361961uvka3e_1200x1200.jpg?v=1795128655"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128640948orkrsz0_240x240.jpg?v=1795128655","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795128640948orkrsz0_1200x1200.jpg?v=1795128655"}]},"MO02-5585A-R2R2":{"store":"WSP","price":"429.99","title":"Sony Alpha A7 II 24.3MP Mirrorless Digital Camera","createdAt":"2026-11-30T20:24:48Z","tags":["WTolon"],"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796069764392_ylivkyp_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796069764392_ylivkyp_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070117370_lm61490_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070117370_lm61490_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070105687_pk8iotk_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070105687_pk8iotk_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070138613_e1mvrt5_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070138613_e1mvrt5_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070157037_4lyy0io_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070157037_4lyy0io_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070186243_2sdj971_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070186243_2sdj971_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070205274_7cb1bdy_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070205274_7cb1bdy_1200x1200.jpg?v=1796070291"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070226933_vtu69bc_240x240.jpg?v=1796070291","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1796070226933_vtu69bc_1200x1200.jpg?v=1796070291"}]},"MO04-2540A-R4R2":{"store":"BAL","price":"259.99","title":"Anker Prime Docking Station 140W Max TB5 Docking Station A2306 Multi-Colored","createdAt":"2026-11-05T17:35:47Z","qty":1,"online":true,"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899723434yrui4h1_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899723434yrui4h1_1200x1200.jpg?v=1793900150"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17938997324212qbhlup_240x240.jpg?v=1793900149","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17938997324212qbhlup_1200x1200.jpg?v=1793900149"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899749055z1nvxdg_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899749055z1nvxdg_1200x1200.jpg?v=1793900150"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899763613roglshd_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899763613roglshd_1200x1200.jpg?v=1793900150"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899780659dw31gxa_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899780659dw31gxa_1200x1200.jpg?v=1793900150"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899790672x6fbkow_240x240.jpg?v=1793900149","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899790672x6fbkow_1200x1200.jpg?v=1793900149"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899840564n77ja4c_240x240.jpg?v=1793900150","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1793899840564n77ja4c_1200x1200.jpg?v=1793900150"}]},"MO01-5900B-R3R3":{"store":"LEE","price":"38.99","title":"Gamesir T7 Controller GST7001","createdAt":"2026-10-28T16:13:44Z","qty":1,"online":true,"photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203904513bsdu8fa_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203904513bsdu8fa_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203924254qyrf53s_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203924254qyrf53s_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203935095rg37dx4_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203935095rg37dx4_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203956795ez5lvfp_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203956795ez5lvfp_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203974281t6hcowf_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203974281t6hcowf_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203986733me73ceu_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203986733me73ceu_1200x1200.jpg?v=1793204027"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203996484pnvn95x_240x240.jpg?v=1793204027","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1793203996484pnvn95x_1200x1200.jpg?v=1793204027"}]},"MO04-1648C-E10":{"store":"BAL","price":"21.99","title":"Razer DeathAdder Essential RZ01-0385 Wired Mouse White","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906629hy0e446_240x240.jpg?v=1784580662","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906629hy0e446_1200x1200.jpg?v=1784580662"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906630d9nkxzh_240x240.jpg?v=1784580663","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906630d9nkxzh_1200x1200.jpg?v=1784580663"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906764h776kwt_240x240.jpg?v=1784580663","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579906764h776kwt_1200x1200.jpg?v=1784580663"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/178457990787918xji8m_240x240.jpg?v=1784580663","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/178457990787918xji8m_1200x1200.jpg?v=1784580663"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579907543zchtk9w_240x240.jpg?v=1784580663","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579907543zchtk9w_1200x1200.jpg?v=1784580663"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579907546985nhc3_240x240.jpg?v=1784580662","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1784579907546985nhc3_1200x1200.jpg?v=1784580662"}]},"MO01-4127B2-F1R1":{"store":"LEE","price":"13.99","title":"Grand Theft Auto IV (Microsoft Xbox 360, 2008)","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1778185923268uk056l8_240x240.jpg?v=1778185935","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1778185923268uk056l8_1200x1200.jpg?v=1778185935"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17781859232698u5i6h3_240x240.jpg?v=1778185935","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17781859232698u5i6h3_1200x1200.jpg?v=1778185935"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1778185923267xzjtkzp_240x240.jpg?v=1778185935","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1778185923267xzjtkzp_1200x1200.jpg?v=1778185935"}]},"MO04-1405A-R5R3":{"store":"BAL","price":"35.99","title":"Linksys Dual-Wifi Band Router Dual Band WiFi 5 EA7450 Dual-Band Wireless AP","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222776358v86mnqd_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222776358v86mnqd_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222798256frn0m15_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222798256frn0m15_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222819645av6dlv2_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222819645av6dlv2_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222841637pygx74a_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222841637pygx74a_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222851533ou98rux_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222851533ou98rux_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222872643mhfs3k7_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222872643mhfs3k7_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222886489yjyksu4_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222886489yjyksu4_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222901160bbmklv3_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222901160bbmklv3_1200x1200.jpg?v=1786223034"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222918807aecx7da_240x240.jpg?v=1786223034","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1786222918807aecx7da_1200x1200.jpg?v=1786223034"}]},"MO02-B2B411-QTY5-R5R3":{"store":"WSP","price":"26.99","title":"Dell D6000 Laptop Docking Station Black","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/A4B972B2-03F0-42D9-80DE-2FDE95DC569A_240x240.jpg?v=1785086706","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/A4B972B2-03F0-42D9-80DE-2FDE95DC569A_1200x1200.jpg?v=1785086706"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/3C79A80B-DA97-4F99-A57D-1B47D0306EA0_240x240.jpg?v=1785086706","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/3C79A80B-DA97-4F99-A57D-1B47D0306EA0_1200x1200.jpg?v=1785086706"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/D6F0330D-98A3-42E6-B93D-C2682B53B690_240x240.jpg?v=1785086706","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/D6F0330D-98A3-42E6-B93D-C2682B53B690_1200x1200.jpg?v=1785086706"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/678340A6-F77B-4752-A6BE-21CC17BEF88E_240x240.jpg?v=1785086705","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/678340A6-F77B-4752-A6BE-21CC17BEF88E_1200x1200.jpg?v=1785086705"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/6A699EBC-6222-4A59-A186-EFA25C0E4583_240x240.jpg?v=1785086705","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/6A699EBC-6222-4A59-A186-EFA25C0E4583_1200x1200.jpg?v=1785086705"}]},"MO01-5369Z-E4":{"store":"LEE","price":"14.99","title":"Nintendo NES Max Turbo Controller NES-027 White","createdAt":"2026-10-19T19:20:47Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17924363977743pgxzfb_240x240.jpg?v=1792437650","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17924363977743pgxzfb_1200x1200.jpg?v=1792437650"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436403018bn8lo56_240x240.jpg?v=1792437650","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436403018bn8lo56_1200x1200.jpg?v=1792437650"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436406438qzsg4ig_240x240.jpg?v=1792437650","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436406438qzsg4ig_1200x1200.jpg?v=1792437650"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436410621pucy9dj_240x240.jpg?v=1792437650","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436410621pucy9dj_1200x1200.jpg?v=1792437650"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436417794zmapcv4_240x240.jpg?v=1792437651","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436417794zmapcv4_1200x1200.jpg?v=1792437651"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436421519qchkr0q_240x240.jpg?v=1792437650","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792436421519qchkr0q_1200x1200.jpg?v=1792437650"}]},"MO04-2040C-E3":{"store":"BAL","price":"47.99","title":"GPS Only Samsung Galaxy Watch5 Aluminum Smartwatch SM-R900","createdAt":"2026-08-27T16:09:50Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843159682ci4idsj_240x240.jpg?v=1787846993","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843159682ci4idsj_1200x1200.jpg?v=1787846993"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17878431626299tjiqa4_240x240.jpg?v=1787846993","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17878431626299tjiqa4_1200x1200.jpg?v=1787846993"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843166882m0jgpi3_240x240.jpg?v=1787846993","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843166882m0jgpi3_1200x1200.jpg?v=1787846993"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843170740uyfihcm_240x240.jpg?v=1787846992","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843170740uyfihcm_1200x1200.jpg?v=1787846992"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843174044wenriz8_240x240.jpg?v=1787846993","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843174044wenriz8_1200x1200.jpg?v=1787846993"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843195058iujl3wn_240x240.jpg?v=1787846993","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1787843195058iujl3wn_1200x1200.jpg?v=1787846993"}]},"MO04-2386A-R4R4":{"store":"BAL","price":"899.99","title":"2025 Apple MacBook Air 15\" M4 10C GPU 4.5GHz 16GB RAM 256GB SSD MW1L3LL/A","createdAt":"2026-10-12T18:50:53Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830174456ausm1rp_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830174456ausm1rp_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830516234ol4aunh_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830516234ol4aunh_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830332315wf9x262_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830332315wf9x262_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830411594x7t12bt_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830411594x7t12bt_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830419203kwk2y2x_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830419203kwk2y2x_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830434055pki18fd_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830434055pki18fd_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17918304485377ty8qj3_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17918304485377ty8qj3_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830469503x5sgkgr_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830469503x5sgkgr_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17918305425605ovgbvu_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/17918305425605ovgbvu_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830554345tii0acr_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830554345tii0acr_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830564483idf1q77_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830564483idf1q77_1200x1200.jpg?v=1791831057"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830571778h271xfc_240x240.jpg?v=1791831057","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1791830571778h271xfc_1200x1200.jpg?v=1791831057"}]},"MO01-6010A-R2R3":{"store":"LEE","price":"57.99","title":"Asus Chromebook CX1 CX1500CN 15.6\" Celeron N3350 1.1GHz 4GB RAM 64GB","createdAt":"2026-10-23T18:50:32Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781202252aremvmk_240x240.jpg?v=1792781435","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781202252aremvmk_1200x1200.jpg?v=1792781435"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781260145zqwenje_240x240.jpg?v=1792781435","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781260145zqwenje_1200x1200.jpg?v=1792781435"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781295698vp4n4rp_240x240.jpg?v=1792781436","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781295698vp4n4rp_1200x1200.jpg?v=1792781436"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781302932se5ijzg_240x240.jpg?v=1792781435","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781302932se5ijzg_1200x1200.jpg?v=1792781435"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/179278131265402su478_240x240.jpg?v=1792781435","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/179278131265402su478_1200x1200.jpg?v=1792781435"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781321791jt89iv4_240x240.jpg?v=1792781436","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781321791jt89iv4_1200x1200.jpg?v=1792781436"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781327317knqc1cq_240x240.jpg?v=1792781435","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781327317knqc1cq_1200x1200.jpg?v=1792781435"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781333532lpv1wae_240x240.jpg?v=1792781435","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781333532lpv1wae_1200x1200.jpg?v=1792781435"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781341434pkrff8g_240x240.jpg?v=1792781435","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1792781341434pkrff8g_1200x1200.jpg?v=1792781435"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/179278136375634lsacn_240x240.jpg?v=1792781435","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/179278136375634lsacn_1200x1200.jpg?v=1792781435"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17927813723872znh1p9_240x240.jpg?v=1792781436","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17927813723872znh1p9_1200x1200.jpg?v=1792781436"}]},"MO01-4232C-F1R1":{"store":"LEE","price":"14.99","title":"Crash Bandicoot N. Sane Trilogy (Sony PlayStation 4 PS4, 2017)","createdAt":"2026-05-20T17:33:26Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/177929794245579lj81o_240x240.jpg?v=1779298409","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/177929794245579lj81o_1200x1200.jpg?v=1779298409"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17792979432168xza6z1_240x240.jpg?v=1779298409","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17792979432168xza6z1_1200x1200.jpg?v=1779298409"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17792979436428q1ahov_240x240.jpg?v=1779298409","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/17792979436428q1ahov_1200x1200.jpg?v=1779298409"}]},"KS01-1607-CB1R1":{"store":"OVL","price":"14.99","title":"New Carnival Games: Monkey See, Monkey Do (Microsoft Xbox 360, 2011)","createdAt":"2024-12-04T15:58:48Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/CF408FA8-1D35-4CE1-BD4E-81E3380E1D69_240x240.jpg?v=1733332724","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/CF408FA8-1D35-4CE1-BD4E-81E3380E1D69_1200x1200.jpg?v=1733332724"},{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/984BE0C5-4DA6-408C-97F2-B7C2976F1CC5_240x240.jpg?v=1733332724","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/984BE0C5-4DA6-408C-97F2-B7C2976F1CC5_1200x1200.jpg?v=1733332724"}]},"MO04-2676K-R6R2":{"store":"BAL","price":"79.99","title":"New WiFi Only Amazon Kids Tablet 8 64GB Graphite B0FLBHDF8Q","createdAt":"2026-11-27T21:31:52Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814671782_oezhxlh_240x240.jpg?v=1795815114","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814671782_oezhxlh_1200x1200.jpg?v=1795815114"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814713550_zwtb8qq_240x240.jpg?v=1795815114","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814713550_zwtb8qq_1200x1200.jpg?v=1795815114"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814728422_ac8xix9_240x240.jpg?v=1795815114","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814728422_ac8xix9_1200x1200.jpg?v=1795815114"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814801765_0zabzwh_240x240.jpg?v=1795815114","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814801765_0zabzwh_1200x1200.jpg?v=1795815114"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814818557_s0zpi6n_240x240.jpg?v=1795815114","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814818557_s0zpi6n_1200x1200.jpg?v=1795815114"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814852545_0ucavwi_240x240.jpg?v=1795815115","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814852545_0ucavwi_1200x1200.jpg?v=1795815115"},{"thumb":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814868555_x2khrv4_240x240.jpg?v=1795815114","url":"https://cdn.shopify.com/s/files/1/0757/5401/2829/files/1795814868555_x2khrv4_1200x1200.jpg?v=1795815114"}]},"MO01-6227C-E15":{"store":"LEE","price":"39.99","title":"MSI GeForce GTX 960 2GB GDDR5 Graphics Card 602-V320","createdAt":"2026-11-28T19:41:09Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894797646_n3up8p6_240x240.jpg?v=1795894871","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894797646_n3up8p6_1200x1200.jpg?v=1795894871"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894809976_4v89ryp_240x240.jpg?v=1795894871","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894809976_4v89ryp_1200x1200.jpg?v=1795894871"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894817903_n8y4axe_240x240.jpg?v=1795894871","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894817903_n8y4axe_1200x1200.jpg?v=1795894871"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894823553_511i6tr_240x240.jpg?v=1795894871","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894823553_511i6tr_1200x1200.jpg?v=1795894871"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894829382_7b2byms_240x240.jpg?v=1795894871","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894829382_7b2byms_1200x1200.jpg?v=1795894871"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894836781_khfvqb1_240x240.jpg?v=1795894871","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894836781_khfvqb1_1200x1200.jpg?v=1795894871"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894839570_vxupwfu_240x240.jpg?v=1795894871","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894839570_vxupwfu_1200x1200.jpg?v=1795894871"},{"thumb":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894858872_fzbpbwy_240x240.jpg?v=1795894871","url":"https://cdn.shopify.com/s/files/1/0672/7834/0269/files/1795894858872_fzbpbwy_1200x1200.jpg?v=1795894871"}]},"MO02-3530C-E7":{"store":"WSP","price":"49.99","title":"Dell WD19 Docking Station K20A","createdAt":"2026-05-09T15:57:17Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1778342207625vqtthpt_240x240.jpg?v=1778342239","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1778342207625vqtthpt_1200x1200.jpg?v=1778342239"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/177834220740279pqzv5_240x240.jpg?v=1778342240","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/177834220740279pqzv5_1200x1200.jpg?v=1778342240"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1778342207406x9eybbv_240x240.jpg?v=1778342240","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1778342207406x9eybbv_1200x1200.jpg?v=1778342240"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/17783422073476neni9f_240x240.jpg?v=1778342239","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/17783422073476neni9f_1200x1200.jpg?v=1778342239"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1778342207358bdk7szs_240x240.jpg?v=1778342240","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1778342207358bdk7szs_1200x1200.jpg?v=1778342240"},{"thumb":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1778342207353ebl73o6_240x240.jpg?v=1778342240","url":"https://cdn.shopify.com/s/files/1/0686/2087/7990/files/1778342207353ebl73o6_1200x1200.jpg?v=1778342240"}]},"KS01-7753C-E4":{"store":"OVL","price":"19.99","title":"Crucial SO-DIMM LAPTOP MEMORY 8GB DDR3L SDRAM RAM CT102464BF160B.M16FN","createdAt":"2026-10-05T18:45:57Z","photos":[{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225846574wk569g1_240x240.jpg?v=1791225961","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225846574wk569g1_1200x1200.jpg?v=1791225961"},{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225855712qfo0v4h_240x240.jpg?v=1791225961","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225855712qfo0v4h_1200x1200.jpg?v=1791225961"},{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/179122586453008kecyx_240x240.jpg?v=1791225961","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/179122586453008kecyx_1200x1200.jpg?v=1791225961"},{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225871151tomchvu_240x240.jpg?v=1791225960","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225871151tomchvu_1200x1200.jpg?v=1791225960"},{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225878001shtmdle_240x240.jpg?v=1791225960","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225878001shtmdle_1200x1200.jpg?v=1791225960"},{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225885844sgnn47q_240x240.jpg?v=1791225961","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225885844sgnn47q_1200x1200.jpg?v=1791225961"},{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225891753k22krtk_240x240.jpg?v=1791225961","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225891753k22krtk_1200x1200.jpg?v=1791225961"},{"thumb":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225906567rmrl9al_240x240.jpg?v=1791225961","url":"https://cdn.shopify.com/s/files/1/0592/0263/3830/files/1791225906567rmrl9al_1200x1200.jpg?v=1791225961"}]}},"probe":{"MO02-5585A-R2R2":{"wrong":[{"field":"Model","where":["filter_attributes","title_attributes"],"listing_says":"Alpha A6000","photo_shows":"Alpha A7 II","photo":8,"seen":"the body label reads ILCE-7M2, which is the Sony Alpha A7 II, not an A6000"}],"confirmed":[{"field":"Brand","photo":1,"seen":"SONY branding on front of camera body"},{"field":"Mount Type","photo":5,"seen":"lens barrel marked E-mount"},{"field":"Model","photo":8,"seen":"body label reads ILCE-7M2 (Sony Alpha A7 II)"}]},"MO03-2942A-R3R4":{"wrong":[{"field":"Processor","where":["filter_attributes","title_attributes"],"listing_says":"Ryzen 3 3100","photo_shows":"Ryzen 7 9700X","photo":2,"seen":"System About screen shows AMD Ryzen 7 9700X 8-Core Processor"},{"field":"Memory (RAM)","where":["filter_attributes","title_attributes"],"listing_says":"8GB RAM","photo_shows":"32GB RAM","photo":2,"seen":"System About screen shows Installed RAM 32.0 GB"},{"field":"Storage 1","where":["filter_attributes","title_attributes"],"listing_says":"256GB","photo_shows":"1 TB","photo":2,"seen":"System About screen shows Storage 954 GB (1TB class)"},{"field":"GPU/Graphics Card Brand","where":["filter_attributes","title_attributes"],"listing_says":"XFX","photo_shows":"AMD","photo":2,"seen":"Graphics card listed as AMD Radeon RX 7800 XT and AMD Radeon(TM) Graphics, no XFX brand shown"},{"field":"GPU/Graphics Card Model","where":["filter_attributes","title_attributes"],"listing_says":"Radeon RX 550","photo_shows":"Radeon RX 7800 XT","photo":2,"seen":"Graphics card field lists AMD Radeon RX 7800 XT (16 GB)"}],"confirmed":[{"field":"Processor","photo":2,"seen":"About screen shows AMD Ryzen 7 9700X 8-Core Processor, matching spec table"},{"field":"Processor Speed","photo":5,"seen":"Task Manager CPU shows base speed 3.80 GHz"},{"field":"Memory Size + Type","photo":3,"seen":"Task Manager Memory shows 32.0 GB DDR5"},{"field":"Storage 1","photo":4,"seen":"Task Manager Disk 0 shows Capacity 954 GB, matching 1TB spec"},{"field":"Storage Type 1","photo":4,"seen":"Task Manager Disk 0 (C:) Type listed as SSD (NVMe)"},{"field":"VRAM","photo":6,"seen":"Task Manager GPU shows Dedicated GPU memory 16.0 GB"},{"field":"Case Brand","photo":1,"seen":"Front panel badge reads iBUYPOWER"}]},"MO01-6261B2-CB1R1":{"wrong":[{"field":"Model","where":["filter_attributes","title_attributes"],"listing_says":"2 GameCube Games","photo_shows":"GameCube Memory Card","photo":2,"seen":"back label reads 'Nintendo GameCube Memory Card 251 DOL-014'"},{"field":"Compatible Model","where":["spec table","filter_attributes"],"listing_says":"Nintendo 64","photo_shows":"Nintendo GameCube","photo":2,"seen":"back label clearly reads Nintendo GameCube, not Nintendo 64"}],"confirmed":[{"field":"Brand","photo":2,"seen":"back label reads 'Nintendo'"},{"field":"Model","photo":2,"seen":"back label reads 'GameCube Memory Card 251'"},{"field":"MPN","photo":2,"seen":"back label reads 'Memory Card 251'"},{"field":"Color","photo":1,"seen":"card body is black plastic"}]},"KS01-7549D4-CB1R1":{"wrong":[],"confirmed":[{"field":"Platform","photo":1,"seen":"cartridge reads Nintendo GAME BOY"},{"field":"Game Name","photo":1,"seen":"label reads TETRIS"},{"field":"Case/Box","photo":1,"seen":"loose cartridge only, no box visible"}]},"KS01-6446E2-QTY21-E4":{"wrong":[],"confirmed":[{"field":"Brand","photo":1,"seen":"label reads 'SKhynix' on the module sticker"},{"field":"Model","photo":1,"seen":"label reads HMT42GR7AFR4C-RD T8 AD"},{"field":"MPN","photo":1,"seen":"label reads PC3-14900R-13-13-E2"},{"field":"Memory Size","photo":1,"seen":"label reads 16GB 2Rx4"},{"field":"Memory Type","photo":1,"seen":"module and chips marked SK hynix DDR3 (H5TQ4G43AFR)"}]},"MO01-6217A1-R1R1":{"wrong":[],"confirmed":[{"field":"Game Name","photo":1,"seen":"front cover reads Trophy Bass 2"},{"field":"Platform","photo":3,"seen":"disc shows PC icon and Sierra PC branding"},{"field":"Release Year","photo":2,"seen":"back cover copyright reads 1996"},{"field":"Case/Box","photo":1,"seen":"jewel case shown"},{"field":"Manual","photo":3,"seen":"insert reference card visible inside case"},{"field":"Inserts","photo":3,"seen":"Fishing Screen Quick Reference insert present inside case"}]},"MO02-5509A-E3":{"wrong":[],"confirmed":[{"field":"Case Size","photo":7,"seen":"caseback engraving reads '46MM'"},{"field":"Case Material","photo":7,"seen":"caseback engraving reads '46MM ALUMINUM CASE'"},{"field":"Connectivity","photo":7,"seen":"caseback engraving reads 'GPS'"},{"field":"Model","photo":7,"seen":"caseback engraving reads 'WATCH SERIES 11'"},{"field":"Band Size","photo":7,"seen":"band engraving reads 'M/L'"},{"field":"Band Color and Type","photo":6,"seen":"black sport band with pin-and-tuck buckle visible on flat lay"}]},"MO03-2045A1-CB1R1":{"wrong":[],"confirmed":[{"field":"Platform","photo":1,"seen":"PS5 logo on case front"},{"field":"Game Name","photo":1,"seen":"Dragon Ball Sparking! Zero on case front"},{"field":"Case/Box","photo":1,"seen":"game case shown present"}]},"MO04-2440A-E10":{"wrong":[],"confirmed":[{"field":"Brand","photo":7,"seen":"label reads SONY"},{"field":"Model","photo":7,"seen":"label reads MODEL NO. DSC-H5"},{"field":"Megapixel","photo":1,"seen":"front of camera reads 7.2 MEGA PIXEL"},{"field":"Color","photo":1,"seen":"camera body is black"},{"field":"Mount Type","photo":1,"seen":"fixed lens, no mount visible"}]},"MO04-1648C-E10":{"wrong":[],"confirmed":[{"field":"Brand","photo":2,"seen":"label reads RAZER"},{"field":"Model","photo":2,"seen":"label reads DEATHADDER ESSENTIAL"},{"field":"MPN","photo":2,"seen":"label reads MODEL NO.: RZ01-0385"},{"field":"Type","photo":1,"seen":"plainly a wired mouse with USB cable"},{"field":"Connectivity","photo":2,"seen":"USB wired cable and connector shown"},{"field":"Color","photo":1,"seen":"mouse body is white"}]}}};
+var L = D.listings;
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function money(n) { return '$' + Number(n).toFixed(2); }
+var STORES = ['OVL', 'LEE', 'WSP', 'MPL', 'BAL'];
+var WHERE = { title: 'Title', spec: 'Spec Table', hidden: 'Hidden Fields', items: 'Items Included' };
+
+// ---- the cards: one per listing, built from the photo tests ----
+function card(sku, o) { var l = L[sku]; return Object.assign({ sku: sku, store: l.store, title: l.title, price: Number(l.price), photos: l.photos, wrong: [], blanks: [], auto: [], cond: [], items: [], self: [], relist: null }, o); }
+var CARDS0 = [
+  card('MO03-2942A-R3R4', { wrong: [
+    { field: 'Processor', was: ['Ryzen 3 3100'], now: 'Ryzen 7 9700X', where: ['title', 'hidden'], photo: 2, seen: 'the System About screen shows AMD Ryzen 7 9700X 8-Core Processor' },
+    { field: 'Memory (RAM)', was: ['8GB RAM'], now: '32GB RAM', where: ['title', 'hidden'], photo: 2, seen: 'the System About screen shows Installed RAM 32.0 GB' },
+    { field: 'Storage 1', was: ['256GB'], now: '1TB', where: ['title', 'hidden'], photo: 2, seen: 'the System About screen shows Storage 954 GB — a 1TB drive' },
+    { field: 'GPU/Graphics Card Model', was: ['Radeon RX 550', 'Radeon 7 9700X'], now: 'Radeon RX 7800 XT', where: ['title', 'spec', 'hidden'], photo: 2, seen: 'the About screen lists the graphics card as AMD Radeon RX 7800 XT (16 GB)' }] }),
+  card('MO02-5585A-R2R2', { wrong: [
+    { field: 'Model', was: ['Alpha A6000'], now: 'Sony Alpha A7 II', where: ['hidden'], photo: 8, seen: 'the body label reads ILCE-7M2 — the A7 II, not an A6000' }] }),
+  card('MO01-6261B2-CB1R1', { wrong: [
+    { field: 'Model', was: ['2 GameCube Games'], now: 'GameCube Memory Card', where: ['hidden'], photo: 2, seen: 'the back label reads NINTENDO GAMECUBE Memory Card 251 DOL-014' },
+    { field: 'Compatible Model', was: ['Nintendo 64'], now: 'Nintendo GameCube', where: ['spec', 'hidden'], photo: 1, seen: 'it is a GameCube memory card — the GameCube logo is on the front' }] }),
+  card('MO01-5369Z-E4', { wrong: [
+    { field: 'Color', was: ['White'], now: 'Gray', where: ['title', 'spec', 'hidden'], photo: 1, seen: 'the controller body is the NES Max gray, not white' }],
+    blanks: [{ field: 'Serial#', mode: 'manual', note: 'Only the model number is on the label in the photos. Find the serial on the item.' }] }),
+  card('MO01-6010A-R2R3', { wrong: [
+    { field: 'MPN', was: ['CX1500CN'], now: 'CX1500CNA', where: ['title', 'spec', 'hidden'], photo: 2, seen: 'the diagnostics screen reads CX1500CNA' }],
+    auto: [['Storage 2', 'N/A'], ['Storage Type 2', 'N/A'], ['FCC ID', 'N/A']] }),
+  card('MO01-4232C-F1R1', { wrong: [
+    { field: 'Inserts', was: ['Yes'], now: 'No', where: ['spec', 'hidden'], photo: 3, seen: 'the open case shows only the disc — no insert' }],
+    blanks: [{ field: 'Publisher', mode: 'photo', value: 'Activision', photo: 2, seen: 'the back cover and the disc show the Activision logo' },
+             { field: 'Rating', mode: 'photo', value: 'Everyone 10+', photo: 1, seen: 'the ESRB Everyone 10+ box is on the front cover' }] }),
+  card('MO01-6227C-E15', { wrong: [
+    { field: 'Model Variant', was: ['N/A'], now: 'Gaming', where: ['spec', 'hidden'], photo: 8, seen: 'the back label reads GTX 960 GAMING 2G' }] }),
+  card('MO01-4127B2-F1R1', { cond: ['Functionality Condition'] }),
+  card('KS01-1607-CB1R1', { items: [{ item: 'Case', move: 'add', photo: 1, seen: 'the game is shown sealed in its own case, but the listing says Case: Not Included' }] }),
+  card('KS01-7753C-E4', { relist: { from: ['Computer Part', 'Hard Drive (HDD, RAM)'], to: ['Computer Part', 'RAM'], why: 'It’s a laptop memory stick (8GB DDR3L SO-DIMM), not a hard drive. Listed under RAM, PayMore builds the RAM spec fields.' } }),
+  card('MO02-3530C-E7', { relist: { from: ['General/Other', ''], to: ['Docks/Docking Stations', ''], why: 'It’s a Dell laptop docking station. General/Other gives it no dock spec fields and hides it from the docks shelf.' } }),
+  card('MO02-B2B411-QTY5-R5R3', { blanks: [{ field: 'Connectivity', mode: 'choices', choices: ['USB-C', 'Thunderbolt 4', 'Dell Docking Port'], source: 'other Dell D6000 listings' }] }),
+  card('MO04-2040C-E3', { wrong: [
+    { field: 'Band Color', was: ['Silver'], now: 'Multicolor', where: ['spec', 'hidden'], photo: 1, seen: 'the band is a rainbow braid, not silver' }],
+    blanks: [{ field: 'IMEI', mode: 'hasnone', value: 'N/A', note: 'A GPS-only watch has no cellular radio, so no IMEI.' }] }),
+  card('MO04-2386A-R4R4', { blanks: [{ field: 'Password', mode: 'manual', note: 'No photo shows a password or lock screen. Check the MacBook.' }] }),
+  card('MO04-2676K-R6R2', { items: [
+    { item: 'Case', move: 'add', photo: 7, seen: 'the sealed box’s label lists a case in the contents' },
+    { item: 'USB-C Charging Cable', move: 'add', photo: 7, seen: 'the sealed box’s label lists a USB-C charging cable' },
+    { item: 'USB-C Audio Dongle', move: 'add', photo: 7, seen: 'the sealed box’s label lists a USB-C audio dongle' }] }),
+  card('MO04-2540A-R4R2', { self: [{ field: 'MPN', picks: [['Title', 'A2306'], ['Spec Table', 'A83B5'], ['Hidden Fields', 'A2206']] }] }),
+  card('MO04-1405A-R5R3', { blanks: [{ field: 'Ports', mode: 'hidden', value: 'USB-A 3.0 Port, LAN Port', source: 'this listing’s own hidden fields' }] }),
+];
+
+var S;  // demo state
+function pvResetState() {
+  S = { view: 'mgr', store: 'MPL', dmStore: null, sel: {}, cards: CARDS0.map(function (c) { return JSON.parse(JSON.stringify(c)); }),
+        off: {}, vals: {}, picks: {}, err: null, done: {}, waiting: {} };
+}
+pvResetState();
+
+function storeCards(st) { return S.cards.filter(function (c) { return c.store === st && !S.done[c.sku]; }).sort(function (a, b) { return b.price - a.price; }); }
+function kinds(c) { var k = []; if (c.relist) k.push('relist'); else k.push('details'); if (titleChanges(c)) k.push('title'); return k; }
+function countOf(c) { return c.wrong.length + c.blanks.length + c.cond.length + c.items.length + c.self.length; }
+
+// the title, with only the ticked changes in it
+function titleNow(c) {
+  var t = c.title;
+  c.wrong.forEach(function (w, i) { if (!S.off[c.sku + 'w' + i] && w.where.indexOf('title') >= 0) w.was.forEach(function (v) { t = t.split(v).join(val(c.sku + 'w' + i, w.now)); }); });
+  return t;
+}
+function titleChanges(c) { return c.wrong.some(function (w) { return w.where.indexOf('title') >= 0; }); }
+function val(k, d) { return S.vals[k] != null ? S.vals[k] : d; }
+
+// ---- pieces ----
+function strip(c) { return '<div class="lr-strip">' + c.photos.map(function (p, i) { return '<a class="lr-ph" href="#" onclick="pvZoom(\'' + esc(p.url) + '\');return false"><img loading="lazy" src="' + esc(p.thumb) + '" alt="Photo ' + (i + 1) + '"><span class="lr-n">' + (i + 1) + '</span></a>'; }).join('') + '</div>'; }
+function proof(c, n, seen) { var p = c.photos[n - 1]; if (!p) return ''; return '<div class="dtk-proof"><button type="button" onclick="pvZoom(\'' + esc(p.url) + '\')" aria-label="Open photo ' + n + '"><img src="' + esc(p.thumb) + '" alt=""><span class="dtk-pn">' + n + '</span></button><span><b>Photo ' + n + '</b> — ' + esc(seen) + '</span></div>'; }
+function wherePills(w) { var s = []; w.forEach(function (x) { var n = WHERE[x] || x; if (s.indexOf(n) < 0) s.push(n); }); return '<div class="dtk-where">' + s.map(function (n) { return '<span>' + esc(n) + '</span>'; }).join('') + '</div>'; }
+function tick(k) { var off = S.off[k]; return '<label class="dtk-keep"><input type="checkbox" ' + (off ? '' : 'checked') + ' onchange="pvTick(\'' + k + '\', !this.checked)"> Change It</label>'; }
+function errCls(k) { return S.err && S.err.keys.indexOf(k) >= 0 ? ' dtk-row-err' : ''; }
+
+function rowWrong(c, w, i) {
+  var k = c.sku + 'w' + i, off = S.off[k];
+  return '<div class="dtk-row' + (off ? ' dtk-row-skip' : '') + '"><div class="dtk-f">' + esc(w.field) + tick(k) + '</div>'
+    + '<div class="dtk-cols"><div><span class="dtk-k">Listing Says</span>' + w.was.map(function (v) { return '<span class="dtk-was-v">' + esc(v) + '</span>'; }).join('') + wherePills(w.where) + '</div>'
+    + '<div class="dtk-arrow">→</div><div class="dtk-now"><span class="dtk-k">Change It To</span>'
+    + '<input value="' + esc(val(k, w.now)) + '" ' + (off ? 'disabled' : '') + ' oninput="pvVal(\'' + k + '\', this.value, true)" aria-label="New value for ' + esc(w.field) + '">'
+    + '<span class="dtk-src' + (off ? ' dtk-src-warn' : '') + '">' + (off ? 'Not changing it — when you save, you’ll be asked why it’s right as it is' : 'From the photo — change it if that is wrong') + '</span></div></div>'
+    + proof(c, w.photo, w.seen) + '</div>';
+}
+function rowBlank(c, b, i) {
+  var k = c.sku + 'b' + i, off = S.off[k], must = b.mode === 'manual', ctl, src, tag;
+  if (b.mode === 'choices') {
+    var cur = val(k, '');
+    ctl = '<select class="' + (cur ? '' : 'dtk-blank') + '" onchange="pvVal(\'' + k + '\', this.value)" aria-label="Value for ' + esc(b.field) + '"><option value="">Choose…</option>'
+      + b.choices.map(function (o) { return '<option' + (cur === o ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>';
+    src = '<span class="dtk-src">Choices from ' + esc(b.source) + '</span>'; tag = '<span class="dtk-tag dtk-tag-miss">Empty</span>';
+  } else if (must) {
+    ctl = '<input class="dtk-blank" value="' + esc(val(k, '')) + '" placeholder="Find It On The Item" oninput="pvVal(\'' + k + '\', this.value)" aria-label="Value for ' + esc(b.field) + '">';
+    src = '<span class="dtk-src dtk-src-bad">' + esc(b.note) + ' Required — it can’t be left empty or N/A.</span>'; tag = '<span class="dtk-tag dtk-tag-must">Must Be Filled</span>';
+  } else {
+    var from = b.mode === 'photo' ? 'Read from the photo' : b.mode === 'hidden' ? 'Suggested from ' + b.source : b.note;
+    ctl = '<input value="' + esc(val(k, b.value)) + '" ' + (off ? 'disabled' : '') + ' oninput="pvVal(\'' + k + '\', this.value)" aria-label="Value for ' + esc(b.field) + '">';
+    src = '<span class="dtk-src' + (off ? ' dtk-src-warn' : '') + '">' + (off ? 'Not filling it — when you save, you’ll be asked why' : esc(from) + ' — change it if that is wrong') + '</span>';
+    tag = '<span class="dtk-tag dtk-tag-miss">Empty</span>';
+  }
+  var canSkip = !must && b.mode !== 'choices';
+  return '<div class="dtk-row' + (off ? ' dtk-row-skip' : '') + errCls(k) + '"><div class="dtk-f">' + esc(b.field) + tag + (canSkip ? tick(k) : '') + '</div>'
+    + '<div class="dtk-cols"><div><span class="dtk-k">Listing Says</span><span class="dtk-empty">Empty</span>' + wherePills(['spec']) + '</div>'
+    + '<div class="dtk-arrow">→</div><div class="dtk-now"><span class="dtk-k">Fill It In</span>' + ctl + src + '</div></div>'
+    + (b.photo ? proof(c, b.photo, b.seen) : '') + '</div>';
+}
+function rowCond(c, f, i) {
+  var k = c.sku + 'c' + i;
+  return '<div class="dtk-row' + errCls(k) + '"><div class="dtk-f">' + esc(f) + '<span class="dtk-tag dtk-tag-miss">Missing</span></div>'
+    + '<textarea class="dtk-ta" rows="3" oninput="pvVal(\'' + k + '\', this.value)" placeholder="What you tested and how it went — e.g. Tested on an Xbox 360: the game loads, saves and plays with no skips.">' + esc(val(k, '')) + '</textarea>'
+    + '<span class="dtk-src dtk-src-warn">Required. It goes into the listing under “' + esc(f) + '”, the way the other listings show it.</span></div>';
+}
+function rowItem(c, it, i) {
+  var k = c.sku + 'i' + i, off = S.off[k], add = it.move === 'add';
+  return '<div class="dtk-row' + (off ? ' dtk-row-skip' : '') + '"><div class="dtk-f">' + esc(it.item) + tick(k) + '</div>'
+    + '<div class="dtk-cols"><div><span class="dtk-k">Listing Says</span><span class="dtk-plain">' + (add ? 'Not Included' : 'Included') + '</span>' + wherePills(['items', 'hidden']) + '</div>'
+    + '<div class="dtk-arrow">→</div><div class="dtk-now"><span class="dtk-k">Change It To</span><span class="dtk-move">' + (add ? 'Included' : 'Not Included') + '</span>'
+    + '<span class="dtk-src' + (off ? ' dtk-src-warn' : '') + '">' + (off ? 'Not changing it — when you save, you’ll be asked why it’s right as it is' : add ? 'Adds it to Items Included, takes it off Not Included' : 'Takes it off Items Included, adds it to Not Included') + '</span></div></div>'
+    + proof(c, it.photo, it.seen) + '</div>';
+}
+function rowSelf(c, s, i) {
+  var k = c.sku + 's' + i, cur = S.picks[k];
+  return '<div class="dtk-row' + errCls(k) + '"><div class="dtk-f">' + esc(s.field) + '</div><span class="dtk-k">Which One Is On The Item?</span><div class="dtk-picks">'
+    + s.picks.map(function (p, j) { return '<label class="dtk-pick' + (cur === j ? ' on' : '') + '"><input type="radio" name="' + k + '" ' + (cur === j ? 'checked' : '') + ' onchange="pvPick(\'' + k + '\',' + j + ')"> ' + esc(p[1]) + '<small>' + esc(p[0]) + '</small></label>'; }).join('')
+    + '<label class="dtk-pick' + (cur === 9 ? ' on' : '') + '"><input type="radio" name="' + k + '" ' + (cur === 9 ? 'checked' : '') + ' onchange="pvPick(\'' + k + '\',9)"> None Of These —&nbsp;<input type="text" placeholder="Type It" value="' + esc(val(k + 'x', '')) + '" oninput="pvVal(\'' + k + 'x\', this.value)" onfocus="pvPick(\'' + k + '\',9,true)"></label>'
+    + '</div><span class="dtk-src dtk-src-warn">The photos don’t show it — read it off the item. Whatever you pick goes everywhere the listing says it.</span></div>';
+}
+
+function detailsBox(c) {
+  var n = countOf(c), secs = '';
+  if (c.wrong.length) secs += '<span class="dtk-sec">Doesn’t Match The Photos</span><div class="dtk-rows">' + c.wrong.map(function (w, i) { return rowWrong(c, w, i); }).join('') + '</div>';
+  if (c.self.length) secs += '<span class="dtk-sec">The Listing Says Two Different Things</span><div class="dtk-rows">' + c.self.map(function (s, i) { return rowSelf(c, s, i); }).join('') + '</div>';
+  if (c.blanks.length) secs += '<span class="dtk-sec">Empty In The Spec Table</span><div class="dtk-rows">' + c.blanks.map(function (b, i) { return rowBlank(c, b, i); }).join('') + '</div>';
+  if (c.cond.length) secs += '<span class="dtk-sec">Missing From The Description</span><div class="dtk-rows">' + c.cond.map(function (f, i) { return rowCond(c, f, i); }).join('') + '</div>';
+  if (c.items.length) secs += '<span class="dtk-sec">What’s Included</span><div class="dtk-rows">' + c.items.map(function (it, i) { return rowItem(c, it, i); }).join('') + '</div>';
+  var nt = titleNow(c);
+  if (nt !== c.title) secs += '<div class="dtk-title"><span class="dtk-k">The Title Changes Too</span><div class="lr-diff"><span class="lr-old">' + esc(c.title) + '</span><span class="lr-new">' + esc(nt) + '</span></div></div>';
+  if (c.auto.length) secs += '<div class="dtk-auto">Already filled in for you: ' + c.auto.map(function (a) { return '<b>' + esc(a[0]) + '</b> → ' + esc(a[1]); }).join(' · ') + '. Nothing to do.</div>';
+  return '<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-de">Details</span><b>' + n + (n === 1 ? ' Detail To Fix' : ' Details To Fix') + '</b></div>'
+    + '<span class="lr-from-who">For the manager and ASM. Not sent to the person who listed it.</span>'
+    + '<p class="lr-say">Check each one and save — we make the change everywhere the listing says it, the same way Use This Title does. Nothing to edit in Shopify.</p>'
+    + secs + (S.err && S.err.sku === c.sku ? '<p class="dtk-err">' + esc(S.err.msg) + '</p>' : '')
+    + '<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" onclick="pvSave(\'' + c.sku + '\')">Save These Changes</button>'
+    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="pvNotWrong(\'' + c.sku + '\')">Not Wrong…</button></div></div>';
+}
+function relistBox(c) {
+  var r = c.relist, w = S.waiting[c.sku];
+  var name = function (p) { return esc(p[0]) + (p[1] ? ' › ' + esc(p[1]) : ''); };
+  if (w) return '<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-rl">Re-List</span><b>Waiting For The Old Listing To Come Down</b></div>'
+    + '<p class="lr-say">You said it was re-listed under <b>' + name(r.to) + '</b>. This card closes by itself once the old listing is gone from the store (checked overnight). If it’s still live tomorrow, it comes back here.</p></div>';
+  return '<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-rl">Re-List</span><b>Listed Under The Wrong Collection</b></div>'
+    + '<span class="lr-from-who">For the manager and ASM. Not sent to the person who listed it.</span>'
+    + '<p class="lr-say">This can’t be fixed in place — the collection decides which spec fields PayMore builds. Re-list it in PayMore under the right collection, then end this listing.</p>'
+    + '<div class="dtk-relist"><div class="dtk-coll"><small>Listed Under</small><span class="dtk-coll-was">' + name(r.from) + '</span></div><div class="dtk-arrow" style="padding:0">→</div>'
+    + '<div class="dtk-coll dtk-coll-to"><small>Belongs Under</small>' + name(r.to) + '</div></div>'
+    + '<p class="lr-say" style="margin-top:8px">' + esc(r.why) + '</p>'
+    + '<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" onclick="pvRelisted(\'' + c.sku + '\')">I Re-Listed It</button>'
+    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="pvNotWrong(\'' + c.sku + '\', true)">Not Wrong…</button></div></div>';
+}
+
+function storeQueue(st, back) {
+  var list = storeCards(st), selSku = S.sel[st];
+  if (!list.some(function (c) { return c.sku === selSku; })) selSku = S.sel[st] = list[0] ? list[0].sku : null;
+  var c = list.filter(function (x) { return x.sku === selSku; })[0];
+  var filters = [['All', list.length, true], ['Photos', '', false], ['Title', '', false], ['Details', list.length, true], ['Category', '', false]].map(function (f, i) {
+    return '<button type="button" class="lr-filter' + (i === 3 ? ' lr-filter-on' : '') + '"' + (f[2] ? '' : ' disabled title="An existing tool — not part of this demo"') + '>' + f[0] + (f[1] !== '' ? ' ' + f[1] : '') + '</button>';
+  }).join('');
+  var rows = list.map(function (x) {
+    var ks = kinds(x);
+    return '<button type="button" class="lr-row' + (x.sku === selSku ? ' lr-row-on' : '') + '" onclick="pvSel(\'' + st + '\',\'' + x.sku + '\')">'
+      + '<span class="lr-thumb"><img src="' + esc(x.photos[0] ? x.photos[0].thumb : '') + '" alt="" loading="lazy"></span>'
+      + '<span class="lr-row-mid"><span class="lr-row-t">' + esc(x.title) + '</span><span class="lr-chips">'
+      + (ks.indexOf('relist') >= 0 ? '<span class="lr-chip lr-c-rl">' + (S.waiting[x.sku] ? 'Re-List · Waiting' : 'Re-List') + '</span>' : '<span class="lr-chip lr-c-de">Details</span>')
+      + (ks.indexOf('title') >= 0 ? '<span class="lr-chip lr-c-ti">Title</span>' : '') + '</span></span>'
+      + '<span class="lr-row-p">' + money(x.price) + '</span></button>';
+  }).join('');
+  var lastDone = S.lastDone && S.lastDone.store === st ? S.lastDone : null;
+  var detail;
+  if (lastDone && (!c || S.showDone)) detail = '<div class="lr-detail-in">' + doneHtml(lastDone, !!c) + '</div>';
+  else if (!c) detail = '<div class="lr-detail-in"><div class="lh-clear">All Clear — Nothing To Fix Here.</div></div>';
+  else detail = '<div class="lr-detail-in">' + (lastDone ? doneHtml(lastDone, true, true) : '')
+    + '<div class="lr-head"><div class="lr-head-t"><h3>' + esc(c.title) + '</h3><span class="lr-meta">' + esc(c.sku) + ' · ' + esc(c.store) + '</span></div>'
+    + '<div class="lr-head-r"><span class="lr-price">' + money(c.price) + '</span></div></div>' + strip(c)
+    + '<div class="lr-fixes">' + (c.relist ? relistBox(c) : detailsBox(c)) + '</div></div>';
+  return (back ? '<button type="button" class="dtk-back" onclick="pvDm(null)">← Back To Today</button>' : '')
+    + '<div class="lr-split"><section class="lr-list"><div class="lr-list-h"><div class="lr-list-title"><h2>To Fix</h2><span class="lr-count">' + list.length + '</span><span class="lr-sort">' + st + ' · Sorted By Price, Highest First</span></div>'
+    + '<div class="lr-filters dtk-5">' + filters + '</div></div><div class="lr-rows">' + (rows || '<div class="lh-clear">Nothing To Fix At ' + st + '.</div>') + '</div></section>'
+    + '<section class="lr-detail">' + detail + '</section></div>';
+}
+function doneHtml(d, more, small) {
+  return '<div class="dtk-done' + (d.nw ? ' dtk-done-nw' : '') + '"' + (small ? ' style="margin-bottom:14px"' : '') + '><h4>' + esc(d.head) + '<span class="dtk-demo">Demo — nothing really saved</span></h4>'
+    + '<span style="font-size:13px;color:#334155">' + esc(d.title) + '</span><ul>' + d.lines.join('') + '</ul>'
+    + (small ? '' : more ? '<button type="button" class="lr-btn lr-btn-main" onclick="pvNext()">Open The Next Listing</button>' : '<div class="lh-clear" style="margin:0">That was the last one — All Clear.</div>') + '</div>';
+}
+
+function dmToday() {
+  var tiles = STORES.map(function (st) {
+    var list = storeCards(st), rl = list.filter(function (c) { return c.relist; }).length, de = list.length - rl;
+    return '<button type="button" class="dtk-tile" onclick="pvDm(\'' + st + '\')"><h3>' + st + '</h3>'
+      + '<div class="dtk-tn"><span>Details To Fix</span><b>' + de + '</b></div>'
+      + '<div class="dtk-tn"><span>Re-Lists</span><b>' + rl + '</b></div>'
+      + '<div class="dtk-tn" style="color:#94a3b8"><span>Photos / Title / Category</span><span>existing</span></div></button>';
+  }).join('');
+  return '<div class="lr-list-title"><h2>Today</h2><span class="lr-sort">Your stores — tap one to open its list, the same screen its manager and ASM see</span></div>'
+    + '<div class="dtk-tiles">' + tiles + '</div>'
+    + '<p class="lr-say" style="margin-top:14px">Full Listing Review, Confirm Fixes and Flag Rates stay where they are on Today; they are not part of this demo.</p>';
+}
+
+function draw() {
+  document.getElementById('tabMgr').className = S.view === 'mgr' ? 'on' : '';
+  document.getElementById('tabDm').className = S.view === 'dm' ? 'on' : '';
+  document.getElementById('pvStoreWrap').style.display = S.view === 'mgr' ? '' : 'none';
+  var sel = document.getElementById('pvStore');
+  sel.innerHTML = STORES.map(function (s) { return '<option' + (s === S.store ? ' selected' : '') + '>' + s + '</option>'; }).join('');
+  document.getElementById('pvBody').innerHTML = S.view === 'mgr' ? storeQueue(S.store, false) : S.dmStore ? storeQueue(S.dmStore, true) : dmToday();
+}
+function cur() { return S.view === 'mgr' ? S.store : S.dmStore; }
+
+// ---- actions ----
+function pvView(v) { S.view = v; S.err = null; S.lastDone = null; draw(); window.scrollTo(0, 0); }
+function pvStore(st) { S.store = st; S.err = null; S.lastDone = null; draw(); }
+function pvDm(st) { S.dmStore = st; S.err = null; S.lastDone = null; draw(); window.scrollTo(0, 0); }
+function pvSel(st, sku) { S.sel[st] = sku; S.err = null; S.lastDone = null; draw(); }
+function pvTick(k, off) { S.off[k] = off; draw(); }
+function pvVal(k, v, redraw) { S.vals[k] = v; if (redraw) { var c = S.cards.filter(function (x) { return k.indexOf(x.sku) === 0; })[0]; if (c && titleChanges(c)) { var n = document.querySelector('.lr-new'); if (n) n.textContent = titleNow(c); } } }
+function pvPick(k, j, quiet) { S.picks[k] = j; if (!quiet) draw(); }
+function pvNext() { S.lastDone = null; draw(); window.scrollTo(0, 0); }
+function pvReset() { var v = S.view; pvResetState(); S.view = v; draw(); }
+function pvZoom(url) { var el = document.createElement('div'); el.className = 'dtk-lb'; el.innerHTML = '<img src="' + esc(url) + '" alt="">'; el.onclick = function () { el.remove(); }; document.body.appendChild(el); }
+
+// The Not Wrong question — the app's own lt-ask box (styles.css).
+var ASK_X = '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>';
+function ask(title, body, placeholder) {
+  return new Promise(function (resolve) {
+    var el = document.createElement('div'); el.className = 'lt-ask-ov open';
+    el.innerHTML = '<div class="lt-ask-card" role="dialog" aria-modal="true"><div class="lt-ask-head"><span class="lt-ask-ico lta-warn"><svg viewBox="0 0 24 24">' + ASK_X + '</svg></span>'
+      + '<div class="lt-ask-titles"><span class="lt-ask-eyebrow">Not Wrong</span><span class="lt-ask-title">' + esc(title) + '</span></div><button type="button" class="lt-ask-close" aria-label="Close">&times;</button></div>'
+      + '<div class="lt-ask-body">' + body + '<div class="lt-ask-note"><label for="pvAskNote">Why Is It Right?</label><input id="pvAskNote" class="lt-ask-input" type="text" maxlength="300" autocomplete="off" placeholder="' + esc(placeholder) + '">'
+      + '<span class="lt-ask-hint">Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.</span></div></div>'
+      + '<div class="lt-ask-acts"><button type="button" class="lt-ask-cancel">Cancel</button><button type="button" class="lt-ask-go lta-warn" disabled>Not Wrong</button></div></div>';
+    document.body.appendChild(el);
+    var box = el.querySelector('#pvAskNote'), go = el.querySelector('.lt-ask-go');
+    function done(v) { el.remove(); resolve(v); }
+    box.addEventListener('input', function () { go.disabled = !box.value.trim(); });
+    box.addEventListener('keydown', function (e) { if (e.key === 'Enter' && box.value.trim()) done(box.value.trim()); if (e.key === 'Escape') done(null); });
+    go.onclick = function () { if (box.value.trim()) done(box.value.trim()); };
+    el.querySelector('.lt-ask-cancel').onclick = function () { done(null); };
+    el.querySelector('.lt-ask-close').onclick = function () { done(null); };
+    el.addEventListener('click', function (e) { if (e.target === el) done(null); });
+    setTimeout(function () { box.focus(); }, 30);
+  });
+}
+function pair(a, b, c, d) { return '<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">' + a + '</span><span class="lt-cur">' + esc(b) + '</span></div>' + (c ? '<div class="lt-now" style="margin-top:6px"><span class="lt-lab">' + c + '</span><span class="lt-cur">' + esc(d) + '</span></div>' : '') + '</div>'; }
+function finish(c, head, lines, nw) {
+  S.done[c.sku] = true; S.err = null;
+  var st = c.store, left = storeCards(st);
+  S.lastDone = { store: st, head: head, title: c.title, lines: lines, nw: nw };
+  S.showDone = true;
+  if (left[0]) S.sel[st] = left[0].sku;
+  draw(); window.scrollTo(0, 0);
+}
+
+async function pvSave(sku) {
+  var c = S.cards.filter(function (x) { return x.sku === sku; })[0];
+  // required fields first — nothing saves until they are filled
+  var missing = [], keys = [];
+  c.blanks.forEach(function (b, i) { var k = sku + 'b' + i; if ((b.mode === 'manual' || b.mode === 'choices') && !String(val(k, '')).trim()) { missing.push(b.field); keys.push(k); } });
+  c.cond.forEach(function (f, i) { var k = sku + 'c' + i; if (!String(val(k, '')).trim()) { missing.push(f); keys.push(k); } });
+  c.self.forEach(function (s, i) { var k = sku + 's' + i; if (S.picks[k] == null || (S.picks[k] === 9 && !String(val(k + 'x', '')).trim())) { missing.push(s.field); keys.push(k); } });
+  if (missing.length) { S.err = { sku: sku, keys: keys, msg: 'Fill in ' + missing.join(', ') + ' first — the listing can’t be saved with ' + (missing.length === 1 ? 'it' : 'them') + ' empty.' }; draw(); return; }
+  var lines = [], notes = [];
+  // unticked rows: a Not Wrong each, with a required note
+  var asks = [];
+  c.wrong.forEach(function (w, i) { if (S.off[sku + 'w' + i]) asks.push(['Is ' + w.field + ' Right As It Is?', pair('Listing Says', w.was[0], 'The Photo Check Said', w.now + ' (photo ' + w.photo + ')'), w.field + ' stays as it is.']); });
+  c.blanks.forEach(function (b, i) { if (S.off[sku + 'b' + i]) asks.push(['Should ' + b.field + ' Stay Empty?', pair('Suggested', b.value), b.field + ' stays empty.']); });
+  c.items.forEach(function (it, i) { if (S.off[sku + 'i' + i]) asks.push([it.move === 'add' ? 'Is ' + it.item + ' Really Not Included?' : 'Is ' + it.item + ' Included After All?', pair('The Photo Check Said', it.seen + ' (photo ' + it.photo + ')'), it.item + ' stays as listed.']); });
+  for (var a = 0; a < asks.length; a++) {
+    var note = await ask(asks[a][0], asks[a][1], 'e.g. the photo shows a different unit');
+    if (note === null) return;
+    notes.push('<li><b>Not Wrong</b> — “' + esc(note) + '” → Listing Health Notes. ' + esc(asks[a][2]) + '</li>');
+  }
+  c.wrong.forEach(function (w, i) { if (!S.off[sku + 'w' + i]) lines.push('<li><b>' + esc(w.field) + '</b> = “' + esc(val(sku + 'w' + i, w.now)) + '” in ' + w.where.map(function (x) { return WHERE[x]; }).filter(function (v, j, s) { return s.indexOf(v) === j; }).join(', ') + '</li>'); });
+  var nt = titleNow(c); if (nt !== c.title) lines.push('<li><b>Title</b> = “' + esc(nt) + '” (Shopify, and eBay on its next sync)</li>');
+  c.self.forEach(function (s, i) { var k = sku + 's' + i, p = S.picks[k]; lines.push('<li><b>' + esc(s.field) + '</b> = “' + esc(p === 9 ? val(k + 'x', '') : s.picks[p][1]) + '” in the Title, Spec Table and Hidden Fields</li>'); });
+  c.blanks.forEach(function (b, i) { var k = sku + 'b' + i; if (!S.off[k]) lines.push('<li><b>' + esc(b.field) + '</b> = “' + esc(val(k, b.value || '')) + '” in the Spec Table and its hidden field</li>'); });
+  c.cond.forEach(function (f, i) { lines.push('<li><b>' + esc(f) + '</b> written into the description: “' + esc(val(sku + 'c' + i, '')) + '”</li>'); });
+  c.items.forEach(function (it, i) { if (!S.off[sku + 'i' + i]) lines.push('<li>' + (it.move === 'add' ? '<b>' + esc(it.item) + '</b> added to Items Included' : '<b>' + esc(it.item) + '</b> moved to Not Included') + ' (the description’s list and its fields)</li>'); });
+  if (c.auto.length) lines.push('<li>Already filled earlier, no change: ' + c.auto.map(function (x) { return esc(x[0]) + ' → ' + esc(x[1]); }).join(', ') + '</li>');
+  finish(c, notes.length && !lines.length ? 'Marked Not Wrong' : 'Saved To The Listing', lines.concat(notes), false);
+}
+async function pvNotWrong(sku, relist) {
+  var c = S.cards.filter(function (x) { return x.sku === sku; })[0];
+  var note = await ask(relist ? 'Is The Collection Right As It Is?' : 'Are These Details Right As They Are?',
+    relist ? pair('Listed Under', c.relist.from.filter(Boolean).join(' › '), 'The Check Said', c.relist.to.filter(Boolean).join(' › ')) : pair('Listing', c.title),
+    relist ? 'e.g. it is a kit, not just a dock' : 'e.g. the photos are of a different unit');
+  if (note === null) return;
+  finish(c, 'Marked Not Wrong', ['<li>“' + esc(note) + '” → Listing Health Notes. Nothing on the listing changes, and it comes off this list.</li>'], true);
+}
+function pvRelisted(sku) { S.waiting[sku] = true; S.err = null; S.lastDone = null; draw(); }
+draw();
+</script>
+</body>
+</html>
