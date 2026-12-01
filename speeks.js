@@ -43,7 +43,10 @@
 // the 5-minute photo check and lister pop-ups — plus the December fixes.
 // 3.14.0 (2026-11-27): photo flags — It Sold, Not Wrong for listers, Fix The Order
 // For Me after a by-hand fix — and Claims notes that survive a redraw.
-const APP_VERSION = '3.14.0';
+// 3.15.0 (2026-12-01): the Development suite (dev.html — the pipeline board,
+// Submit a Ticket intake, GitHub sync, the Claude connector). Public patch note
+// kept to one line (Nick: "nothing big needed to display for public").
+const APP_VERSION = '3.15.0';
 
 // Every .version-tag on the page, not the first: a page is free to grow a second
 // without needing to touch this, and one did — the shop-floor board had one in
