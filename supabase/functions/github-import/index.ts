@@ -293,7 +293,7 @@ Deno.serve(async (req: Request) => {
           id: i.number, github_number: i.number,
           title: clip(i.title, 200).trim() || `GitHub issue #${i.number}`,
           description: clip(i.body, 20000),
-          type, area: null, priority: "normal", status,
+          type, area: null, status,
           assignee_id: asg.id, assignee_name: asg.name,
           reporter_id: rep.id, reporter_name: rep.name || "GitHub",
           stores: [], source: "github_import",

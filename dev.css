@@ -162,14 +162,12 @@ kbd {
 .dv-empty b { color: var(--text-2); font-weight: 600; font-size: 14px; }
 .dv-empty svg { width: 34px; height: 34px; color: var(--line-2); }
 
-/* ---- icons: status, priority, avatar ------------------------------------ */
+/* ---- icons: status, avatar ---------------------------------------------- */
 .dv-ico { display: inline-block; vertical-align: middle; flex: none; width: 16px; height: 16px; }
 .dv-back .dv-ico { width: 14px; height: 14px; }
 .dv-prop .dv-ico, .dv-chipsel .dv-ico, .dv-opt .dv-ico { width: 14px; height: 14px; color: var(--text-3); }
 .dv-prop .dv-st, .dv-chipsel .dv-st, .dv-opt .dv-st { color: inherit; }
 .dv-st { width: 14px; height: 14px; }
-.dv-pri { width: 14px; height: 14px; color: var(--text-3); }
-.dv-pri.urgent { color: #f97316; }
 .dv-avatar {
   width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; letter-spacing: .02em;
   color: #0c0f10; flex: none; user-select: none;
@@ -333,6 +331,10 @@ kbd {
 .dv-toast.bad i { background: var(--danger); }
 .dv-toast.out { opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; }
 .dv-toast a { color: var(--accent); margin-left: auto; text-decoration: none; font-weight: 600; white-space: nowrap; }
+.dv-toast-x { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: -4px -6px -4px auto; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
+.dv-toast a + .dv-toast-x { margin-left: 0; }
+.dv-toast-x:hover { background: var(--bg-hover); color: var(--text); }
+.dv-toast-x .dv-ico { width: 13px; height: 13px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
@@ -423,7 +425,6 @@ kbd {
 .dv-card-main { min-width: 0; }
 .dv-card-title { font-size: 12.8px; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .dv-card-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 11px; color: var(--text-3); min-width: 0; }
-.dv-card-meta .dv-pri { width: 12px; height: 12px; }
 .dv-card-id { font: 11px var(--mono); color: var(--text-3); white-space: nowrap; flex: none; }
 .dv-card-n { display: inline-flex; align-items: center; gap: 3px; }
 .dv-card-n .dv-ico { width: 11px; height: 11px; }

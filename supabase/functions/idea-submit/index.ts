@@ -250,7 +250,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: row, error } = await sb.from("dev_tickets").insert({
-      title: titleFrom(desc) || "Untitled", description: desc, type, area, tool, priority: "normal", status: "triage",
+      title: titleFrom(desc) || "Untitled", description: desc, type, area, tool, status: "triage",
       reporter_id: who.id, reporter_name: who.name, reporter_store: who.store || null,
       source: "idea",
       attachments: file ? [{ path: file.path, name: file.name, size: file.size, type: file.type }] : [],

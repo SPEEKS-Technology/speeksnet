@@ -103,7 +103,7 @@ var BR = 'Main-December-Update-2---Ethan';
 function dvFixture(opts) {
     var day = 86400000, now = Date.now();
     var T = function (id, status, extra) {
-        var b = { id: id, title: 'Ticket ' + id, description: 'What is wrong.', type: 'bug', area: 'b2b', priority: 'normal', status: status,
+        var b = { id: id, title: 'Ticket ' + id, description: 'What is wrong.', type: 'bug', area: 'b2b', status: status,
             assignee_id: null, assignee_name: null, reporter_id: 'e', reporter_name: 'Ethan Kushnir', reporter_store: 'CORP', stores: [],
             release_id: null, due: null, source: 'dev', github_number: null, closed_at: null, attachments: [], branch: null, branch_done: false,
             created_at: new Date(now - 5 * day).toISOString(), updated_at: new Date(now - id * 1000).toISOString() };
@@ -130,8 +130,8 @@ function dvFixture(opts) {
         ],
         tickets: [
             T(1000, 'triage', { source: 'idea', title: 'From the shop floor', tool: 'Picture Guide', attachments: [{ name: 'photo.jpg', url: 'https://example.invalid/signed' }, { name: 'old.pdf', url: null }] }),
-            T(1001, 'backlog', { priority: 'low', title: 'Low one' }),
-            T(1002, 'backlog', { priority: 'urgent', assignee_id: 'n', assignee_name: 'Nick Hettinger', title: 'Urgent one' }),
+            T(1001, 'backlog', { title: 'Low one' }),
+            T(1002, 'backlog', { assignee_id: 'n', assignee_name: 'Nick Hettinger', title: 'Urgent one' }),
             T(1003, 'in_progress', { area: 'claims', type: 'suggestion', title: 'Sort the B2B list by brand', branch: 'feat/b2b-sort', branch_done: true }),
             T(1004, 'in_progress', { type: 'improvement', title: '<b>Expense</b> export', branch: 'feat/b2b-sort' }),
             T(1005, 'in_review', { title: 'On a merged branch still', branch: 'feat/projects-completion-signoff' }),
@@ -186,6 +186,7 @@ function dvStage(opts) {
     Dev.closePop(); Dev.closeModal();
     Dev.setData(dvFixture(opts));
     Dev.S.query = ''; Dev.S.openId = null; Dev.S.editingDesc = false; Dev.S.editingComment = null; Dev.S.titleDraft = null;
+    Dev.S.typed = { comment: new Map(), desc: null, cedit: null }; Dev.S.sendingComment = null;
     Dev.S.fresh.clear(); Dev.S.landed.clear();
     Dev.renderShell(); Dev.renderAll();
     return document.getElementById('dvApp');
@@ -819,4 +820,141 @@ t('backlog: collapses to a rail that still takes a dropped card, and comes back'
     var back = !!document.querySelector('#dvBacklog .dv-card') && !Dev.layout.collapsed;
     try { localStorage.removeItem('dv.blc'); } catch (_) {}
     return back || 'did not expand';
+});
+
+// ---- 2026-12-01: the launch review's polish ------------------------------------
+// A refresh (realtime, coming back to the tab, any save) redraws the panel; what
+// was being typed used to go with it. renderPanel is what load() → renderAll calls.
+function typeInto(id, v) { var el = document.getElementById(id); el.value = v; Dev.onInput({ target: el }); return el; }
+t('typing: a half-written comment survives a redraw, keeps the focus, and waits per ticket', function () {
+    dvStage(); Dev.open(1003);
+    var ta = typeInto('dvComposer', 'half a thought');
+    ta.focus();
+    Dev.renderPanel();
+    var now = document.getElementById('dvComposer');
+    if (now === ta) return 'the panel was not redrawn';
+    if (now.value !== 'half a thought') return 'composer after a redraw: ' + JSON.stringify(now.value);
+    if (document.activeElement !== now) return 'focus lost to ' + (document.activeElement && document.activeElement.id);
+    Dev.open(1001);
+    if (document.getElementById('dvComposer').value) return 'another ticket shows the draft';
+    Dev.open(1003);
+    var back = document.getElementById('dvComposer').value;
+    Dev.closePanel();
+    return back === 'half a thought' || 'draft gone after switching tickets: ' + JSON.stringify(back);
+});
+t('typing: a description being edited survives a redraw', function () {
+    dvStage(); Dev.open(1003);
+    Dev.onClick({ target: document.querySelector('[data-act="desc-edit"]') });
+    typeInto('dvDescEdit', 'What is wrong, rewritten');
+    Dev.renderPanel();
+    var v = (document.getElementById('dvDescEdit') || {}).value;
+    Dev.onClick({ target: document.querySelector('[data-act="desc-cancel"]') });
+    if (v !== 'What is wrong, rewritten') return 'after a redraw: ' + JSON.stringify(v);
+    Dev.onClick({ target: document.querySelector('[data-act="desc-edit"]') });
+    var fresh = document.getElementById('dvDescEdit').value;
+    Dev.closePanel();
+    return fresh === 'What is wrong.' || 'Cancel kept the edit: ' + JSON.stringify(fresh);
+});
+t('typing: a comment being edited survives a redraw', function () {
+    dvStage(); Dev.open(1003);
+    Dev.onClick({ target: document.querySelector('[data-act="comment-edit"][data-cid="10"]') });
+    typeInto('dvCommentEdit', 'Mine to fix, today.');
+    Dev.renderPanel();
+    var v = (document.getElementById('dvCommentEdit') || {}).value;
+    Dev.closePanel();
+    return v === 'Mine to fix, today.' || 'after a redraw: ' + JSON.stringify(v);
+});
+t('typing: the title mid-edit survives a redraw, and the swap does not save it', function () {
+    dvStage(); Dev.open(1003);
+    var h = document.getElementById('dvTitle');
+    h.focus();
+    h.textContent = 'Sort the B2B list by brand and model';
+    var sent = DV_SENT.length;
+    Dev.renderPanel();
+    var now = document.getElementById('dvTitle');
+    var ok = now !== h && now.textContent === 'Sort the B2B list by brand and model' && document.activeElement === now;
+    var saved = DV_SENT.slice(sent).some(function (x) { return x.body && x.body.action === 'edit'; });
+    now.textContent = Dev.idx.byId.get(1003).title;
+    Dev.closePanel();
+    if (saved) return 'the redraw saved the half-typed title';
+    return ok || 'title after a redraw: ' + JSON.stringify(now.textContent) + ', focused ' + (document.activeElement === now);
+});
+t('typing: a sent comment clears its draft', function () {
+    dvStage(); Dev.open(1004);
+    typeInto('dvComposer', 'Shipping this today');
+    var sent = DV_SENT.length;
+    Dev.onClick({ target: document.querySelector('[data-act="comment"]') });
+    return new Promise(function (res) { setTimeout(res, 30); }).then(function () {
+        var c = DV_SENT.slice(sent).filter(function (x) { return x.body && x.body.action === 'comment'; })[0];
+        var left = Dev.S.typed.comment.get(1004);
+        Dev.closePanel();
+        if (!c || c.body.body !== 'Shipping this today') return 'sent ' + JSON.stringify(c && c.body);
+        return !left || 'draft still held: ' + left;
+    });
+});
+var CONFIRM_ENTER = (function () {
+    dvStage();
+    var sent = DV_SENT.length;
+    var p = Dev.deleteTicket(Dev.idx.byId.get(1001));
+    var dlg = document.querySelector('.dv-confirm');
+    var no = dlg && dlg.querySelector('[data-no]');
+    var startsOnCancel = document.activeElement === no;
+    // Enter with Cancel focused: the keydown must not say yes (its click is Cancel's own).
+    // (Matched on 1001: DELETE_DONE's own delete of 1002 is sent after this runs.)
+    var e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    if (no) no.dispatchEvent(e);
+    var stillOpen = !!document.querySelector('.dv-confirm');
+    if (no) no.click();
+    return p.then(function () {
+        return { startsOnCancel: startsOnCancel, stillOpen: stillOpen,
+            deleted: DV_SENT.slice(sent).some(function (x) { return x.body && x.body.action === 'delete_ticket' && x.body.id === 1001; }) };
+    });
+})();
+t('delete: the dialog opens on Cancel, and Enter there keeps the ticket', function () {
+    return CONFIRM_ENTER.then(function (r) {
+        if (!r.startsOnCancel) return 'the dialog did not open on Cancel';
+        if (r.deleted) return 'Enter on Cancel deleted the ticket';
+        return r.stillOpen || 'Enter on Cancel closed the dialog as a yes';
+    });
+});
+t('new ticket: closed without creating, the words are kept for next time, and it says so', function () {
+    dvStage();
+    Dev.newTicket();
+    typeInto('dvNewTitle', 'Half a ticket');
+    typeInto('dvNewDesc', 'Some of the why');
+    Dev.closeModal();
+    var said = Array.prototype.some.call(document.querySelectorAll('.dv-toast'), function (x) { return /Draft kept/.test(x.textContent); });
+    Dev.newTicket();
+    var t1 = document.getElementById('dvNewTitle').value, d1 = document.getElementById('dvNewDesc').value;
+    Dev.onClick({ target: document.querySelector('[data-note-pr="590"]') });
+    var prTitle = document.getElementById('dvNewTitle').value;
+    Dev.closeModal();
+    if (!said) return 'no "Draft kept" toast';
+    if (t1 !== 'Half a ticket' || d1 !== 'Some of the why') return 'reopened with ' + JSON.stringify([t1, d1]);
+    return prTitle === 'B2B: Recycle Out modal' || 'a PR patch note picked up the draft: ' + prTitle;
+});
+t('new ticket: creating clears the kept draft', function () {
+    dvStage();
+    Dev.newTicket();
+    typeInto('dvNewTitle', 'Made for real');
+    Dev.onClick({ target: document.querySelector('[data-act="new-create"]') });
+    return new Promise(function (res) { setTimeout(res, 30); }).then(function () {
+        Dev.closeModal();
+        Dev.newTicket();
+        var v = document.getElementById('dvNewTitle').value;
+        Dev.closeModal();
+        return v === '' || 'the next New Ticket opened with ' + JSON.stringify(v);
+    });
+});
+t('toast: a × puts it away at once', function () {
+    Dev.toast('Something to dismiss');
+    var all = document.querySelectorAll('.dv-toast');
+    var el = all[all.length - 1];
+    var x = el && el.querySelector('.dv-toast-x');
+    if (!x) return 'no × on the toast';
+    x.click();
+    return !el.isConnected || 'still there after ×';
+});
+t('priority: no priority code left in the suite', function () {
+    return typeof Dev.priIcon === 'undefined' || 'priIcon is still exported';
 });

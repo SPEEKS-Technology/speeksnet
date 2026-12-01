@@ -66,7 +66,8 @@ const DEFAULTS: Record<string, string[]> = {
 
 const STATUSES = ["triage", "backlog", "in_progress", "in_review", "on_prerelease", "done", "wont_do"];
 const CLOSED = ["done", "wont_do"];
-const PRIORITIES = ["low", "normal", "high", "urgent"];
+// No priority (Nick, 2026-11-25, and again 2026-12-01: "I dont want priority on
+// any tickets"). Nothing here reads or writes dev_tickets.priority any more.
 const STORES = ["OVL", "LEE", "WSP", "MPL", "BAL", "CORP"];
 
 const roleSlug = (role: string) =>
@@ -427,7 +428,6 @@ Deno.serve(async (req: Request) => {
     if (!rel.ok) return json({ success: false, error: "That release no longer exists." }, 400);
     const who = assignee(b.assignee_id);
     if (!who.ok) return json({ success: false, error: "Tickets can only be assigned to someone with the development tracker." }, 400);
-    const priority = PRIORITIES.includes(String(b.priority)) ? String(b.priority) : "normal";
     // A dev creating a ticket has already triaged it, so it starts in the
     // backlog unless they say otherwise. (Phase 3's intake lands in triage.)
     // Straight onto a branch, if one was named (the connector's create + assign).
@@ -445,7 +445,7 @@ Deno.serve(async (req: Request) => {
     const status = merged ? "on_prerelease" : onBranch ? "in_progress" : ["triage", "backlog"].includes(String(b.status)) ? String(b.status) : "backlog";
     const { data: row, error } = await sb.from("dev_tickets").insert({
       branch: onBranch, ...(merged ? { branch_done: true, branch_done_at: now } : {}),
-      title, description: clip(b.description, 20000) || "", type, area: area.value, priority, status,
+      title, description: clip(b.description, 20000) || "", type, area: area.value, status,
       assignee_id: who.ref?.id ?? null, assignee_name: who.ref?.name ?? null,
       reporter_id: me.id, reporter_name: me.name, reporter_store: viewer.store || null,
       stores: storeList(b.stores), release_id: merged ? nextId : rel.value, due: day(b.due), source: "dev",
@@ -504,10 +504,6 @@ Deno.serve(async (req: Request) => {
         const area = await checkArea(b.area);
         if (!area.ok) return json({ success: false, error: "That area isn't on the list." }, 400);
         set("area", area.value);
-      }
-      if ("priority" in b) {
-        if (!PRIORITIES.includes(String(b.priority))) return json({ success: false, error: "Pick a priority." }, 400);
-        set("priority", String(b.priority));
       }
       if ("stores" in b) set("stores", storeList(b.stores));
       if ("due" in b) set("due", day(b.due));

@@ -25,7 +25,7 @@ function fixture() {
     var now = Date.now();
     var T = function (id, status, extra) {
         var b = { id: id, title: 'Ticket ' + id + ' — callback list does not refresh after a match is made on the QuickPortal widget', description: 'Steps, what happens, what should. ' + LONG,
-            type: 'improvement', area: 'quickportal', priority: 'urgent', status: status, assignee_id: 'e', assignee_name: 'Alexandra Longname-Hyphenated',
+            type: 'improvement', area: 'quickportal', status: status, assignee_id: 'e', assignee_name: 'Alexandra Longname-Hyphenated',
             reporter_id: 'e', reporter_name: 'Ethan Kushnir', reporter_store: 'CORP', stores: ['OVL', 'LEE', 'WSP', 'MPL', 'BAL', 'CORP'],
             release_id: 14, due: '2026-12-01', source: 'github_import', github_number: id, closed_at: null, branch: null, branch_done: false,
             attachments: [{ name: 'a-very-long-screenshot-file-name-from-a-phone-IMG_20261119_123456789.jpg', url: LONG }],
@@ -34,7 +34,7 @@ function fixture() {
         return b;
     };
     var many = [];
-    for (var i = 0; i < 14; i++) many.push(T(600 + i, 'backlog', { priority: 'normal', type: i % 2 ? 'bug' : 'suggestion' }));
+    for (var i = 0; i < 14; i++) many.push(T(600 + i, 'backlog', { type: i % 2 ? 'bug' : 'suggestion' }));
     return {
         me: { id: 'n', name: 'Nick Hettinger', test: false }, can: { dev: true },
         pipeline: {

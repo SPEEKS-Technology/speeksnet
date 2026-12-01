@@ -368,6 +368,14 @@ Three mockup rounds in `prototypes/dev-pipeline-mock.html`; the third is the one
 - **Go live through Claude: not built** — Go live itself (Phase 6, step 5) isn't built yet. When it is, the same two-step confirm pattern applies. It also needs the App on `main`'s push allow-list (Phase 7), since `main` has an empty allow-list with `enforce_admins`.
 - Tests: `scripts/dev-mcp-sim.mjs` (25) for the connector's tools; dev-tracker 74.
 
+**Cycle 6 — launch polish (2026-12-01).** From a read-through of `dev.js`; Nick: fix all of it, and *"I dont want priority on any tickets."*
+- **Typing survives a refresh.** Every refresh (realtime, coming back to the tab, any save) rebuilt the panel and wiped a half-written comment, a description or comment mid-edit, and the title mid-edit. The text now lives in `S.typed` (comments per ticket, so a draft waits on its ticket), the boxes are drawn from it, and focus and cursor are put back. The title's blur-to-save is ignored while it's swapped (`S.redrawing`).
+- **Enter in the delete dialog** used to mean yes wherever focus was — Tab to Cancel, Enter, and the ticket and its GitHub issue were gone. Enter now presses only the focused button, and a delete dialog opens on **Cancel**. A click outside resolves it as no. Start a branch's Enter no longer fires on a focused Cancel either.
+- **New Ticket keeps its draft** when closed without creating (a click outside, Esc, ×), says "Draft kept", and reopens with it; creating clears it. A PR's patch note never uses it.
+- **Toasts** have a ×, and a pointer resting on one holds it.
+- **Priority is gone from the code**: `dev.js`/`dev.css` (constants, icon, styles), and `dev-tickets` (no longer accepted on create/edit), `github-import` and `idea-submit` (no longer written). The `dev_tickets.priority` column (0188, `not null default 'normal'`) is still there — the live functions write it until these three are deployed. Drop it in a migration only **after** that deploy.
+- Checks: dev-tracker 84 (+10), the others unchanged and passing. `dev.js`/`dev.css` bumped to `20261201a`.
+
 **Before the merge — in this order (each needs the Supabase connector authorised, and Nick's OK):**
 1. `list_migrations`, and `git ls-tree` every open branch — 0214 was free on every branch on 2026-11-29 (highest file 0213; 0212 on no branch), but the **database wasn't checked**. Renumber if taken.
 2. Apply 0214.

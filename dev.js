@@ -59,13 +59,6 @@ const STATUS = {
 };
 const OPEN = ['triage', 'backlog', 'in_progress', 'in_review'];
 const CLOSED = ['done', 'wont_do'];
-const PRIORITY = {
-    urgent: { label: 'Urgent', rank: 0 },
-    high:   { label: 'High',   rank: 1 },
-    normal: { label: 'Normal', rank: 2 },
-    low:    { label: 'Low',    rank: 3 },
-};
-const PRIORITY_ORDER = ['urgent', 'high', 'normal', 'low'];
 const STORES = ['OVL', 'LEE', 'WSP', 'MPL', 'BAL', 'CORP'];
 const PREFIXES = ['feat', 'fix', 'chore'];
 const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
@@ -102,6 +95,11 @@ const S = {
     landed: new Set(),   // ticket ids to flash once (just moved)
     fresh: new Set(),    // branches just started here, not synced yet
     titleDraft: null,    // the next update's title while it's being typed
+    // Text typed into the panel, kept across redraws (renderPanel): a comment
+    // per ticket, the description being edited, the comment being edited.
+    typed: { comment: new Map(), desc: null, cedit: null },
+    sendingComment: null,
+    redrawing: false,
     live: false,
     loading: false,
     syncing: false,
@@ -209,12 +207,6 @@ function stIcon(status, extra) {
     }
     return `<svg class="dv-ico dv-st ${extra || ''}" viewBox="0 0 14 14" aria-label="${esc((STATUS[status] || {}).label || status)}">${body}</svg>`;
 }
-function priIcon(p) {
-    if (p === 'urgent') return `<svg class="dv-ico dv-pri urgent" viewBox="0 0 14 14" aria-label="Urgent"><rect x="1" y="1" width="12" height="12" rx="3" fill="currentColor"/><path d="M7 3.8v3.9" stroke="#0c0f10" stroke-width="1.8" stroke-linecap="round"/><circle cx="7" cy="10" r="1" fill="#0c0f10"/></svg>`;
-    const n = p === 'high' ? 3 : p === 'normal' ? 2 : 1;
-    const bar = (i, h) => `<rect x="${1.5 + i * 4}" y="${12 - h}" width="3" height="${h}" rx="1" fill="currentColor" opacity="${i < n ? 1 : .28}"/>`;
-    return `<svg class="dv-ico dv-pri" viewBox="0 0 14 14" aria-label="${esc((PRIORITY[p] || {}).label || p)}">${bar(0, 5)}${bar(1, 8)}${bar(2, 11)}</svg>`;
-}
 
 // ---- server ----------------------------------------------------------------
 // The checks swap the network for a stub (Dev.stub); the page never does.
@@ -302,8 +294,8 @@ function matchesQuery(t, q) {
     return words.every((w) => hay.includes(w));
 }
 const shown = (t) => !S.query.trim() || matchesQuery(t, S.query.trim());
-// Tickets have no priority (Nick, 2026-11-25 — the column stays in the data,
-// unused). The Backlog reads newest first; a branch reads in the order its
+// Tickets have no priority (Nick, 2026-11-25; 2026-12-01: "I dont want priority
+// on any tickets" — the code is gone too). The Backlog reads newest first; a branch reads in the order its
 // tickets were raised, like a to-do list.
 const newestFirst = (a, b) => Number(b.id) - Number(a.id);
 const backlogTickets = () => tickets().filter((t) => isOpen(t) && !t.branch).sort(newestFirst);
@@ -614,7 +606,7 @@ function open(id) {
     // Opened from the Release history: the ticket takes the panel, and Esc (or
     // its back link) returns to the history where it was.
     if (S.history) { S.history = false; S.histBack = true; }
-    if (S.openId !== Number(id)) { S.editingDesc = false; S.editingComment = null; }
+    if (S.openId !== Number(id)) { S.editingDesc = false; S.editingComment = null; S.typed.desc = null; S.typed.cedit = null; }
     S.openId = Number(id);
     $$('.dv-card.open').forEach((c) => c.classList.remove('open'));
     const card = $(`.dv-card[data-id="${Number(id)}"]`);
@@ -625,7 +617,7 @@ function open(id) {
 function closePanel() {
     if (S.history) { S.history = false; renderPanel(); return; }
     if (S.openId == null) return;
-    S.openId = null; S.editingDesc = false;
+    S.openId = null; S.editingDesc = false; S.editingComment = null; S.typed.desc = null; S.typed.cedit = null;
     // Back to the history it was opened from, rather than shut.
     if (S.histBack) { S.histBack = false; S.history = true; }
     $$('.dv-card.open').forEach((c) => c.classList.remove('open'));
@@ -778,7 +770,7 @@ function activityHtml(t) {
         const c = x.c;
         const mine = c.source === 'speeksnet' && me().id && String(c.author_id || '') === String(me().id) && canWrite();
         const body = S.editingComment === Number(c.id)
-            ? `<textarea class="dv-desc-edit" id="dvCommentEdit" style="min-height:70px">${esc(c.body)}</textarea>
+            ? `<textarea class="dv-desc-edit" id="dvCommentEdit" style="min-height:70px">${esc(S.typed.cedit && S.typed.cedit.cid === Number(c.id) ? S.typed.cedit.v : c.body)}</textarea>
                <div class="dv-desc-actions"><button class="dv-btn dv-btn-ghost dv-btn-sm" data-act="comment-cancel">Cancel</button><button class="dv-btn dv-btn-primary dv-btn-sm" data-act="comment-save" data-cid="${c.id}">Save</button></div>`
             : `<div class="dv-comment-body">${esc(c.body)}</div>`;
         return `<li class="dv-comment"><span class="dv-ev-dot" style="padding-top:8px">${avatar(c.author_name)}</span><div class="dv-comment-box">
@@ -787,7 +779,7 @@ function activityHtml(t) {
     }).join('');
     return `<div class="dv-sec"><div class="dv-sec-head"><h3>Activity</h3></div>
         <ul class="dv-activity">${items}</ul>
-        ${canWrite() ? `<div class="dv-composer"><textarea id="dvComposer" placeholder="Leave a comment…" rows="2"></textarea>
+        ${canWrite() ? `<div class="dv-composer"><textarea id="dvComposer" placeholder="Leave a comment…" rows="2"${S.sendingComment === Number(t.id) ? ' disabled' : ''}>${esc(S.typed.comment.get(Number(t.id)) || '')}</textarea>
             <div class="dv-composer-foot"><span><kbd>Ctrl</kbd> <kbd>Enter</kbd> to send</span><button class="dv-btn dv-btn-primary dv-btn-sm" data-act="comment">Comment</button></div></div>` : ''}
     </div>`;
 }
@@ -816,9 +808,23 @@ function renderPanel() {
         ? `<a class="dv-file" href="${esc(a.url)}" target="_blank" rel="noopener">${ICON.file}<span>${esc(a.name || 'attachment')}</span></a>`
         : `<span class="dv-file" title="The link expired — reload">${ICON.file}<span>${esc(a.name || 'attachment')}</span></span>`).join('')}</div></div>` : '';
     const desc = S.editingDesc
-        ? `<textarea class="dv-desc-edit" id="dvDescEdit" placeholder="What's wrong, what's wanted, how to tell it's done.">${esc(t.description || '')}</textarea>
+        ? `<textarea class="dv-desc-edit" id="dvDescEdit" placeholder="What's wrong, what's wanted, how to tell it's done.">${esc(S.typed.desc && S.typed.desc.id === Number(t.id) ? S.typed.desc.v : (t.description || ''))}</textarea>
            <div class="dv-desc-actions"><span class="dv-muted" style="margin-right:auto;font-size:11.5px"><kbd>Ctrl</kbd> <kbd>Enter</kbd> to save</span><button class="dv-btn dv-btn-ghost dv-btn-sm" data-act="desc-cancel">Cancel</button><button class="dv-btn dv-btn-primary dv-btn-sm" data-act="desc-save">Save</button></div>`
         : `<div class="dv-desc${t.description ? '' : ' placeholder'}${w ? ' dv-editable' : ''}" ${w ? 'data-act="desc-edit" title="Click to edit"' : ''}>${t.description ? esc(t.description) : (w ? 'Add a description…' : 'No description.')}</div>`;
+    // WHAT'S BEING TYPED SURVIVES A REDRAW (2026-12-01 launch review). Every
+    // refresh rebuilds the panel — the other dev's change arriving by realtime,
+    // coming back to the tab, any save — and used to wipe a half-written comment,
+    // a description or comment being edited, and the title mid-edit. The text
+    // lives in S.typed (onInput), the boxes are drawn from it, and the focus and
+    // cursor go back where they were. The title is contenteditable, so it is
+    // carried over here, with its blur (= save) ignored while it's swapped.
+    const same = kept === `SN-${t.id}`;
+    const a = document.activeElement;
+    const focused = same && a && had.contains(a) && ['dvComposer', 'dvDescEdit', 'dvCommentEdit', 'dvTitle'].includes(a.id) ? a.id : null;
+    const sel = focused && focused !== 'dvTitle' ? [a.selectionStart, a.selectionEnd] : null;
+    const titleText = focused === 'dvTitle' ? a.textContent : null;
+    const hadDescEdit = same && !!had.querySelector('#dvDescEdit');
+    S.redrawing = true;
     host.innerHTML = `<aside class="dv-panel" aria-label="SN-${t.id}">
         <div class="dv-panel-top">
             ${S.histBack ? `<button class="dv-btn dv-btn-ghost dv-btn-sm" data-act="hist-back" title="Back to the Release history (Esc)">${ICON.back}History</button>` : ''}
@@ -851,6 +857,7 @@ function renderPanel() {
             ${activityHtml(t)}
         </div>
     </aside>`;
+    S.redrawing = false;
     settle();
     const title = $('#dvTitle');
     if (title && w) {
@@ -858,10 +865,25 @@ function renderPanel() {
             if (e.key === 'Enter') { e.preventDefault(); title.blur(); }
             if (e.key === 'Escape') { e.stopPropagation(); title.textContent = t.title; title.blur(); }
         });
-        title.addEventListener('blur', () => saveTitle(t, title.textContent));
+        title.addEventListener('blur', () => { if (!S.redrawing) saveTitle(t, title.textContent); });
     }
+    const back = focused && $('#' + focused);
+    if (back) {
+        if (focused === 'dvTitle') {
+            back.textContent = titleText;
+            back.focus();
+            const r = document.createRange(); r.selectNodeContents(back); r.collapse(false);
+            const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        } else {
+            back.focus();
+            try { back.setSelectionRange(sel[0], sel[1]); } catch (_) {}
+        }
+        return;
+    }
+    // The description box takes the focus when it OPENS, not on every redraw
+    // (that stole it from wherever you'd clicked since).
     const descEdit = $('#dvDescEdit');
-    if (descEdit) { descEdit.focus(); descEdit.setSelectionRange(descEdit.value.length, descEdit.value.length); }
+    if (descEdit && !hadDescEdit) { descEdit.focus(); descEdit.setSelectionRange(descEdit.value.length, descEdit.value.length); }
 }
 
 // ---- popovers ----------------------------------------------------------------
@@ -953,7 +975,8 @@ function formPop(anchor, html, onReady) {
 
 // ---- modals: new ticket, new branch, confirm, shortcuts ---------------------
 let modal = null;
-function closeModal() { if (modal) { modal.remove(); modal = null; } }
+// A modal may set m._onClose: run however it closes (Esc, ×, Cancel, a click outside).
+function closeModal() { if (modal) { const m = modal; modal = null; m.remove(); if (m._onClose) m._onClose(); } }
 function openModal(html, cls) {
     closePop(); closeModal();
     const scrim = document.createElement('div');
@@ -968,11 +991,22 @@ function confirmDialog({ title, body, ok, danger }) {
     return new Promise((resolve) => {
         const m = openModal(`<div class="dv-modal-body"><h2>${esc(title)}</h2><p>${body}</p></div>
             <div class="dv-modal-foot"><button class="dv-btn dv-btn-ghost" data-no>Cancel</button><button class="dv-btn ${danger ? 'dv-btn-danger' : 'dv-btn-primary'}" data-yes>${esc(ok || 'OK')}</button></div>`, 'dv-confirm');
-        const done = (v) => { closeModal(); resolve(v); };
+        let settled = false;
+        const done = (v) => { if (settled) return; settled = true; resolve(v); closeModal(); };
+        m._onClose = () => done(false);   // a click outside is a no
+
         $('[data-yes]', m).addEventListener('click', () => done(true));
         $('[data-no]', m).addEventListener('click', () => done(false));
-        m.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } if (e.key === 'Enter') { e.preventDefault(); done(true); } });
-        $('[data-yes]', m).focus();
+        // Enter presses the button that has focus, and only that one (2026-12-01
+        // launch review): it used to mean "yes" wherever focus was, so Tab to
+        // Cancel + Enter deleted a ticket and its GitHub issue for good. A focused
+        // button's own Enter is its click; Enter anywhere else does nothing.
+        m.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') { e.stopPropagation(); done(false); }
+            if (e.key === 'Enter' && !(e.target.closest && e.target.closest('button'))) e.preventDefault();
+        });
+        // A delete can't be undone, so it opens on Cancel: a reflex Enter keeps the ticket.
+        $(danger ? '[data-no]' : '[data-yes]', m).focus();
     });
 }
 function shortcuts() {
@@ -985,7 +1019,11 @@ function shortcuts() {
         <p class="dv-keys-tip">Drag a ticket onto a branch to start it, or back to the Backlog to put it off.</p></div>`, 'dv-keys');
 }
 
-const draft = { type: 'task', area: '', assignee_id: '', branch: '', prerelease: false };
+// title / desc: what was typed, KEPT when the form closes without creating
+// (2026-12-01 launch review — a stray click outside it, or Esc, used to lose
+// it). The next New Ticket opens with it; creating clears it. A patch note for
+// a merged PR (prerelease) is its own thing and never touches it.
+const draft = { type: 'task', area: '', assignee_id: '', branch: '', prerelease: false, title: '', desc: '' };
 // newTicket()            a new ticket in the Backlog
 // newTicket('feat/x')    …straight onto that branch
 // newTicket({ pr })      the patch note for a PR already merged into pre-release
@@ -999,11 +1037,11 @@ function newTicket(arg) {
     draft.prerelease = !!pr;
     const m = openModal(`<div class="dv-modal-top">${pr ? `${ICON.merge}Patch note for PR #${pr.pr_number}` : `${ICON.plus}New ticket`}<button class="dv-icon-btn" data-act="modal-close" title="Close (Esc)">${ICON.x}</button></div>
         <div class="dv-modal-body">
-            <input class="dv-new-title" id="dvNewTitle" placeholder="${pr ? 'What changed, for a store manager' : 'Ticket title'}" maxlength="200" autocomplete="off" value="${pr ? esc(pr.title) : ''}">
+            <input class="dv-new-title" id="dvNewTitle" placeholder="${pr ? 'What changed, for a store manager' : 'Ticket title'}" maxlength="200" autocomplete="off" value="${esc(pr ? pr.title : draft.title)}">
             <div class="dv-new-hint">${pr
                 ? `Already merged into pre-release${pr.head ? ` from <span class="dv-mono">${esc(pr.head)}</span>` : ''}. This goes straight into the next update's patch notes — reword the PR's title for a store manager.`
                 : 'The title becomes the patch note, word for word — write it for a store manager.'}</div>
-            <textarea class="dv-new-desc" id="dvNewDesc" placeholder="Add a description…"></textarea>
+            <textarea class="dv-new-desc" id="dvNewDesc" placeholder="Add a description…">${pr ? '' : esc(draft.desc)}</textarea>
         </div>
         <div class="dv-new-props" id="dvNewProps"></div>
         <div class="dv-modal-foot"><span><kbd>Ctrl</kbd> <kbd>Enter</kbd> to create</span>
@@ -1012,9 +1050,12 @@ function newTicket(arg) {
     drawDraftProps();
     const title = $('#dvNewTitle', m), desc = $('#dvNewDesc', m);
     title.focus();
-    if (pr) title.select();
+    if (pr) title.select(); else title.setSelectionRange(title.value.length, title.value.length);
     const grow = () => { desc.style.height = 'auto'; desc.style.height = Math.min(desc.scrollHeight, innerHeight * .4) + 'px'; };
     desc.addEventListener('input', grow);
+    if (desc.value) grow();
+    // Closed without creating: the words stay in draft for next time, and it says so.
+    if (!pr) m._onClose = () => { if (draft.title.trim() || draft.desc.trim()) toast('Draft kept — New Ticket opens with it'); };
     title.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); desc.focus(); } });
     m.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); createTicket(); }
@@ -1041,9 +1082,11 @@ async function createTicket() {
     try {
         const r = await post({ action: 'create', title: title.trim(), description: $('#dvNewDesc').value, type: draft.type, area: draft.area || null,
             assignee_id: draft.assignee_id || null, branch: draft.branch || null, stores: [], ...(draft.prerelease ? { prerelease: true } : {}) });
-        closeModal();
         const wasNote = draft.prerelease;
+        // Cleared BEFORE the close, so closing doesn't announce a kept draft.
+        if (!wasNote) Object.assign(draft, { title: '', desc: '' });
         Object.assign(draft, { area: '', assignee_id: '', branch: '', prerelease: false });
+        closeModal();
         if (r.ticket) S.landed.add(Number(r.ticket.id));
         await load(true);
         toast(wasNote ? `SN-${r.ticket && r.ticket.id} added to the patch notes`
@@ -1101,7 +1144,8 @@ function newBranch(withIds) {
     };
     $('#dvBrGo', m).addEventListener('click', go);
     m.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && e.target.tagName !== 'SELECT') { e.preventDefault(); go(); }
+        // Enter in the name box creates; on a focused button (Cancel) it's that button's click.
+        if (e.key === 'Enter' && !['SELECT', 'BUTTON'].includes(e.target.tagName)) { e.preventDefault(); go(); }
         if (e.key === 'Escape') { e.stopPropagation(); closeModal(); }
     });
 }
@@ -1113,10 +1157,18 @@ function toast(msg, opts) {
     if (!host) return;
     const el = document.createElement('div');
     el.className = `dv-toast${o.bad ? ' bad' : ''}`;
-    el.innerHTML = `<i></i><span>${esc(msg)}</span>${o.action ? `<a href="#" data-toast-act>${esc(o.action.label)}</a>` : ''}`;
+    el.innerHTML = `<i></i><span>${esc(msg)}</span>${o.action ? `<a href="#" data-toast-act>${esc(o.action.label)}</a>` : ''}<button class="dv-toast-x" data-toast-x title="Dismiss" aria-label="Dismiss">${ICON.x}</button>`;
     if (o.action) $('[data-toast-act]', el).addEventListener('click', (e) => { e.preventDefault(); o.action.fn(); el.remove(); });
+    // A × to put it away now; a pointer resting on it holds it there to be read
+    // (an error is often the one thing worth reading twice).
+    let timer = null;
+    const leave = () => { el.classList.add('out'); setTimeout(() => el.remove(), 220); };
+    const arm = () => { clearTimeout(timer); timer = setTimeout(leave, o.bad ? 5200 : 3200); };
+    $('[data-toast-x]', el).addEventListener('click', (e) => { e.stopPropagation(); clearTimeout(timer); el.remove(); });
+    el.addEventListener('mouseenter', () => clearTimeout(timer));
+    el.addEventListener('mouseleave', arm);
     host.appendChild(el);
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, o.bad ? 5200 : 3200);
+    arm();
 }
 async function copy(text, what) {
     try { await navigator.clipboard.writeText(text); toast(`${what || 'Copied'} to the clipboard`); }
@@ -1308,14 +1360,22 @@ async function sendComment(t) {
     const ta = $('#dvComposer');
     const body = (ta && ta.value || '').trim();
     if (!body) { if (ta) ta.focus(); return; }
-    ta.disabled = true;
+    const id = Number(t.id);
+    if (S.sendingComment === id) return;
+    // The box on screen may be a fresh one by the time the send answers (a
+    // redraw), or another ticket's (the panel moved on) — so look it up then.
+    const box = () => (S.openId === id ? $('#dvComposer') : null);
+    S.sendingComment = id; ta.disabled = true;
     try {
         await post({ action: 'comment', id: t.id, body });
-        ta.value = '';
+        S.sendingComment = null;
+        S.typed.comment.delete(id);
+        const now = box(); if (now) { now.value = ''; now.disabled = false; }
         await load(true);
-        const again = $('#dvComposer'); if (again) again.focus();
+        const again = box(); if (again) again.focus();
     } catch (e) {
-        ta.disabled = false;
+        S.sendingComment = null;
+        const now = box(); if (now) now.disabled = false;
         toast(`Comment not sent — ${e.message}`, { bad: true });
     }
 }
@@ -1326,6 +1386,7 @@ async function saveComment(t, cid) {
     try {
         await post({ action: 'edit_comment', id: t.id, comment_id: Number(cid), body });
         S.editingComment = null;
+        S.typed.cedit = null;
         await load(true);
     } catch (e) { toast(`Not saved — ${e.message}`, { bad: true }); }
 }
@@ -1713,15 +1774,23 @@ function onClick(e) {
         case 'delete': return t && deleteTicket(t);
         case 'copy-link': return t && copy(`${location.origin}${location.pathname}#SN-${t.id}`, `Link to SN-${t.id} copied`);
         case 'desc-edit': S.editingDesc = true; return renderPanel();
-        case 'desc-cancel': S.editingDesc = false; return renderPanel();
+        case 'desc-cancel': S.editingDesc = false; S.typed.desc = null; return renderPanel();
         case 'desc-save': return t && saveDesc(t);
         case 'comment': return t && sendComment(t);
-        case 'comment-edit': S.editingComment = Number(d.cid); renderPanel(); { const ta = $('#dvCommentEdit'); if (ta) ta.focus(); } return;
-        case 'comment-cancel': S.editingComment = null; return renderPanel();
+        case 'comment-edit': S.editingComment = Number(d.cid); S.typed.cedit = null; renderPanel(); { const ta = $('#dvCommentEdit'); if (ta) ta.focus(); } return;
+        case 'comment-cancel': S.editingComment = null; S.typed.cedit = null; return renderPanel();
         case 'comment-save': return t && saveComment(t, d.cid);
     }
 }
 function onInput(e) {
+    const id = e.target && e.target.id;
+    if (id === 'dvComposer' && S.openId != null) {
+        if (e.target.value) S.typed.comment.set(S.openId, e.target.value); else S.typed.comment.delete(S.openId);
+    }
+    if (id === 'dvDescEdit' && S.openId != null) S.typed.desc = { id: S.openId, v: e.target.value };
+    if (id === 'dvCommentEdit' && S.editingComment != null) S.typed.cedit = { cid: S.editingComment, v: e.target.value };
+    if (id === 'dvNewTitle' && !draft.prerelease) draft.title = e.target.value;
+    if (id === 'dvNewDesc' && !draft.prerelease) draft.desc = e.target.value;
     if (e.target && e.target.id === 'dvNextTitle') {
         S.titleDraft = e.target.value;
         const h = $('#dvHTitle'); if (h) h.textContent = e.target.value.trim() || 'Untitled update';
@@ -1735,6 +1804,7 @@ function onFocusOut(e) {
 function saveDesc(t) {
     const v = ($('#dvDescEdit') || {}).value;
     S.editingDesc = false;
+    S.typed.desc = null;
     if (v === undefined || v === (t.description || '')) { renderPanel(); return; }
     optimistic(t, { description: v }, { action: 'edit', id: t.id, description: v });
 }
@@ -1794,7 +1864,7 @@ function onKey(e) {
         }
         if (e.key === 'Enter' && e.target.id === 'dvNextTitle') { e.preventDefault(); e.target.blur(); }
         if (e.key === 'Escape' && !pop) {
-            if (e.target.id === 'dvDescEdit') { S.editingDesc = false; renderPanel(); }
+            if (e.target.id === 'dvDescEdit') { S.editingDesc = false; S.typed.desc = null; renderPanel(); }
             else e.target.blur();
         }
         return;
@@ -1888,7 +1958,7 @@ window.Dev = {
     lanes, backlogTickets, laneTickets, preTickets, tidyBranches, stageOf, matchesQuery, personFor,
     moveTicket, toggleDone, setSize, saveNextTitle, moveMenu, branchMenu, newBranch, connector, meMenu, openHistory, toggleRelease, releaseText,
     untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout, deleteTicket, canDelete, openInClaude, claudePromptForTicket, claudePromptForBranch, claudeLink, claudeSettings, claudePrefs,
-    stIcon, priIcon, slugify, eventText, onClick, onKey, onInput, onDrop, picker, menu, closePop,
+    stIcon, slugify, eventText, onClick, onKey, onInput, onDrop, picker, menu, closePop,
     newTicket, closeModal, toast, optimistic, setStatus, pickFor, openFromHash, syncHash, load, listen,
     stub: (fn) => { stub = fn; },
 };
