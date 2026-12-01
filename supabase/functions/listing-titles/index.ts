@@ -2178,6 +2178,12 @@ async function photoTiebreak(client: any, ask: {
 // asked about (candidatesFor), so the bill is per new listing, not per sweep.
 // ~$0.015 a listing on Sonnet (the tiebreak's measured rate, Oct 7 - Nov 4).
 const LABEL_MAX = 16;          // per store per run — see the deferral note at the call
+// ⚠️ THE DETAILS CHECK TAKES OVER (listing-details, 0218; Ethan, 2026-11-30): it
+// asks each new listing's photos about the title AND every spec field, so once
+// it is on (DETAILS_ON=1) the label check and the photo tiebreak here stop —
+// one switch launches the one and retires the other two. The name check
+// (text, no photos) keeps running.
+const DETAILS_TAKES_OVER = () => Deno.env.get("DETAILS_ON") === "1";
 const LABEL_CONCURRENCY = 8;
 
 const LabelAnswerSchema = z.object({
@@ -3884,7 +3890,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
                         convention, nv);
       return a.findings.some(f => f.code === "name-disputed");
     });
-    const now = disputed.slice(0, PHOTO_MAX);
+    const now = DETAILS_TAKES_OVER() ? [] : disputed.slice(0, PHOTO_MAX);
     // ⚠️ OVER THE CAP IS NOT "NO PHOTOS". Those rows keep their old stamp (see
     // askedCols), so tomorrow asks about them again and looks this time.
     for (const c of disputed.slice(PHOTO_MAX)) photoDeferred.add(c.product_id);
@@ -3947,7 +3953,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     const due = cands.filter(c => nameBy[c.product_id]?.verdict === "ok"
       && !/\blot\s+of\b/i.test(c.title)
       && hasPartCode(c.title, extras[c.product_id]?.specs));
-    const now = due.slice(0, LABEL_MAX);
+    const now = DETAILS_TAKES_OVER() ? [] : due.slice(0, LABEL_MAX);
     // ⚠️ OVER THE CAP KEEPS THE OLD STAMP, exactly as the tiebreak's does, so the
     // 5am run (and tomorrow's) asks again and looks. BAL put 67 new titles
     // through one run on 2026-11-04; at ~15s a look, all of them would not fit
