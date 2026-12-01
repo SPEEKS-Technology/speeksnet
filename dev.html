@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SPEEKSNET | Development</title>
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <!-- THE DEVELOPMENT SUITE (dev tracker, docs/plans/dev-tracker-HANDOFF.md).
+       Its own app, deliberately NOT the SPEEKSNET page shell: Nick, 2026-11-19 —
+       "I want the UI to be PERFECT. Polished, snappy, fluid … this doesnt really
+       need to be perfectly speeksnet themed since this will be just the developer
+       suite. Only 2 people using it." So: dark, sage-accented, full screen, and
+       dev.js + dev.css only — no 2.5 MB speeks.js, no 970 KB styles.css. That is
+       most of why it opens instantly.
+
+       It still lives behind SPEEKSNET's sign-in: dev.js sends anyone without a
+       session to index.html, and the dev-tickets function refuses anyone without
+       the dev-tracker Feature Access switch. The way in is the green </> button
+       in every other page's header.
+
+       Cache-buster: dev.js / dev.css carry their own ?v=, bumped when they change
+       (CLAUDE.md lists this page with the others). -->
+  <link rel="stylesheet" href="dev.css?v=20261201b">
+  <script src="dev.js?v=20261201b" defer></script>
+</head>
+<body class="dv-booting">
+  <div id="dvApp" class="dv-app" aria-busy="true">
+    <div class="dv-boot"><div class="dv-boot-mark"></div><span>Loading the development suite…</span></div>
+  </div>
+  <div id="dvLayer" class="dv-layer"></div>
+  <div id="dvToasts" class="dv-toasts" aria-live="polite"></div>
+</body>
+</html>

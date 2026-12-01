@@ -1,0 +1,22 @@
+-- ============================================================================
+-- 0220 — dev_tickets: no priority.
+--
+-- Nick, 2026-11-25: tickets have no priority (the Backlog reads newest first).
+-- Nick, 2026-12-01: "I dont want priority on any tickets" — so the column goes
+-- too, not just the UI.
+--
+-- 0188 made it `text not null default 'normal'` with a check constraint
+-- (dev_tickets_priority_check, dropped with the column). Every one of the 276
+-- tickets held 'normal' when this ran, so nothing is lost.
+--
+-- ORDER MATTERS: dev-tickets v14, github-import v14 and idea-submit v15 (from
+-- commit e5fcabc) stopped writing the column first. Dropping it while the old
+-- idea-submit still inserted priority would have broken Submit a Ticket for
+-- every store. Checked before applying: no view, index or function reads it.
+--
+-- 0220, not 0217: the database held 0218/0219 (Main-December-Update-3---Ethan)
+-- and 0217 is on no branch — skipped rather than filled, in case it's someone's
+-- unpushed file.
+-- ============================================================================
+
+alter table public.dev_tickets drop column if exists priority;

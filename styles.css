@@ -10492,12 +10492,6 @@ body.sam-active .hotbar-btn:hover {
     box-shadow: 0 0 0 3px rgba(90,141,59,.14);
 }
 #ideaModal select.idea-input { cursor: pointer; }
-/* "Which Tool?" stays grayed out until Category is "Tool Based" (2026-11-25).
-   The whole field dims, label included, so it reads as not-yet rather than as
-   a dropdown that's broken; the face itself is disabled by _ideaToolGate. */
-#ideaModal .idea-field-off { opacity: .45; transition: opacity .15s; }
-#ideaModal .idea-field-off .dd-btn,
-#ideaModal .idea-field-off select { cursor: not-allowed; }
 #ideaModal .btn-primary,
 #ideaModal .btn-secondary {
     padding: 11px 20px; border-radius: 10px; font-size: 12.5px; font-weight: 800;
@@ -28330,4 +28324,54 @@ div.lr-part-note { margin-top: 6px; }
     .prj-msg { flex-basis: 100%; }
     /* Two 190px buttons don't fit a phone: share the row, still one size. */
     #prjFormModal .prj-form-btn { min-width: 0; flex: 1 1 0; }
+}
+
+/* =========================================================================
+   DEVELOPMENT SUITE — only its door lives here (2026-11-19)
+   =========================================================================
+   dev.html is its own app (dev.css, dev.js) and loads none of styles.css.
+   What every OTHER page needs is the button: the neutral chips' shape,
+   tinted green so it reads as a different kind of tool -- Nick, 2026-11-18:
+   "a slightly green hue to it". Only dev-tracker holders ever see it
+   (data-feature-any in the markup). */
+.top-nav .action-btn.dev-nav-btn {
+    background: rgba(31,157,87,.18);
+    border-color: rgba(31,157,87,.5);
+    color: #8ee3b0;
+}
+.top-nav .action-btn.dev-nav-btn:hover {
+    background: rgba(31,157,87,.32);
+    border-color: rgba(31,157,87,.8);
+    color: #fff;
+}
+
+/* =========================================================
+   SUBMIT A TICKET (was Submit an Idea) — dev tracker Phase 3
+   part 2, 2026-11-19. The popup on every page; its base
+   look is "3. SUBMIT AN IDEA" above. The tabs and status
+   chips reuse Projects' .prj-seg / .prj-chip.
+   ========================================================= */
+#ideaModal .idea-seg { margin-bottom: 16px; }
+#ideaModal .idea-who { font-size: 12.5px; font-weight: 600; color: #647082; margin-bottom: 14px; }
+#ideaModal .idea-who:empty { display: none; }
+#ideaModal .idea-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 15px; }
+#ideaModal .idea-row:has(> #ideaToolWrap[style*="none"]) { grid-template-columns: 1fr; } /* the project choice hides Which tool? */
+#ideaModal .idea-project-note {
+    background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-radius: 10px;
+    padding: 12px 14px; font-size: 13px; line-height: 1.5; margin-bottom: 16px;
+}
+#ideaModal .idea-mine { list-style: none; margin: 0; padding: 0; max-height: min(60vh, 460px); overflow-y: auto; }
+#ideaModal .idea-mine-row { border: 1px solid #eef1f5; border-radius: 10px; padding: 11px 13px; margin-bottom: 8px; background: #fff; }
+#ideaModal .idea-mine-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+#ideaModal .idea-mine-id { font-size: 11.5px; font-weight: 800; color: #8a94a3; white-space: nowrap; padding-top: 2px; }
+#ideaModal .idea-mine-title { flex: 1 1 auto; min-width: 0; font-size: 13.5px; font-weight: 700; color: #1c1f23; line-height: 1.35; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#ideaModal .idea-mine-main .prj-chip { flex: 0 0 auto; }
+/* Two tones Projects has no use for: My Tickets' Being checked (in review)
+   and Being tested (on pre-release). */
+.prj-tone-violet { background: #f4f3ff; color: #5925dc; }
+.prj-tone-teal   { background: #e6f6f4; color: #0e7468; }
+#ideaModal .idea-mine-meta { font-size: 12px; color: #8a94a3; margin-top: 4px; }
+#ideaModal .idea-mine-why { font-size: 12.5px; color: #7a271a; background: #fef3f2; border-radius: 8px; padding: 7px 10px; margin-top: 7px; line-height: 1.45; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+    #ideaModal .idea-row { grid-template-columns: 1fr; }
 }

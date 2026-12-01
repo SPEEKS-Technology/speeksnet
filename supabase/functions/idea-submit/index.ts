@@ -11,8 +11,10 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //   GET   + x-user-pin           the form's lists (types the form may use,
 //                                areas) and "My Tickets": the tickets this
 //                                person submitted, with their status
-//   POST  + x-user-pin           multipart: Type, Area, Description,
+//   POST  + x-user-pin           multipart: Type, Tool, Description,
 //                                Attachment (optional) → a ticket in Triage
+//                                (Area is still accepted, but the form no
+//                                longer sends it — see TOOL below)
 //   POST  without a PIN          the OLD form (Name, Category, Tool,
 //                                Idea_Description, Attachment) → email only
 //
@@ -29,9 +31,16 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 // My Tickets, and is refused on submit: a demo shouldn't put tickets in front
 // of the devs.
 //
-// TITLE: the store form has no title box (D3: type, area, description,
+// TITLE: the store form has no title box (D3: type, tool, description,
 // attachment — short on purpose). The title is the description's first line,
 // cut at a word near 80 characters; a dev retitles it in triage if needed.
+//
+// TOOL (2026-11-29, migration 0214): the store form asks "Which tool?" — Ethan's
+// Feature Access-filtered tool list from the old form's "Tool Based" category —
+// instead of the eight dev areas (Nick: the tool picker replaces the area
+// question). The list is built in the browser, so the name is free text here,
+// whitespace-folded and capped at 80; empty = "Not sure". The area is left for
+// a dev to set in triage. It leads the email's subject, like the old form's.
 //
 // "Submitted" means the TICKET exists. The email is best-effort after that: a
 // relay failure comes back as {emailed:false}, never as an error, because the
@@ -188,7 +197,7 @@ Deno.serve(async (req: Request) => {
       // Only what they sent through this form. A dev's own tickets (and the
       // GitHub import credited to them) are on the Development page.
       const { data: t, error } = await sb.from("dev_tickets")
-        .select("id, title, type, area, status, created_at, updated_at, closed_at")
+        .select("id, title, type, area, tool, status, created_at, updated_at, closed_at")
         .eq("reporter_id", who.id).eq("source", "idea")
         .order("id", { ascending: false }).limit(100);
       if (error) return json({ success: false, error: error.message }, 500);
@@ -229,6 +238,7 @@ Deno.serve(async (req: Request) => {
     const areaRaw = String(form.get("Area") || "");
     const area = areaRaw ? (lists.areas.some((a: any) => a.key === areaRaw) ? areaRaw : undefined) : null;
     if (area === undefined) return json({ success: false, error: "That area isn't on the list — pick another." }, 400);
+    const tool = String(form.get("Tool") || "").replace(/\s+/g, " ").trim().slice(0, 80) || null;
 
     // File first: a file that fails to store should stop the submit, not
     // arrive as a ticket that says "see attached" with nothing attached.
@@ -240,7 +250,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: row, error } = await sb.from("dev_tickets").insert({
-      title: titleFrom(desc) || "Untitled", description: desc, type, area, priority: "normal", status: "triage",
+      title: titleFrom(desc) || "Untitled", description: desc, type, area, tool, status: "triage",
       reporter_id: who.id, reporter_name: who.name, reporter_store: who.store || null,
       source: "idea",
       attachments: file ? [{ path: file.path, name: file.name, size: file.size, type: file.type }] : [],
@@ -253,13 +263,17 @@ Deno.serve(async (req: Request) => {
     await broadcastChange();
 
     const typeLabel = (lists.types.find((t: any) => t.key === type) as any)?.label || type;
-    const areaLabel = area ? ((lists.areas.find((a: any) => a.key === area) as any)?.label || area) : "Not sure";
+    const areaLabel = area ? ((lists.areas.find((a: any) => a.key === area) as any)?.label || area) : null;
     let emailed = true;
     try {
-      const rows: [string, string][] = [["From", esc(who.name)]];
+      const rows: [string, string][] = [];
+      rows.push(["Tool", esc(tool || "Not sure")]);
+      if (areaLabel) rows.push(["Area", esc(areaLabel)]);
+      rows.push(["From", esc(who.name)]);
       if (who.store) rows.push(["Store", esc(who.store)]);
-      rows.push(["Area", esc(areaLabel)], ["Sent", esc(whenNow())]);
-      await sendMail(await recipients(sb), `New ticket SN-${row.id}: ${typeLabel} — ${who.name}`,
+      rows.push(["Sent", esc(whenNow())]);
+      // The tool leads the subject, so it reads from the inbox list (as the old form's did).
+      await sendMail(await recipients(sb), `New ticket SN-${row.id}: ${tool ? `${tool} — ` : ""}${typeLabel} — ${who.name}`,
         emailShell(`NEW TICKET · SN-${row.id}`, esc(`${typeLabel}: ${row.title}`), rows, desc, file,
           { href: `${SITE}/dev.html#SN-${row.id}`, label: `Open SN-${row.id}` },
           "Sent from Submit a Ticket on SPEEKSNET. It's waiting in Triage on the Development page."));
