@@ -386,6 +386,7 @@ Three mockup rounds in `prototypes/dev-pipeline-mock.html`; the third is the one
 - **P1–P6**: Open in Claude's toast; double Ctrl+Enter / Enter can't create twice; the patch-notes card follows the title as it's typed; Esc in search un-filters the Release history; Enter/Space on a patch-notes line, Esc cancels a comment edit; branch names encoded in GitHub links (suite and webhook).
 - **Not done, deliberately:** M8 (PIN-gate `idea-submit`'s legacy POST — after the release, when nothing sends it; `ai_reader_refresh_grants()` for `dev_tickets.tool`; dropping `dev_branch_merged()`). The improvements (I1 board/detail split, I2 merge in the suite, I3 checks on columns, I4 triage bar, I5 Go live) are features — not built without Nick's say.
 - Checks: dev-tracker 94 (+10), webhook sim 30 (+13), connector sim 28 (+3); the rest unchanged and passing. `dev.js`/`dev.css` → `20261201b`.
+- **Deployed 2026-12-01** from `1aaa014` with the CLI: `dev-tickets`, `github-import`, `github-webhook`, `dev-mcp`. Each live source was downloaded back (`supabase functions download`) and diffed identical to the commit.
 
 **Before the merge — in this order (each needs the Supabase connector authorised, and Nick's OK):**
 1. `list_migrations`, and `git ls-tree` every open branch — 0214 was free on every branch on 2026-11-29 (highest file 0213; 0212 on no branch), but the **database wasn't checked**. Renumber if taken.
