@@ -124,7 +124,7 @@ const brief = (t: any) => ({
   ...(t.assignee_name ? { assignee: t.assignee_name } : {}),
 });
 // Tickets have no priority (Nick, 2026-11-25): newest first.
-const byPri = (a: any, b: any) => Number(b.id) - Number(a.id);
+const newestFirst = (a: any, b: any) => Number(b.id) - Number(a.id);
 
 // PRs merged into pre-release, not on main, whose branch carries no ticket in
 // the next update and that no such ticket links to (0210).
@@ -136,7 +136,11 @@ function untracked(d: any): any[] {
 function board(d: any) {
   const tickets: any[] = d.tickets || [];
   const cached: any[] = (d.branches || []).filter((b: any) => b.kind !== "base");
-  const names = new Set<string>(cached.filter((b) => !b.merged).map((b) => b.name));
+  // MERGED means its PR merged (2026-12-01 audit), as in the suite: "merged"
+  // alone (ahead 0) is also true of a branch started a minute ago with nothing
+  // on it yet, or one whose PR closed unmerged — work, not leftovers.
+  const done = (b: any) => b.merged && b.pr_state === "merged";
+  const names = new Set<string>(cached.filter((b) => !done(b)).map((b) => b.name));
   for (const t of tickets) if (OPEN.includes(t.status) && t.branch) names.add(t.branch);
   const next = d.pipeline?.next;
   return {
@@ -152,17 +156,17 @@ function board(d: any) {
     } : null,
     branches: [...names].map((n) => {
       const b = cached.find((x) => x.name === n) || { name: n };
-      const ts = tickets.filter((t) => OPEN.includes(t.status) && t.branch === n).sort(byPri);
+      const ts = tickets.filter((t) => OPEN.includes(t.status) && t.branch === n).sort(newestFirst);
       return {
         name: n,
         ...(b.pr_number ? { pr: { number: b.pr_number, state: b.pr_state, url: b.pr_url || `${REPO}/pull/${b.pr_number}` } } : { pr: null }),
         ...(b.sha ? { ahead_of_pre_release: b.ahead ?? 0, behind_pre_release: b.behind ?? 0 } : { note: "not on GitHub (or not synced yet)" }),
-        ...(b.merged ? { fully_merged: true } : {}),
+        ...(done(b) ? { fully_merged: true } : {}),
         tickets: ts.map((t) => ({ id: ref(t.id), title: t.title, type: t.type, done: !!t.branch_done })),
       };
     }),
-    backlog: tickets.filter((t) => OPEN.includes(t.status) && !t.branch).sort(byPri).map(brief),
-    merged_branches_safe_to_delete: cached.filter((b) => b.merged && !tickets.some((t) => OPEN.includes(t.status) && t.branch === b.name)).map((b) => b.name),
+    backlog: tickets.filter((t) => OPEN.includes(t.status) && !t.branch).sort(newestFirst).map(brief),
+    merged_branches_safe_to_delete: cached.filter((b) => done(b) && !tickets.some((t) => OPEN.includes(t.status) && t.branch === b.name)).map((b) => b.name),
     // What update_ticket takes.
     developers: (d.devs || []).map((x: any) => x.name),
     areas: (d.areas || []).filter((x: any) => x.active !== false).map((x: any) => ({ key: x.key, label: x.label })),
@@ -359,7 +363,7 @@ async function callTool(who: Who, name: string, a: Record<string, unknown>): Pro
         if (!["open", "any"].includes(st) && s !== st) return false;
         if (a.type && t.type !== a.type) return false;
         return !q || matches(t, q, d);
-      }).sort(byPri);
+      }).sort(newestFirst);
       return { count: list.length, shown: Math.min(limit, list.length), tickets: list.slice(0, limit).map(brief) };
     }
     case "create_ticket": {
@@ -411,7 +415,9 @@ async function callTool(who: Who, name: string, a: Record<string, unknown>): Pro
     }
     case "accept_ticket": {
       const id = idOf(a.ticket_id);
-      const r = await call("dev-tickets", who, { action: "status", id, to: "backlog" });
+      // Only a New one (2026-12-01 audit): from "triage" makes dev-tickets
+      // refuse anything else, rather than pull a branch or shipped ticket back.
+      const r = await call("dev-tickets", who, { action: "status", id, to: "backlog", from: "triage" });
       return { ticket: ref(id), now: r.ticket?.status === "backlog" ? "in the Backlog" : r.ticket?.status };
     }
     case "delete_ticket": {

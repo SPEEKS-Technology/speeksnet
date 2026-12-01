@@ -958,3 +958,146 @@ t('toast: a × puts it away at once', function () {
 t('priority: no priority code left in the suite', function () {
     return typeof Dev.priIcon === 'undefined' || 'priIcon is still exported';
 });
+
+// ---- 2026-12-01: the pre-ship audit ---------------------------------------------
+t('M6 branches: a PR closed unmerged (ahead 0) keeps its column and is not offered for deleting', function () {
+    dvStage();
+    Dev.S.data.branches.push({ name: 'feat/closed-unmerged', kind: 'untracked', ahead: 0, behind: 0, merged: true, pr_number: 9, pr_state: 'closed', last_commit_at: new Date().toISOString() });
+    var inLanes = Dev.lanes().some(function (b) { return b.name === 'feat/closed-unmerged'; });
+    var tidy = Dev.tidyBranches().some(function (b) { return b.name === 'feat/closed-unmerged'; });
+    Dev.renderBoard();
+    var badge = lane('feat/closed-unmerged') && /Merged/.test(lane('feat/closed-unmerged').querySelector('.dv-lane-m').textContent);
+    if (!inLanes) return 'hidden from the board';
+    if (tidy) return 'offered for deleting';
+    return !badge || 'badged Merged';
+});
+var STORES_RUN = (function () {
+    dvStage();
+    var sent = DV_SENT.length;
+    var tick = function (id, store) {
+        Dev.open(id);
+        Dev.pickFor(Dev.idx.byId.get(id), 'stores', document.querySelector('.dv-prop[data-pick="stores"]'));
+        var opt = Array.prototype.filter.call(document.querySelectorAll('.dv-pop .dv-opt'), function (o) { return o.textContent.trim() === store; })[0];
+        if (opt) opt.click();
+        Dev.closePop();
+    };
+    tick(1001, 'OVL');
+    tick(1002, 'LEE');   // inside A's 600 ms: used to cancel A's save
+    return new Promise(function (res) { setTimeout(res, 800); }).then(function () {
+        Dev.closePanel();
+        return DV_SENT.slice(sent).filter(function (x) { return x.body && x.body.action === 'edit' && 'stores' in x.body; }).map(function (x) { return x.body; });
+    });
+})();
+t('M4 stores: ticking two tickets in quick succession saves both', function () {
+    return STORES_RUN.then(function (edits) {
+        var a = edits.filter(function (b) { return b.id === 1001; })[0], b = edits.filter(function (b) { return b.id === 1002; })[0];
+        if (!a) return "ticket A's save was dropped: " + JSON.stringify(edits);
+        if (!b) return "ticket B's save is missing: " + JSON.stringify(edits);
+        return (a.stores.join() === 'OVL' && b.stores.join() === 'LEE') || JSON.stringify(edits);
+    });
+});
+var STORES_FAIL = STORES_RUN.then(function () {
+    dvStage();
+    var t1 = Dev.idx.byId.get(1001);
+    t1.stores = ['WSP'];
+    Dev.open(1001);
+    Dev.pickFor(t1, 'stores', document.querySelector('.dv-prop[data-pick="stores"]'));
+    var opt = Array.prototype.filter.call(document.querySelectorAll('.dv-pop .dv-opt'), function (o) { return o.textContent.trim() === 'BAL'; })[0];
+    if (opt) opt.click();
+    Dev.closePop();
+    DV_FAIL = true;
+    return new Promise(function (res) { setTimeout(res, 800); }).then(function () {
+        DV_FAIL = false;
+        Dev.closePanel();
+        return (t1.stores || []).join();
+    });
+});
+t('M4 stores: a refused save puts back the stores from before, not the half-picked list', function () {
+    return STORES_FAIL.then(function (now) { return now === 'WSP' || 'after the refusal: ' + now; });
+});
+t('P1 Open in Claude: the toast says "clipboard" once', function () {
+    dvStage(); Dev.open(1003);
+    var had = null;
+    try { had = localStorage.getItem('dv.claude.target'); localStorage.setItem('dv.claude.target', 'copy'); } catch (_) {}
+    var orig = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: function () { return Promise.resolve(); } }, configurable: true });
+    Dev.openInClaude(Dev.idx.byId.get(1003));
+    return new Promise(function (res) { setTimeout(res, 30); }).then(function () {
+        Object.defineProperty(navigator, 'clipboard', { value: orig, configurable: true });
+        try { if (had == null) localStorage.removeItem('dv.claude.target'); else localStorage.setItem('dv.claude.target', had); } catch (_) {}
+        Dev.closePanel();
+        // Other tests' async saves toast too, so find this one by its words.
+        var mine = Array.prototype.filter.call(document.querySelectorAll('.dv-toast'), function (x) { return /Prompt copied/.test(x.textContent); });
+        var txt = mine.length ? mine[mine.length - 1].textContent : '';
+        if (!txt) return 'no "Prompt copied" toast';
+        return (txt.match(/clipboard/g) || []).length <= 1 || 'reads: ' + txt;
+    });
+});
+t('P2 new ticket: a double Ctrl+Enter creates one ticket', function () {
+    dvStage();
+    Dev.newTicket();
+    var title = typeInto('dvNewTitle', 'Only once please');
+    var sent = DV_SENT.length;
+    var ce = function () { title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); };
+    ce(); ce();
+    var n = DV_SENT.slice(sent).filter(function (x) { return x.body && x.body.action === 'create' && x.body.title === 'Only once please'; }).length;
+    Dev.closeModal();
+    return n === 1 || n + ' creates sent';
+});
+t('P3 next update: typing its title updates the patch-notes card as well', function () {
+    dvStage();
+    var input = document.getElementById('dvNextTitle');
+    input.focus();
+    input.value = 'Pipeline Polish';
+    Dev.onInput({ target: input });
+    var card = document.querySelector('.dv-ncard-t');
+    var still = document.activeElement && document.activeElement.id === 'dvNextTitle';
+    Dev.S.titleDraft = null;
+    if (!card || card.textContent !== 'Pipeline Polish') return 'card title: ' + (card && card.textContent);
+    return still || 'the title box lost the focus';
+});
+t('P4 search: Esc clears the Release history filter too', function () {
+    dvStage();
+    Dev.openHistory();
+    var s = document.getElementById('dvSearch');
+    s.value = 'zzzz';
+    s.dispatchEvent(new Event('input', { bubbles: true }));
+    var filtered = /matching/.test(document.querySelector('.dv-history').textContent);
+    s.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    var after = /matching/.test(document.querySelector('.dv-history').textContent);
+    Dev.closePanel();
+    if (!filtered) return 'the search did not filter the history';
+    return !after || 'still filtered after Esc';
+});
+t('P5 keyboard: Enter or Space on a patch-notes line opens its ticket', function () {
+    dvStage();
+    var note = document.querySelector('#dvPre .dv-note[data-open]');
+    if (!note) return 'no note line';
+    key('Enter', note);
+    var a = Dev.S.openId === Number(note.dataset.open);
+    Dev.closePanel();
+    note = document.querySelector('#dvPre .dv-note[data-open]');
+    key(' ', note);
+    var b = Dev.S.openId === Number(note.dataset.open);
+    Dev.closePanel();
+    return (a && b) || 'Enter ' + a + ', Space ' + b;
+});
+t('P5 keyboard: Esc cancels a comment edit', function () {
+    dvStage(); Dev.open(1003);
+    Dev.onClick({ target: document.querySelector('[data-act="comment-edit"][data-cid="10"]') });
+    var ta = document.getElementById('dvCommentEdit');
+    key('Escape', ta);
+    var gone = !document.getElementById('dvCommentEdit') && Dev.S.editingComment == null;
+    Dev.closePanel();
+    return gone || 'still editing';
+});
+t('P6 branch menu: a name with # ? % is encoded in its GitHub links', function () {
+    dvStage();
+    Dev.branchMenu('feat/a#b?c%d', document.getElementById('dvLanes'));
+    var hrefs = Array.prototype.map.call(document.querySelectorAll('.dv-pop a.dv-opt'), function (a) { return a.getAttribute('href'); });
+    Dev.closePop();
+    var tree = hrefs.filter(function (h) { return /\/tree\//.test(h); })[0] || '';
+    if (!/\/tree\/feat\/a%23b%3Fc%25d$/.test(tree)) return 'tree link: ' + tree;
+    var cmp = hrefs.filter(function (h) { return /\/compare\//.test(h); })[0] || '';
+    return /pre-release\.\.\.feat\/a%23b%3Fc%25d\?expand=1$/.test(cmp) || 'compare link: ' + cmp;
+});

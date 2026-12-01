@@ -312,7 +312,10 @@ function lanes() {
     // "Merged" (0193) means nothing on it that pre-release lacks — which is also
     // true of a branch started a minute ago with no commits yet. That one is
     // work about to begin, so it keeps its column until a PR of it merges.
-    const names = new Set(cached.filter((b) => !b.merged || !b.pr_number).map((b) => b.name));
+    // MERGED means its PR MERGED (2026-12-01 audit): a PR closed unmerged, or
+    // an open one on a branch reverted to nothing, has a pr_number too, and
+    // used to be hidden and offered for deleting.
+    const names = new Set(cached.filter((b) => !prMerged(b)).map((b) => b.name));
     for (const t of tickets()) if (isOpen(t) && t.branch) names.add(t.branch);
     for (const n of S.fresh) names.add(n);
     return Array.from(names)
@@ -322,7 +325,8 @@ function lanes() {
 // Its PR merged, nothing left on it, no tickets: safe to delete (the Phase 5
 // rule). A brand-new empty branch isn't offered here — it has a column, and
 // its own menu can delete it.
-const tidyBranches = () => ((S.data && S.data.branches) || []).filter((b) => b.kind !== 'base' && b.merged && b.pr_number && !laneTickets(b.name).length);
+const prMerged = (b) => !!(b && b.merged && b.pr_state === 'merged');
+const tidyBranches = () => ((S.data && S.data.branches) || []).filter((b) => b.kind !== 'base' && prMerged(b) && !laneTickets(b.name).length);
 // 0210: merged into pre-release, not on main, and no ticket in the next update
 // covers it (none on its branch, none linked to the PR) — it would ship with
 // no patch note.
@@ -379,7 +383,7 @@ function renderShell() {
     search.value = S.query;
     search.addEventListener('input', () => { S.query = search.value; renderBoard(); if (S.history) renderPanel(); });
     search.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') { search.value = ''; S.query = ''; renderBoard(); search.blur(); e.stopPropagation(); }
+        if (e.key === 'Escape') { search.value = ''; S.query = ''; renderBoard(); if (S.history) renderPanel(); search.blur(); e.stopPropagation(); }
         if (e.key === 'Enter') {
             // A ticket number goes straight to the ticket, wherever it is — live ones too.
             const n = S.query.trim().replace(/^(sn-?|#)/i, '');
@@ -499,7 +503,7 @@ function laneHtml(b) {
     return `<div class="dv-lane${S.fresh.has(b.name) ? ' fresh' : ''}" data-lane="${esc(b.name)}">
         <div class="dv-lane-h">
             <div class="dv-row-h">${ICON.branch}<span class="dv-lane-nm" title="${esc(b.name)}">${esc(b.name)}</span>${who ? avatar(who) : ''}<button class="dv-more show" data-bmore="${esc(b.name)}" title="Branch" aria-label="Branch actions">${ICON.more}</button></div>
-            <div class="dv-lane-m">${pr}${b.merged && b.pr_number ? '<span class="dv-pill merged" title="Everything on it is on pre-release">Merged</span>' : ''}${meta}</div>
+            <div class="dv-lane-m">${pr}${prMerged(b) ? '<span class="dv-pill merged" title="Everything on it is on pre-release">Merged</span>' : ''}${meta}</div>
             <div class="dv-lane-p"><div class="dv-prog"><b style="width:${ts.length ? (done / ts.length) * 100 : 0}%"></b></div><span>${done}/${ts.length} done</span></div>
         </div>
         <div class="dv-lane-b dv-drop" data-zone="branch" data-branch="${esc(b.name)}" data-scroll="lane:${esc(b.name)}">
@@ -1078,6 +1082,8 @@ async function createTicket() {
     const title = ($('#dvNewTitle') || {}).value || '';
     if (!title.trim()) { $('#dvNewTitle').focus(); toast('Give it a title first.', { bad: true }); return; }
     const btn = $('#dvNewCreate');
+    // Already on its way: a second Ctrl+Enter made a second ticket (2026-12-01 audit).
+    if (!btn || btn.disabled) return;
     btn.disabled = true; btn.textContent = 'Creating…';
     try {
         const r = await post({ action: 'create', title: title.trim(), description: $('#dvNewDesc').value, type: draft.type, area: draft.area || null,
@@ -1127,6 +1133,7 @@ function newBranch(withIds) {
     const go = async () => {
         if (!slugify(slug.value)) { slug.focus(); return; }
         const btn = $('#dvBrGo', m);
+        if (btn.disabled) return;   // a second Enter while it's being made
         btn.disabled = true; btn.textContent = 'Creating…';
         try {
             const r = await ghPost({ action: 'start_branch', prefix: pre.value, slug: slugify(slug.value), ticket_ids: ids });
@@ -1170,8 +1177,11 @@ function toast(msg, opts) {
     host.appendChild(el);
     arm();
 }
-async function copy(text, what) {
-    try { await navigator.clipboard.writeText(text); toast(`${what || 'Copied'} to the clipboard`); }
+// `what` is finished with " to the clipboard"; a `said` message is used as it
+// is (Open in Claude's already says where the prompt went — it read "…on your
+// clipboard too to the clipboard", 2026-12-01 audit).
+async function copy(text, what, said) {
+    try { await navigator.clipboard.writeText(text); toast(said || `${what || 'Copied'} to the clipboard`); }
     catch (_) { toast("Couldn't reach the clipboard", { bad: true }); }
 }
 
@@ -1249,6 +1259,7 @@ function saveNextTitle(now) {
             if (r.pipeline) S.data.pipeline = r.pipeline;
             if (S.titleDraft === v) S.titleDraft = null;
             renderTop();
+            renderPre();
         } catch (e) { toast(`Title not saved — ${e.message}`, { bad: true }); }
     };
     if (now) go(); else titleTimer = setTimeout(go, 700);
@@ -1344,10 +1355,23 @@ function pickFor(t, kind, anchor) {
                 const d = (S.data.devs || []).find((x) => x.id === v);
                 return optimistic(t, { assignee_id: v || null, assignee_name: d ? d.name : null }, { action: 'assign', id: t.id, assignee_id: v || null });
             }
+            // A run of ticks saves once, 600 ms after the last (2026-12-01 audit):
+            // one timer PER TICKET (one shared timer dropped ticket A's save when
+            // B's stores were ticked straight after), and the stores as they were
+            // BEFORE the run kept aside, so a refused save puts those back — not
+            // the half-picked list already on screen.
             if (kind === 'stores') {
-                clearTimeout(pickFor._st);
+                const runs = pickFor._st || (pickFor._st = new Map());
+                const id = Number(t.id);
+                const run = runs.get(id) || { before: (t.stores || []).slice(), timer: null };
+                clearTimeout(run.timer);
                 t.stores = v; renderPanel();
-                pickFor._st = setTimeout(() => optimistic(t, { stores: v }, { action: 'edit', id: t.id, stores: v }), 600);
+                run.timer = setTimeout(() => {
+                    runs.delete(id);
+                    t.stores = run.before;
+                    optimistic(t, { stores: v }, { action: 'edit', id: t.id, stores: v });
+                }, 600);
+                runs.set(id, run);
                 return;
             }
             const value = v || null;
@@ -1416,6 +1440,9 @@ async function deleteBranch(name) {
         toast(`Deleted ${name}`);
     } catch (e) { toast(e.message, { bad: true }); }
 }
+// A branch name in a GitHub URL: each segment encoded, the slashes kept
+// (2026-12-01 audit — a CLI-pushed name with # ? or % broke the link).
+const urlPath = (name) => String(name || '').split('/').map(encodeURIComponent).join('/');
 function branchMenu(name, anchor) {
     const b = lanes().find((x) => x.name === name) || ((S.data && S.data.branches) || []).find((x) => x.name === name) || { name };
     const w = canWrite();
@@ -1423,9 +1450,9 @@ function branchMenu(name, anchor) {
         <div class="dv-pop-lbl dv-mono">${esc(name)}</div>
         <button class="dv-opt" data-act="claude-branch" data-branch="${esc(name)}">${ICON.claude}<span>Open in Claude</span></button>
         ${w && !b.unknown ? `<button class="dv-opt" data-act="new-on" data-branch="${esc(name)}">${ICON.plus}<span>New ticket on this branch</span></button>` : ''}
-        <a class="dv-opt" href="${REPO_URL}/tree/${esc(name)}" target="_blank" rel="noopener">${ICON.external}<span>Open on GitHub</span></a>
+        <a class="dv-opt" href="${esc(`${REPO_URL}/tree/${urlPath(name)}`)}" target="_blank" rel="noopener">${ICON.external}<span>Open on GitHub</span></a>
         ${b.pr_number ? `<a class="dv-opt" href="${esc(b.pr_url || `${REPO_URL}/pull/${b.pr_number}`)}" target="_blank" rel="noopener">${ICON.pr}<span>Open PR #${b.pr_number}</span></a>`
-            : !b.unknown ? `<a class="dv-opt" href="${REPO_URL}/compare/pre-release...${esc(name)}?expand=1" target="_blank" rel="noopener">${ICON.pr}<span>Open a PR into pre-release</span></a>` : ''}
+            : !b.unknown ? `<a class="dv-opt" href="${esc(`${REPO_URL}/compare/pre-release...${urlPath(name)}?expand=1`)}" target="_blank" rel="noopener">${ICON.pr}<span>Open a PR into pre-release</span></a>` : ''}
         <button class="dv-opt" data-copy="git fetch origin &amp;&amp; git switch ${esc(name)}">${ICON.copy}<span>Copy the checkout command</span></button>
         ${w && b.merged && !laneTickets(name).length ? `<hr><button class="dv-opt danger" data-bdelete="${esc(name)}">${ICON.trash}<span>Delete branch…</span></button>` : ''}`);
 }
@@ -1533,7 +1560,7 @@ function openInClaude(what) {
     const text = typeof what === 'string' ? claudePromptForBranch(what) : claudePromptForTicket(what);
     const p = claudePrefs();
     if (!p.target) { claudeSettings(what); return text; }   // first time: where to?
-    copy(text, p.target === 'copy' ? 'Prompt copied — paste it into Claude' : 'Opening Claude — the prompt is on your clipboard too');
+    copy(text, null, p.target === 'copy' ? 'Prompt copied — paste it into Claude' : 'Opening Claude — the prompt is on your clipboard too');
     if (p.target !== 'copy') launch(claudeLink(text, p.target, p.folder));
     return text;
 }
@@ -1793,8 +1820,10 @@ function onInput(e) {
     if (id === 'dvNewDesc' && !draft.prerelease) draft.desc = e.target.value;
     if (e.target && e.target.id === 'dvNextTitle') {
         S.titleDraft = e.target.value;
-        const h = $('#dvHTitle'); if (h) h.textContent = e.target.value.trim() || 'Untitled update';
-        e.target.classList.toggle('need', !e.target.value.trim());
+        // The whole column, not just the hero's heading: the patch-notes card
+        // below shows the title too, and kept the old one until the next full
+        // redraw (2026-12-01 audit). renderPre keeps the box's focus and caret.
+        renderPre();
         saveNextTitle(false);
     }
 }
@@ -1865,6 +1894,8 @@ function onKey(e) {
         if (e.key === 'Enter' && e.target.id === 'dvNextTitle') { e.preventDefault(); e.target.blur(); }
         if (e.key === 'Escape' && !pop) {
             if (e.target.id === 'dvDescEdit') { S.editingDesc = false; S.typed.desc = null; renderPanel(); }
+            // Esc cancels a comment edit as it does the description's (it only blurred).
+            else if (e.target.id === 'dvCommentEdit') { S.editingComment = null; S.typed.cedit = null; renderPanel(); }
             else e.target.blur();
         }
         return;
@@ -1882,9 +1913,14 @@ function onKey(e) {
         case 'o': case 'O': if (t) { e.preventDefault(); openInClaude(t); } return;
         case 'Escape': if (S.openId != null || S.history) return closePanel(); if (S.query) { S.query = ''; $('#dvSearch').value = ''; renderBoard(); } return;
         case '?': e.preventDefault(); return shortcuts();
-        case 'Enter': {
-            const c = target.closest('.dv-card');
-            if (c) { e.preventDefault(); open(Number(c.dataset.id)); }
+        case 'Enter': case ' ': {
+            // A card, or a patch-notes line (a div with role="button": it took
+            // the focus but not the key, 2026-12-01 audit). Space only for the
+            // line — on a card it's left to scroll as it always did.
+            const c = e.key === 'Enter' && target.closest('.dv-card');
+            if (c) { e.preventDefault(); open(Number(c.dataset.id)); return; }
+            const n = target.closest('.dv-note[data-open]');
+            if (n) { e.preventDefault(); open(Number(n.dataset.open)); }
             return;
         }
         case '[': e.preventDefault(); return toggleBacklog();

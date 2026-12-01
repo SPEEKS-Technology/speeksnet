@@ -140,6 +140,19 @@ async function ghAll(token: string, path: string): Promise<any[]> {
 const clip = (v: unknown, max: number) => String(v ?? "").replace(/\r\n/g, "\n").slice(0, max);
 const norm = (s: string) => lc(s).replace(/^v?[\d.]+[\w-]*\s*[-—:]?\s*/, "").replace(/[^a-z0-9]+/g, " ").trim();
 const tally = (xs: string[]) => xs.reduce((m: Record<string, number>, x) => (m[x] = (m[x] || 0) + 1, m), {});
+// PostgREST answers at most 1,000 rows a request (the project's max_rows) and
+// cuts a longer answer SILENTLY (2026-12-01 audit: dev_ticket_events was at
+// 805). Any read that can outgrow it pages, on a stable order.
+async function fetchAll(q: () => any, page = 1000): Promise<{ data: any[] | null; error: any }> {
+  const out: any[] = [];
+  for (let from = 0; ; from += page) {
+    const { data, error } = await q().range(from, from + page - 1);
+    if (error) return { data: null, error };
+    out.push(...(data || []));
+    if (!data || data.length < page) return { data: out, error: null };
+  }
+}
+
 async function chunked(sb: Sb, table: string, rows: any[]) {
   for (let i = 0; i < rows.length; i += 200) {
     const { error } = await sb.from(table).insert(rows.slice(i, i + 200));
@@ -194,13 +207,15 @@ Deno.serve(async (req: Request) => {
     if (tooHigh.length) throw new Error(`Issue numbers at or past 1000 would collide with SN-1000+: ${tooHigh.join(", ")}`);
 
     // ---- what's already here ----
+    // Paged where it can pass 1,000 rows (fetchAll): a cut-short events list
+    // made a re-run think imported tickets had no history and write it twice.
     const [{ data: people }, { data: types }, { data: haveT }, { data: haveC }, { data: haveR }, { data: haveE }] = await Promise.all([
       sb.from("github_people").select("login, user_id, name"),
       sb.from("dev_ticket_types").select("key"),
-      sb.from("dev_tickets").select("id").lt("id", 1000),
-      sb.from("dev_ticket_comments").select("github_comment_id").not("github_comment_id", "is", null),
-      sb.from("dev_releases").select("id, version, github_milestone, github_release_id"),
-      sb.from("dev_ticket_events").select("ticket_id").lt("ticket_id", 1000),
+      fetchAll(() => sb.from("dev_tickets").select("id").lt("id", 1000).order("id")),
+      fetchAll(() => sb.from("dev_ticket_comments").select("github_comment_id").not("github_comment_id", "is", null).order("id")),
+      fetchAll(() => sb.from("dev_releases").select("id, version, status, github_milestone, github_release_id").order("id")),
+      fetchAll(() => sb.from("dev_ticket_events").select("ticket_id").lt("ticket_id", 1000).order("id")),
     ]);
     const typeKeys = new Set((types || []).map((t: any) => t.key));
     for (const [, t] of LABEL_TYPE) if (!typeKeys.has(t)) throw new Error(`Ticket type '${t}' is missing from dev_ticket_types.`);
@@ -243,13 +258,22 @@ Deno.serve(async (req: Request) => {
     const haveRel = new Set((haveR || []).filter((r: any) => r.github_release_id != null).map((r: any) => Number(r.github_release_id)));
     const haveVer = new Set((haveR || []).filter((r: any) => r.version).map((r: any) => String(r.version)));
     const relRows: any[] = [];
+    // 0205 allows ONE in_progress release (dev_releases_one_next) — the next
+    // update. The first import made that row; a milestone opened on GitHub since
+    // comes in as planned, or the insert would fail on the index (2026-12-01 audit).
+    let nextTaken = (haveR || []).some((r: any) => r.status === "in_progress");
     for (const { milestone: m, release: r } of pairs) {
       if (haveMs.has(m.number) || (r && haveRel.has(r.id))) continue;
+      const open = m.state === "open";
+      const status = open ? (nextTaken ? "planned" : "in_progress") : "published";
+      if (status === "in_progress") nextTaken = true;
+      // Every row has the SAME keys (a bulk insert sends one column list; a
+      // missing key is NULL, not the default) — milestone and lone release alike.
       relRows.push({
         version: r && !haveVer.has(r.tag_name) ? r.tag_name : null,
         title: clip(m.title, 200),
         notes: [m.description, r?.body].filter(Boolean).join("\n\n---\n\n") || null,
-        status: m.state === "open" ? "in_progress" : "published",
+        status,
         target_date: m.due_on ? String(m.due_on).slice(0, 10) : null,
         published_at: r ? r.published_at : m.state === "closed" ? m.closed_at : null,
         published_by: r ? (person(r.author?.login).name || null) : null,
@@ -266,9 +290,11 @@ Deno.serve(async (req: Request) => {
         title: clip(r.name || r.tag_name, 200),
         notes: r.body || null,
         status: "published",
+        target_date: null,
         published_at: r.published_at,
         published_by: person(r.author?.login).name || null,
         published_by_id: person(r.author?.login).id,
+        github_milestone: null,
         github_release_id: r.id,
         created_at: r.created_at,
       });
@@ -369,15 +395,16 @@ Deno.serve(async (req: Request) => {
     const now = new Date().toISOString();
     const events: any[] = [];
     for (const p of needHistory) {
-      events.push({ ticket_id: p.row.id, kind: "created", actor_name: p.row.reporter_name, actor_id: p.row.reporter_id, to_value: "backlog", note: `Raised on GitHub as #${p.row.id}`, created_at: p.i.created_at });
+      // Same keys on every row (from_value too) — see the note above.
+      events.push({ ticket_id: p.row.id, kind: "created", actor_name: p.row.reporter_name, actor_id: p.row.reporter_id, from_value: null, to_value: "backlog", note: `Raised on GitHub as #${p.row.id}`, created_at: p.i.created_at });
       if (p.row.status === "done" || p.row.status === "wont_do") {
         events.push({
-          ticket_id: p.row.id, kind: "status", actor_name: "GitHub", from_value: "backlog", to_value: p.row.status,
+          ticket_id: p.row.id, kind: "status", actor_name: "GitHub", actor_id: null, from_value: "backlog", to_value: p.row.status,
           note: p.i.state === "closed" ? `Closed on GitHub${p.i.state_reason === "not_planned" ? " as not planned" : ""}` : `Still open on GitHub, but its update (${p.ms.title}) had shipped`,
           created_at: p.row.closed_at || p.i.updated_at,
         });
       }
-      events.push({ ticket_id: p.row.id, kind: "imported", actor_name: me.name, actor_id: me.id, to_value: p.row.status, note: `Imported from GitHub issue #${p.row.id}`, created_at: now });
+      events.push({ ticket_id: p.row.id, kind: "imported", actor_name: me.name, actor_id: me.id, from_value: null, to_value: p.row.status, note: `Imported from GitHub issue #${p.row.id}`, created_at: now });
     }
     await chunked(sb, "dev_ticket_events", events);
 

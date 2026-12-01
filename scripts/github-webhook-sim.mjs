@@ -70,6 +70,12 @@ function db(tables) {
         is(c, v) { q.f.push((r) => (r[c] ?? null) === v); return b; },
         not(c, op, v) { q.f.push((r) => (r[c] ?? null) !== v); return b; },
         gte(c, v) { q.f.push((r) => r[c] >= v); return b; },
+        // release()'s "this tag or this release id": matched on either.
+        or(expr) {
+          const parts = String(expr).split(',').map((p) => p.match(/^(\w+)\.eq\.(.*)$/)).filter(Boolean);
+          q.f.push((r) => parts.some(([, c, v]) => String(r[c]) === v.replace(/^"|"$/g, '')));
+          return b;
+        },
         order(c, o) { q.ord = { c, asc: !o || o.ascending !== false }; return b; },
         limit(n) { q.lim = n; return b; },
         maybeSingle() { q.one = true; return Promise.resolve(run()); },
@@ -144,6 +150,51 @@ const get = (sb, id) => sb.tables.dev_tickets.find((t) => t.id === id);
   sb.tables.dev_ticket_events.push({ id: 9, ticket_id: 565, kind: 'branch', from_value: 'fix/sn-565-x', to_value: null });
   await mkRun(sb, false).branch('fix/sn-565-x', 'a2');
   check('#4 …after a dev moves it back, the nightly reconcile leaves it there', get(sb, 565).branch === null && get(sb, 565).status === 'backlog', JSON.stringify(get(sb, 565)));
+}
+// ---- 2026-12-01 audit -------------------------------------------------------
+// C3 a release made by hand takes the tickets Done on the next update with it
+{
+  const sb = db({ dev_tickets: [{ ...ticket(720, 'done'), release_id: 14 }, { ...ticket(721, 'on_prerelease'), release_id: 14 }],
+    dev_ticket_events: [], dev_ticket_links: [], dev_prerelease_prs: [], dev_releases: [{ id: 14, status: 'in_progress', version: null }] });
+  const run = mkRun(sb, true);
+  await run.release({ id: 900, tag_name: 'v3.15.0', name: 'v3.15.0', draft: false, published_at: new Date().toISOString() });
+  const rel = sb.tables.dev_releases.find((r) => r.version === 'v3.15.0');
+  check('C3 a published release is recorded', !!rel, JSON.stringify(sb.tables.dev_releases));
+  check('C3 …and the Done tickets on the next update move onto it', rel && get(sb, 720).release_id === rel.id, JSON.stringify(get(sb, 720)));
+  check('C3 …but one still on pre-release stays on the next update', get(sb, 721).release_id === 14, JSON.stringify(get(sb, 721)));
+  check('C3 …with a history line saying where it shipped', sb.tables.dev_ticket_events.some((e) => e.ticket_id === 720 && e.kind === 'release' && /v3\.15\.0/.test(e.note)), JSON.stringify(sb.tables.dev_ticket_events));
+  check('M1 a release counts as a change (the open suites are told)', run.changed === true, String(run.changed));
+}
+// M2 an open PR is the PR of the tickets on its branch, SN-n or not
+{
+  const sb = db({ dev_tickets: [ticket(710, 'in_progress', 'feat/e')], dev_ticket_events: [], dev_ticket_links: [], dev_prerelease_prs: [] });
+  await mkRun(sb, true).pr(PR(605, 'feat/e', { merged_at: null, state: 'open', title: 'Sort the list' }), 'opened');
+  check('M2 an open PR with no SN-n links the ticket on its branch', sb.tables.dev_ticket_links.some((l) => l.ticket_id === 710 && l.kind === 'pr' && l.ref === '605'), JSON.stringify(sb.tables.dev_ticket_links));
+  check('M2 …and moves it to In review', get(sb, 710).status === 'in_review', get(sb, 710).status);
+}
+// M2 a merge seen for the first time still gets its checks
+{
+  const sb = db({ dev_tickets: [ticket(711, 'in_progress', 'feat/f')], dev_ticket_events: [], dev_ticket_links: [], dev_prerelease_prs: [] });
+  const run = mkRun(sb, true);
+  run.checks = async () => [{ kind: 'function', level: 'todo', text: 'Deploy the x function' }];
+  await run.pr(PR(606, 'feat/f'), 'closed');
+  const l = sb.tables.dev_ticket_links.find((x) => x.ticket_id === 711 && x.ref === '606');
+  check('M2 a PR first seen merged is checked, and the checks are on its link', l && Array.isArray(l.checks) && l.checks.length === 1, JSON.stringify(l));
+  check('M1 a merge into pre-release counts as a change', run.changed === true, String(run.changed));
+}
+// M3 the cache-buster check wants every page that loads the file
+{
+  const run = mkRun(db({}), true);
+  const bump = (f, file) => ({ filename: f, status: 'modified', patch: `-<script src="${file}?v=1">\n+<script src="${file}?v=2">` });
+  const six = ['index.html', 'operations.html', 'b2b.html', 'workspace.html', 'stats.html', 'docs.html'];
+  const one = await run.checksFor([{ filename: 'speeks.js', status: 'modified' }, bump('index.html', 'speeks.js')], 'feat/g');
+  check('M3 speeks.js with one page bumped warns, naming the other five', one.length === 1 && one[0].level === 'warn' && /operations\.html/.test(one[0].text) && !/index\.html/.test(one[0].text), JSON.stringify(one));
+  const all = await run.checksFor([{ filename: 'speeks.js', status: 'modified' }, ...six.map((p) => bump(p, 'speeks.js'))], 'feat/g');
+  check('M3 …all six bumped is ok', all.length === 1 && all[0].level === 'ok', JSON.stringify(all));
+  const dev = await run.checksFor([{ filename: 'dev.js', status: 'modified' }], 'feat/g');
+  check('M3 dev.js changed without dev.html bumped warns', dev.length === 1 && dev[0].level === 'warn' && /dev\.html/.test(dev[0].text), JSON.stringify(dev));
+  const devOk = await run.checksFor([{ filename: 'dev.css', status: 'modified' }, bump('dev.html', 'dev.css')], 'feat/g');
+  check('M3 …with dev.html bumped is ok', devOk.length === 1 && devOk[0].level === 'ok', JSON.stringify(devOk));
 }
 fs.rmSync(out);
 console.log(fails ? `${fails} failed` : 'all passed');

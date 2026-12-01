@@ -75,6 +75,7 @@ check('update_ticket: an unknown name says who the developers are', /Nick Hettin
 
 await M.callTool(who, 'accept_ticket', { ticket_id: 'SN-1000' });
 check('accept_ticket: status → backlog', last().body.action === 'status' && last().body.to === 'backlog' && last().body.id === 1000, JSON.stringify(last()));
+check('accept_ticket: only from New (from: triage), so it cannot pull a moved-on ticket back', last().body.from === 'triage', JSON.stringify(last().body));
 const del = await M.callTool(who, 'delete_ticket', { ticket_id: '#66' });
 check('delete_ticket: to github-webhook, and says what happened on GitHub', last().fn === 'github-webhook' && last().body.action === 'delete_ticket' && /#66 deleted/.test(del.github_issue), JSON.stringify(del));
 await M.callTool(who, 'delete_branch', { branch: 'feat/old' });
@@ -97,6 +98,22 @@ check('release_history: both halves\' tickets in the one update\'s notes', hist.
 const one = await M.callTool(who, 'release_history', { version: '3.11.0' });
 check('release_history: one version, with or without the v', one.version === 'v3.11.0', JSON.stringify(one));
 
+// C4 (2026-12-01 audit): a brand-new branch (ahead 0, no PR) is work, not a leftover;
+// only a branch whose PR merged is offered for tidying.
+{
+  const saved = M.__sent.length;
+  M.__setData({ success: true, me: { name: 'Nick Hettinger' }, devs: [], tickets: [], releases: [], pipeline: {},
+    branches: [
+      { name: 'chore/connector-test', kind: 'untracked', ahead: 0, merged: true, pr_number: null, pr_state: null, sha: 'a' },
+      { name: 'feat/closed-unmerged', kind: 'untracked', ahead: 0, merged: true, pr_number: 9, pr_state: 'closed', sha: 'b' },
+      { name: 'feat/done', kind: 'untracked', ahead: 0, merged: true, pr_number: 8, pr_state: 'merged', sha: 'c' },
+    ] });
+  const bd = await M.callTool(who, 'dev_board', {});
+  const names = (bd.branches || []).map((b) => b.name);
+  check('C4 dev_board: a new empty branch and a closed-unmerged one are branches being built', names.includes('chore/connector-test') && names.includes('feat/closed-unmerged') && !names.includes('feat/done'), names.join(','));
+  check('C4 …only the branch whose PR merged is safe to delete', JSON.stringify(bd.merged_branches_safe_to_delete) === JSON.stringify(['feat/done']), JSON.stringify(bd.merged_branches_safe_to_delete));
+  M.__sent.length = saved;
+}
 fs.rmSync(out);
 console.log(fails ? `${fails} failed` : 'all passed');
 process.exit(fails ? 1 : 0);

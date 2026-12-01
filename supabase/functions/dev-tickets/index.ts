@@ -70,6 +70,18 @@ const CLOSED = ["done", "wont_do"];
 // any tickets"). Nothing here reads or writes dev_tickets.priority any more.
 const STORES = ["OVL", "LEE", "WSP", "MPL", "BAL", "CORP"];
 
+// PostgREST answers at most 1,000 rows a request and cuts the rest silently.
+// Pages through on the query's own (stable) order until a short page.
+async function fetchAll(q: () => any, page = 1000): Promise<{ data: any[] | null; error: any }> {
+  const out: any[] = [];
+  for (let from = 0; ; from += page) {
+    const { data, error } = await q().range(from, from + page - 1);
+    if (error) return { data: null, error };
+    out.push(...(data || []));
+    if (!data || data.length < page) return { data: out, error: null };
+  }
+}
+
 const roleSlug = (role: string) =>
   String(role || "").toLowerCase().trim().replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, "-");
 const lc = (v: unknown) => String(v ?? "").toLowerCase().trim();
@@ -244,12 +256,16 @@ Deno.serve(async (req: Request) => {
 
   // ---- read ----
   if (req.method === "GET") {
+    // The growing tables are PAGED (fetchAll): PostgREST stops at 1,000 rows and
+    // says nothing — history was at 805 rows on 2026-12-01, and past 1,000 every
+    // new event would have vanished from the suite and the connector. The id is
+    // a tie-break, so pages never overlap or skip.
     const [t, c, e, l, r, ty, ar, br, pp] = await Promise.all([
-      sb.from("dev_tickets").select("*").order("id", { ascending: false }),
-      sb.from("dev_ticket_comments").select("*").order("created_at", { ascending: true }),
-      sb.from("dev_ticket_events").select("*").order("created_at", { ascending: true }),
-      sb.from("dev_ticket_links").select("*").order("created_at", { ascending: true }),
-      sb.from("dev_releases").select("*").order("created_at", { ascending: false }),
+      fetchAll(() => sb.from("dev_tickets").select("*").order("id", { ascending: false })),
+      fetchAll(() => sb.from("dev_ticket_comments").select("*").order("created_at", { ascending: true }).order("id")),
+      fetchAll(() => sb.from("dev_ticket_events").select("*").order("created_at", { ascending: true }).order("id")),
+      fetchAll(() => sb.from("dev_ticket_links").select("*").order("created_at", { ascending: true }).order("id")),
+      fetchAll(() => sb.from("dev_releases").select("*").order("created_at", { ascending: false }).order("id")),
       sb.from("dev_ticket_types").select("*").order("sort"),
       sb.from("dev_ticket_areas").select("*").order("sort"),
       // Phase 5: the Branches tab's cache, kept by github-webhook (0193).
@@ -531,13 +547,22 @@ Deno.serve(async (req: Request) => {
       const to = String(b.to || "");
       if (!STATUSES.includes(to)) return json({ success: false, error: "Pick a status." }, 400);
       const from = tk.status as string;
+      // `from`: move it only if it's still there — the connector's accept_ticket
+      // sends from: "triage", so accepting a ticket that has since moved on
+      // (or never was New) can't drag it back to the Backlog.
+      if (b.from != null && String(b.from) !== from) {
+        return json({ success: false, error: `SN-${id} isn't ${b.from === "triage" ? "a new submission" : String(b.from)} any more (it's ${from}) — left as it is.` }, 409);
+      }
       if (to === from) return json({ success: true, ticket: tk, unchanged: true });
       const note = clip(b.note, 2000);
       if (to === "wont_do" && !note) return json({ success: false, error: "Say why it won't be done — whoever raised it will read this." }, 400);
       const patch: Record<string, unknown> = { status: to, closed_at: CLOSED.includes(to) ? now : null, updated_at: now };
       // The pipeline's columns follow: back to the Backlog (or Won't do) leaves
       // the branch; on to pre-release by hand joins the next update.
-      const leaves = tk.branch && OPEN.includes(from) && ["triage", "backlog", "wont_do"].includes(to);
+      // Whatever it moves back FROM (2026-12-01 audit): a ticket brought back
+      // from pre-release or live still carried the branch it shipped on, and
+      // that branch came back as a column with it.
+      const leaves = tk.branch && ["triage", "backlog", "wont_do"].includes(to);
       if (leaves) Object.assign(patch, { branch: null, branch_done: false, branch_done_at: null });
       if (to === "on_prerelease") {
         const { data: rid } = await sb.rpc("dev_next_release");

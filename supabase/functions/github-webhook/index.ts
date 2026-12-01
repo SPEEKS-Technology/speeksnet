@@ -98,6 +98,12 @@ const json = (body: unknown, status = 200) =>
 
 type Sb = ReturnType<typeof createClient>;
 type Check = { kind: "migration" | "buster" | "function"; level: "ok" | "todo" | "warn" | "error"; text: string };
+// Which files need which pages' ?v= bumped (CLAUDE.md lists the six; dev.html
+// carries its own for dev.js / dev.css).
+const BUSTERS = [
+  { code: /^(speeks\.js|styles\.css)$/, pages: ["index.html", "operations.html", "b2b.html", "workspace.html", "stats.html", "docs.html"], bump: /^\+.*(speeks\.js|styles\.css)\?v=/m },
+  { code: /^(dev\.js|dev\.css)$/, pages: ["dev.html"], bump: /^\+.*(dev\.js|dev\.css)\?v=/m },
+];
 
 const RANK: Record<string, number> = { triage: 0, backlog: 1, in_progress: 2, in_review: 3, on_prerelease: 4, done: 5 };
 const lc = (v: unknown) => String(v ?? "").toLowerCase().trim();
@@ -184,6 +190,10 @@ async function signatureOk(raw: string, header: string | null): Promise<boolean>
   return diff === 0;
 }
 
+// A branch's page on GitHub: each segment encoded, slashes kept (a pushed
+// name can hold # ? or %, which broke the link — 2026-12-01 audit).
+const treeUrl = (name: string) => `https://github.com/${REPO}/tree/${String(name).split("/").map(encodeURIComponent).join("/")}`;
+
 // A merged PR as a dev_ticket_links row. `sha` is the MERGE commit: the one
 // reachedMain() looks for on main.
 function mergedPrFields(pr: any): Record<string, unknown> {
@@ -202,6 +212,11 @@ class Run {
   live: boolean;
   actor: { name: string; id: string | null } = { name: "GitHub", id: null };
   summary = { linked: 0, moved: [] as string[], checked: 0, errors: [] as string[] };
+  // Anything the board shows was written — a branch row, a merge for the patch
+  // notes, a release. The realtime ping follows it (2026-12-01 audit: pipeline
+  // branches carry no SN-n, so most pushes link and move nothing, and an open
+  // suite never heard about them).
+  changed = false;
   private tickets = new Map<number, any>();
   private applied: string[] | null = null;
   private branchMigs = new Map<string, string[]>();
@@ -293,7 +308,7 @@ class Run {
   // main. Before this, a ticket that rode in on its branch with no commit or PR
   // naming it had no sha at all, so it sat On pre-release forever and turned up
   // in every later update's patch notes.
-  async mergeBranch(head: string, pr: any) {
+  async mergeBranch(head: string, pr: any, checks?: Check[]) {
     const mergedAt = String(pr.merged_at || "");
     const { data: on } = await this.sb.from("dev_tickets").select("id, status, github_number, branch")
       .eq("branch", head).in("status", ["triage", "backlog", "in_progress", "in_review"]);
@@ -309,7 +324,7 @@ class Run {
       // No history row = put there some way we don't know of; trust it.
       if ((joined.get(Number(t.id)) ?? 0) > cutoff) continue;
       await this.move(t, "on_prerelease", `${head} merged into pre-release (PR #${pr.number})`, false, rid ? { release_id: rid } : {});
-      if (t.status === "on_prerelease") await this.link(t, "pr", String(pr.number), mergedPrFields(pr), `PR #${pr.number}: ${String(pr.title || "").slice(0, 160)}`);
+      if (t.status === "on_prerelease") await this.link(t, "pr", String(pr.number), { ...mergedPrFields(pr), ...(checks ? { checks } : {}) },`PR #${pr.number}: ${String(pr.title || "").slice(0, 160)}`);
     }
   }
   // 0210: every PR merged into pre-release, until its merge commit is on main.
@@ -321,12 +336,14 @@ class Run {
       merge_sha: pr.merge_commit_sha || null, synced_at: new Date().toISOString(),
     }, { onConflict: "pr_number" });
     if (error) this.summary.errors.push(`dev_prerelease_prs #${pr.number}: ${error.message}`);
+    else this.changed = true;
   }
   async shipCheck() {
     const { data: rows } = await this.sb.from("dev_prerelease_prs").select("pr_number, merge_sha").is("shipped_at", null);
     for (const r of rows || []) {
       if (r.merge_sha && await this.included(r.merge_sha)) {
         await this.sb.from("dev_prerelease_prs").update({ shipped_at: new Date().toISOString() }).eq("pr_number", r.pr_number);
+        this.changed = true;
         this.summary.moved.push(`PR #${r.pr_number} reached main`);
       }
     }
@@ -344,10 +361,11 @@ class Run {
   async branch(name: string, sha: string | null, deleted = false) {
     if (deleted) {
       await this.sb.from("dev_ticket_links").update({ state: "deleted", updated_at: new Date().toISOString() }).eq("kind", "branch").eq("ref", name);
+      this.changed = true;
       return;
     }
     for (const t of await this.ticketsFor(name)) {
-      await this.link(t, "branch", name, { url: `https://github.com/${REPO}/tree/${name}`, title: name, state: "active", head_sha: sha }, `Branch ${name}`);
+      await this.link(t, "branch", name, { url: treeUrl(name), title: name, state: "active", head_sha: sha }, `Branch ${name}`);
       // Only the FIRST time (2026-11-29 launch review). Once a ticket has any
       // branch history, where it sits is a person's call: a dev who dragged
       // SN-565 back to the Backlog would otherwise see fix/sn-565-x pull it
@@ -377,27 +395,43 @@ class Run {
     const state = pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open";
     const base = String(pr.base?.ref || "");
     const head = pr.head?.repo?.full_name === REPO ? String(pr.head?.ref || "") : "";
+    // CHECKS FIRST, before anything below writes a link row for this PR
+    // (2026-12-01 audit): mergeBranch() inserts one carrying head_sha, and the
+    // "has the code moved since we looked?" test then read that fresh row as
+    // already checked — so a PR merged before any earlier delivery had linked
+    // it was never checked at all. Only when the code changed since we last
+    // looked (or never looked).
+    const { data: prev } = await this.sb.from("dev_ticket_links").select("head_sha, checks")
+      .eq("kind", "pr").eq("ref", String(pr.number)).limit(1).maybeSingle();
+    let checks: Check[] | undefined;
+    if (state !== "closed" && (!prev || prev.head_sha !== pr.head?.sha || !Array.isArray(prev.checks))) {
+      try { checks = await this.checks(pr); this.summary.checked++; }
+      catch (e) { this.summary.errors.push(`checks #${pr.number}: ${(e as Error).message}`); }
+    }
     // The pipeline: the branch's own tickets, whether or not the PR names them —
     // and the merge itself, for the patch notes (0210), ticket or not.
     if (state === "merged" && base === "pre-release") {
       await this.prMerged(pr);
-      if (head) await this.mergeBranch(head, pr);
+      if (head) await this.mergeBranch(head, pr, checks);
     }
     const tickets = await this.ticketsFor(`${pr.title}\n${pr.head?.ref || ""}`);
-    for (const t of await this.ticketsFor(String(pr.body || ""), true)) if (!tickets.includes(t)) tickets.push(t);
+    for (const t of await this.ticketsFor(String(pr.body || ""), true)) if (!tickets.some((x) => x.id === t.id)) tickets.push(t);
+    // While the PR is open (or closed unmerged), the tickets ON its branch are
+    // its tickets too (2026-12-01 audit): pipeline branches carry no SN-n, so a
+    // PR that doesn't say "Closes SN-n" linked nothing — no PR or checks in
+    // their panel, no In review. A merge is mergeBranch()'s, above.
+    if (head && state !== "merged") {
+      const { data: onHead } = await this.sb.from("dev_tickets").select("id, status, github_number, branch")
+        .eq("branch", head).in("status", ["triage", "backlog", "in_progress", "in_review"]);
+      for (const t of onHead || []) if (!tickets.some((x) => x.id === t.id)) tickets.push(t);
+    }
     if (!tickets.length) return;
     const fields: Record<string, unknown> = {
       url: pr.html_url, title: String(pr.title || "").slice(0, 300), state, base, head: pr.head?.ref || null,
       author: pr.user?.login || null, merged_at: pr.merged_at || null,
       sha: pr.merged_at ? (pr.merge_commit_sha || null) : null, head_sha: pr.head?.sha || null,
+      ...(checks ? { checks } : {}),
     };
-    // Checks only when the code changed since we last looked (or never looked).
-    const { data: prev } = await this.sb.from("dev_ticket_links").select("head_sha, checks")
-      .eq("kind", "pr").eq("ref", String(pr.number)).limit(1).maybeSingle();
-    if (state !== "closed" && (!prev || prev.head_sha !== pr.head?.sha || !Array.isArray(prev.checks))) {
-      try { fields.checks = await this.checks(pr); this.summary.checked++; }
-      catch (e) { this.summary.errors.push(`checks #${pr.number}: ${(e as Error).message}`); }
-    }
     for (const t of tickets) {
       await this.link(t, "pr", String(pr.number), fields, `PR #${pr.number}: ${String(pr.title || "").slice(0, 160)}`);
       if (state === "open") await this.move(t, "in_review", `PR #${pr.number} ${action === "ready_for_review" ? "ready for review" : "opened"}`);
@@ -444,7 +478,12 @@ class Run {
     return names;
   }
   async checks(pr: any): Promise<Check[]> {
-    const files = await ghAll(`/repos/${REPO}/pulls/${pr.number}/files`);
+    return this.checksFor(await ghAll(`/repos/${REPO}/pulls/${pr.number}/files`), pr.head?.ref);
+  }
+  // The same checks on any list of changed files (a PR's, or a branch's diff
+  // against pre-release before it has a PR — merge_branch, 2026-12-01 audit).
+  async checksFor(files: any[], headRef: string | undefined): Promise<Check[]> {
+    const pr = { head: { ref: headRef } };
     const out: Check[] = [];
     const num = (n: string) => n.split("_")[0];
 
@@ -468,12 +507,20 @@ class Run {
       }
     }
 
-    const code = files.filter((f: any) => f.status !== "removed" && /^(speeks\.js|styles\.css)$/.test(f.filename)).map((f: any) => f.filename);
-    if (code.length) {
-      const bumped = files.some((f: any) => /\.html$/.test(f.filename) && /^\+.*(speeks\.js|styles\.css)\?v=/m.test(String(f.patch || "")));
-      out.push(bumped
-        ? { kind: "buster", level: "ok", text: `${code.join(" and ")} changed; cache-buster bumped` }
-        : { kind: "buster", level: "warn", text: `${code.join(" and ")} changed but no page's cache-buster (?v=) was bumped` });
+    // Cache-busters (CLAUDE.md, trap 3): EVERY page that loads the file must
+    // carry the new ?v=, or the pages left out keep serving the old one
+    // (2026-12-01 audit: one bumped page passed, and dev.js/dev.css weren't
+    // checked at all).
+    for (const b of BUSTERS) {
+      const code = files.filter((f: any) => f.status !== "removed" && b.code.test(f.filename)).map((f: any) => f.filename);
+      if (!code.length) continue;
+      const bumped = b.pages.filter((pg) => files.some((f: any) => f.filename === pg && b.bump.test(String(f.patch || ""))));
+      const missing = b.pages.filter((pg) => !bumped.includes(pg));
+      out.push(!missing.length
+        ? { kind: "buster", level: "ok", text: `${code.join(" and ")} changed; cache-buster bumped on ${b.pages.length === 1 ? b.pages[0] : `all ${b.pages.length} pages`}` }
+        : !bumped.length
+          ? { kind: "buster", level: "warn", text: `${code.join(" and ")} changed but no page's cache-buster (?v=) was bumped — ${b.pages.join(", ")}` }
+          : { kind: "buster", level: "warn", text: `${code.join(" and ")} changed; cache-buster not bumped on ${missing.join(", ")}` });
     }
 
     const fns = [...new Set(files.map((f: any) => (String(f.filename).match(/^supabase\/functions\/([^/_][^/]*)\//) || [])[1]).filter(Boolean))];
@@ -517,8 +564,35 @@ class Run {
     const row = { version: r.tag_name || null, title: r.name || r.tag_name || "Release", status: "published",
       published_at: r.published_at || new Date().toISOString(), github_release_id: r.id, updated_at: new Date().toISOString() };
     const { data: had } = await this.sb.from("dev_releases").select("id").or(`github_release_id.eq.${Number(r.id)},version.eq."${String(r.tag_name || "").replace(/"/g, "")}"`).limit(1).maybeSingle();
+    let pubId: number | null = had ? Number(had.id) : null;
     if (had) await this.sb.from("dev_releases").update(row).eq("id", had.id);
-    else await this.sb.from("dev_releases").insert(row);
+    else {
+      const { data: ins } = await this.sb.from("dev_releases").insert(row).select("id").maybeSingle();
+      pubId = ins ? Number(ins.id) : null;
+    }
+    // WHAT SHIPPED IN IT (2026-12-01 audit). A merge into pre-release puts a
+    // ticket on the next update's row (in_progress); reaching main makes it
+    // Done but leaves it there. Until Go live closes that row itself, a release
+    // made by hand would list no tickets in the Release history, and its
+    // tickets would sit on the in_progress row for good. Everything Done on the
+    // next update has reached main by now, so it shipped in THIS release.
+    if (pubId) {
+      const next = await this.nextRelease();
+      if (next && next !== pubId) {
+        const { data: moved } = await this.sb.from("dev_tickets")
+          .update({ release_id: pubId, updated_at: new Date().toISOString() })
+          .eq("status", "done").eq("release_id", next).select("id");
+        const tag = String(r.tag_name || r.name || "the release");
+        if ((moved || []).length) {
+          await this.sb.from("dev_ticket_events").insert((moved || []).map((t: any) => ({
+            ticket_id: t.id, kind: "release", actor_name: this.actor.name, actor_id: this.actor.id,
+            from_value: String(next), to_value: String(pubId), note: `Shipped in ${tag}`,
+          })));
+          this.summary.moved.push(`${moved!.length} ticket(s) → ${tag}`);
+        }
+      }
+    }
+    this.changed = true;
   }
 
   // ---- the Branches panel cache (github_branches, 0193) ----
@@ -540,7 +614,7 @@ class Run {
   async branchRow(name: string) {
     const path = name.split("/").map(encodeURIComponent).join("/");
     const br = await gh(`/repos/${REPO}/branches/${path}`);
-    if (!br) { await this.sb.from("github_branches").delete().eq("name", name); return null; }
+    if (!br) { await this.sb.from("github_branches").delete().eq("name", name); this.changed = true; return null; }
     const isBase = name === "main" || name === "pre-release";
     let ahead = 0, behind = 0;
     if (name !== "pre-release") {
@@ -573,6 +647,7 @@ class Run {
     };
     const { error } = await this.sb.from("github_branches").upsert(row, { onConflict: "name" });
     if (error) this.summary.errors.push(`github_branches ${name}: ${error.message}`);
+    else this.changed = true;
     return row;
   }
   async syncAllBranches() {
@@ -581,7 +656,7 @@ class Run {
     const live = branches.map((b: any) => b.name);
     const { data: cached } = await this.sb.from("github_branches").select("name");
     const gone = (cached || []).map((r: any) => r.name).filter((n: string) => !live.includes(n));
-    if (gone.length) await this.sb.from("github_branches").delete().in("name", gone);
+    if (gone.length) { await this.sb.from("github_branches").delete().in("name", gone); this.changed = true; }
     return branches;
   }
 
@@ -631,7 +706,7 @@ async function handleDelivery(sb: Sb, event: string, delivery: string | null, p:
         if (branch === "main" && !p.deleted) { await run.reachedMain(); await run.shipCheck(); }
         // The panel: a push to pre-release or main changes every branch's
         // ahead/behind; any other push changes just its own row.
-        if (p.deleted) await sb.from("github_branches").delete().eq("name", branch);
+        if (p.deleted) { await sb.from("github_branches").delete().eq("name", branch); run.changed = true; }
         else if (branch === "pre-release" || branch === "main") await run.syncAllBranches();
         else await run.branchRow(branch);
       }
@@ -641,6 +716,7 @@ async function handleDelivery(sb: Sb, event: string, delivery: string | null, p:
     } else if (event === "delete" && p.ref_type === "branch") {
       await run.branch(String(p.ref), null, true);
       await sb.from("github_branches").delete().eq("name", String(p.ref));
+      run.changed = true;
     } else if (event === "pull_request" && p.pull_request) {
       await run.pr(p.pull_request, String(p.action || ""));
       const head = p.pull_request.head;
@@ -657,7 +733,7 @@ async function handleDelivery(sb: Sb, event: string, delivery: string | null, p:
     ok: ok && !run.summary.errors.length,
     detail: { ref: p.ref || p.pull_request?.number || null, ...run.summary },
   });
-  if (run.summary.linked || run.summary.moved.length) await broadcastChange();
+  if (run.changed || run.summary.linked || run.summary.moved.length) await broadcastChange();
 }
 
 async function runReconcile(sb: Sb, who: { name: string; id: string | null }, days?: number) {
@@ -676,7 +752,7 @@ async function runReconcile(sb: Sb, who: { name: string; id: string | null }, da
     kind: "reconcile", event: who.id ? "manual" : "cron", ok: ok && !run.summary.errors.length,
     detail: { since, counts, ...run.summary }, actor_name: who.name, actor_id: who.id,
   });
-  if (run.summary.linked || run.summary.moved.length) await broadcastChange();
+  if (run.changed || run.summary.linked || run.summary.moved.length) await broadcastChange();
   return { ok, since, counts, ...run.summary };
 }
 
@@ -807,17 +883,33 @@ async function mergeBranchAction(sb: Sb, who: { name: string; id: string }, b: a
   const [owner] = REPO.split("/");
   const open = await gh(`/repos/${REPO}/pulls?state=open&base=pre-release&head=${encodeURIComponent(`${owner}:${branch}`)}`) || [];
   let pr: any = open[0] ? await gh(`/repos/${REPO}/pulls/${open[0].number}`) : null;   // the full one has mergeable
+  // GitHub works mergeability out in the background: null means "not yet".
+  // Ask again briefly rather than read null as fine (2026-12-01 audit).
+  for (let i = 0; pr && pr.mergeable == null && i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    pr = await gh(`/repos/${REPO}/pulls/${pr.number}`) || pr;
+  }
   const { data: tickets } = await sb.from("dev_tickets").select("id, title, type, status, branch_done")
     .eq("branch", branch).in("status", ["triage", "backlog", "in_progress", "in_review"]).order("id");
   const { data: rel } = await sb.rpc("dev_next_release");
-  let checks: Check[] = [];
-  if (pr) {
-    const { data: l } = await sb.from("dev_ticket_links").select("checks").eq("kind", "pr").eq("ref", String(pr.number)).limit(1).maybeSingle();
-    checks = Array.isArray(l?.checks) ? l!.checks : [];
-  }
   const blockers: string[] = [];
   const warnings: string[] = [];
+  // The checks, worked out NOW from the code being merged (2026-12-01 audit).
+  // They used to be read from a ticket's PR link — stale if the webhook hadn't
+  // caught up with the last push, absent if no ticket linked the PR, and empty
+  // when there was no PR yet, so a branch with a migration number already
+  // taken could be opened and merged in one go. No PR yet: the branch's diff
+  // against pre-release. Merging is shipping, so checks that can't run block.
+  let checks: Check[] = [];
+  try {
+    const probe = new Run(sb, true);
+    checks = pr ? await probe.checks(pr) : await probe.checksFor(Array.isArray(cmp?.files) ? cmp.files : [], branch);
+    if (!pr && Array.isArray(cmp?.files) && cmp.files.length >= 300) warnings.push("GitHub lists only the first 300 changed files of a comparison — the checks saw those.");
+  } catch (e) {
+    blockers.push(`Couldn't run the checks (${(e as Error).message}) — try again in a moment.`);
+  }
   if (pr && pr.mergeable === false) blockers.push("GitHub says it conflicts with pre-release — merge pre-release into the branch and fix the conflicts first.");
+  if (pr && pr.mergeable == null) warnings.push("GitHub hasn't finished checking this PR for conflicts. If it does conflict, GitHub refuses the merge.");
   for (const c of checks) if (c.level === "error") blockers.push(c.text);
   for (const c of checks) if (c.level === "warn" || c.level === "todo") warnings.push(c.text);
   if (behind) warnings.push(`${behind} commit${behind === 1 ? "" : "s"} behind pre-release — the workflow says merge pre-release into it first.`);
@@ -889,7 +981,7 @@ async function branchAction(sb: Sb, who: { name: string; id: string }, action: s
       if (w.status === 422) return { success: false, status: 409, error: `${name} already exists on GitHub.` };
       return { success: false, status: 502, error: writeRefused(w.status, w.data) };
     }
-    await run.link(t, "branch", name, { url: `https://github.com/${REPO}/tree/${name}`, title: name, state: "active", head_sha: sha }, `Branch ${name} (Start work)`);
+    await run.link(t, "branch", name, { url: treeUrl(name), title: name, state: "active", head_sha: sha }, `Branch ${name} (Start work)`);
     await run.onBranch(t, name, `Started ${name}`);
     // Whoever starts the work owns it, if nobody did.
     if (!t.assignee_id) {
@@ -899,7 +991,7 @@ async function branchAction(sb: Sb, who: { name: string; id: string }, action: s
     }
     await run.move(t, "in_progress", `Started work on ${name}`);
     await run.branchRow(name);
-    return { success: true, branch: name, url: `https://github.com/${REPO}/tree/${name}` };
+    return { success: true, branch: name, url: treeUrl(name) };
   }
 
   // The pipeline (0205): a branch for a piece of work, named for the work
@@ -933,10 +1025,10 @@ async function branchAction(sb: Sb, who: { name: string; id: string }, action: s
       if (!row) { run.summary.errors.push(`SN-${t.id} changed at the same moment — not moved`); continue; }
       await sb.from("dev_ticket_events").insert({ ticket_id: t.id, kind: "branch", actor_name: who.name, actor_id: who.id, from_value: t.branch || null, to_value: name, note: `Started ${name}` });
       if (status !== t.status) await sb.from("dev_ticket_events").insert({ ticket_id: t.id, kind: "status", actor_name: who.name, actor_id: who.id, from_value: t.status, to_value: status });
-      await run.link(t, "branch", name, { url: `https://github.com/${REPO}/tree/${name}`, title: name, state: "active", head_sha: sha }, `Branch ${name}`);
+      await run.link(t, "branch", name, { url: treeUrl(name), title: name, state: "active", head_sha: sha }, `Branch ${name}`);
     }
     await run.branchRow(name);
-    return { success: true, branch: name, url: `https://github.com/${REPO}/tree/${name}`, skipped: run.summary.errors };
+    return { success: true, branch: name, url: treeUrl(name), skipped: run.summary.errors };
   }
 
   const name = String(b.name || "").trim();
@@ -970,7 +1062,7 @@ async function branchAction(sb: Sb, who: { name: string; id: string }, action: s
     const id = Number(b.ticket_id);
     const { data: t } = await sb.from("dev_tickets").select("id, status, github_number").eq("id", id).maybeSingle();
     if (!t) return { success: false, status: 404, error: `SN-${id} doesn't exist.` };
-    await run.link(t, "branch", name, { url: `https://github.com/${REPO}/tree/${name}`, title: name, state: "active" }, `Branch ${name} (linked by hand)`);
+    await run.link(t, "branch", name, { url: treeUrl(name), title: name, state: "active" }, `Branch ${name} (linked by hand)`);
     await logWrite(sb, who, "link_branch", true, { branch: name, ticket: id });
     const row = await run.branchRow(name);
     return { success: true, branch: row };
