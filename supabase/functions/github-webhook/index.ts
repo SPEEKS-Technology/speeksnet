@@ -308,7 +308,7 @@ class Run {
   // main. Before this, a ticket that rode in on its branch with no commit or PR
   // naming it had no sha at all, so it sat On pre-release forever and turned up
   // in every later update's patch notes.
-  async mergeBranch(head: string, pr: any, checks?: Check[]) {
+  async mergeBranch(head: string, pr: any, getChecks?: () => Promise<Check[] | undefined>) {
     const mergedAt = String(pr.merged_at || "");
     const { data: on } = await this.sb.from("dev_tickets").select("id, status, github_number, branch")
       .eq("branch", head).in("status", ["triage", "backlog", "in_progress", "in_review"]);
@@ -324,6 +324,7 @@ class Run {
       // No history row = put there some way we don't know of; trust it.
       if ((joined.get(Number(t.id)) ?? 0) > cutoff) continue;
       await this.move(t, "on_prerelease", `${head} merged into pre-release (PR #${pr.number})`, false, rid ? { release_id: rid } : {});
+      const checks = t.status === "on_prerelease" && getChecks ? await getChecks() : undefined;
       if (t.status === "on_prerelease") await this.link(t, "pr", String(pr.number), { ...mergedPrFields(pr), ...(checks ? { checks } : {}) },`PR #${pr.number}: ${String(pr.title || "").slice(0, 160)}`);
     }
   }
@@ -395,24 +396,35 @@ class Run {
     const state = pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open";
     const base = String(pr.base?.ref || "");
     const head = pr.head?.repo?.full_name === REPO ? String(pr.head?.ref || "") : "";
-    // CHECKS FIRST, before anything below writes a link row for this PR
-    // (2026-12-01 audit): mergeBranch() inserts one carrying head_sha, and the
-    // "has the code moved since we looked?" test then read that fresh row as
-    // already checked — so a PR merged before any earlier delivery had linked
-    // it was never checked at all. Only when the code changed since we last
-    // looked (or never looked).
+    // WHAT WE KNEW BEFORE this run writes anything (2026-12-01 audit):
+    // mergeBranch() inserts a link row carrying head_sha, and the "has the code
+    // moved since we looked?" test then read that fresh row as already checked
+    // — so a PR first seen merged was never checked at all. So the old row is
+    // read here, first; the checks themselves run only when a link is about to
+    // be written (no ticket, nowhere to show them — and a reconcile replays
+    // every updated PR, so checking ticketless ones spent GitHub calls), and
+    // only when the code changed since we last looked (or never looked).
     const { data: prev } = await this.sb.from("dev_ticket_links").select("head_sha, checks")
       .eq("kind", "pr").eq("ref", String(pr.number)).limit(1).maybeSingle();
-    let checks: Check[] | undefined;
-    if (state !== "closed" && (!prev || prev.head_sha !== pr.head?.sha || !Array.isArray(prev.checks))) {
-      try { checks = await this.checks(pr); this.summary.checked++; }
-      catch (e) { this.summary.errors.push(`checks #${pr.number}: ${(e as Error).message}`); }
-    }
+    let checked = false, checks: Check[] | undefined;
+    const getChecks = async (): Promise<Check[] | undefined> => {
+      if (checked) return checks;
+      checked = true;
+      if (state !== "closed" && (!prev || prev.head_sha !== pr.head?.sha || !Array.isArray(prev.checks))) {
+        try { checks = await this.checks(pr); this.summary.checked++; }
+        catch (e) { this.summary.errors.push(`checks #${pr.number}: ${(e as Error).message}`); }
+      } else if (prev && Array.isArray(prev.checks) && prev.head_sha === pr.head?.sha) {
+        // Unchanged code: what's on record still holds — and a ticket linked
+        // for the first time now gets it too, not an empty list.
+        checks = prev.checks;
+      }
+      return checks;
+    };
     // The pipeline: the branch's own tickets, whether or not the PR names them —
     // and the merge itself, for the patch notes (0210), ticket or not.
     if (state === "merged" && base === "pre-release") {
       await this.prMerged(pr);
-      if (head) await this.mergeBranch(head, pr, checks);
+      if (head) await this.mergeBranch(head, pr, getChecks);
     }
     const tickets = await this.ticketsFor(`${pr.title}\n${pr.head?.ref || ""}`);
     for (const t of await this.ticketsFor(String(pr.body || ""), true)) if (!tickets.some((x) => x.id === t.id)) tickets.push(t);
@@ -426,11 +438,12 @@ class Run {
       for (const t of onHead || []) if (!tickets.some((x) => x.id === t.id)) tickets.push(t);
     }
     if (!tickets.length) return;
+    const found = await getChecks();
     const fields: Record<string, unknown> = {
       url: pr.html_url, title: String(pr.title || "").slice(0, 300), state, base, head: pr.head?.ref || null,
       author: pr.user?.login || null, merged_at: pr.merged_at || null,
       sha: pr.merged_at ? (pr.merge_commit_sha || null) : null, head_sha: pr.head?.sha || null,
-      ...(checks ? { checks } : {}),
+      ...(found ? { checks: found } : {}),
     };
     for (const t of tickets) {
       await this.link(t, "pr", String(pr.number), fields, `PR #${pr.number}: ${String(pr.title || "").slice(0, 160)}`);
@@ -559,7 +572,7 @@ class Run {
   }
 
   // ---- releases: keep dev_releases in step (Phase 6 will create them) ----
-  async release(r: any) {
+  async release(r: any, promote = true) {
     if (!r || r.draft) return;
     const row = { version: r.tag_name || null, title: r.name || r.tag_name || "Release", status: "published",
       published_at: r.published_at || new Date().toISOString(), github_release_id: r.id, updated_at: new Date().toISOString() };
@@ -576,7 +589,16 @@ class Run {
     // made by hand would list no tickets in the Release history, and its
     // tickets would sit on the in_progress row for good. Everything Done on the
     // next update has reached main by now, so it shipped in THIS release.
-    if (pubId) {
+    // Only when a release is PUBLISHED, and only the newest one: an "edited"
+    // delivery for an old release (its notes fixed weeks later) must not pull
+    // tickets that shipped since onto it.
+    let newest = false;
+    if (pubId && promote) {
+      const { data: later } = await this.sb.from("dev_releases").select("id")
+        .eq("status", "published").gt("published_at", row.published_at).neq("id", pubId).limit(1);
+      newest = !(later || []).length;
+    }
+    if (pubId && promote && newest) {
       const next = await this.nextRelease();
       if (next && next !== pubId) {
         const { data: moved } = await this.sb.from("dev_tickets")
@@ -722,7 +744,7 @@ async function handleDelivery(sb: Sb, event: string, delivery: string | null, p:
       const head = p.pull_request.head;
       if (head?.repo?.full_name === REPO && head?.ref) await run.branchRow(String(head.ref));
     } else if (event === "release" && ["published", "released", "edited"].includes(String(p.action))) {
-      await run.release(p.release);
+      await run.release(p.release, String(p.action) !== "edited");
     }
   } catch (e) {
     ok = false;

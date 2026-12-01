@@ -70,6 +70,7 @@ function db(tables) {
         is(c, v) { q.f.push((r) => (r[c] ?? null) === v); return b; },
         not(c, op, v) { q.f.push((r) => (r[c] ?? null) !== v); return b; },
         gte(c, v) { q.f.push((r) => r[c] >= v); return b; },
+        gt(c, v) { q.f.push((r) => r[c] != null && r[c] > v); return b; },
         // release()'s "this tag or this release id": matched on either.
         or(expr) {
           const parts = String(expr).split(',').map((p) => p.match(/^(\w+)\.eq\.(.*)$/)).filter(Boolean);
@@ -195,6 +196,41 @@ const get = (sb, id) => sb.tables.dev_tickets.find((t) => t.id === id);
   check('M3 dev.js changed without dev.html bumped warns', dev.length === 1 && dev[0].level === 'warn' && /dev\.html/.test(dev[0].text), JSON.stringify(dev));
   const devOk = await run.checksFor([{ filename: 'dev.css', status: 'modified' }, bump('dev.html', 'dev.css')], 'feat/g');
   check('M3 …with dev.html bumped is ok', devOk.length === 1 && devOk[0].level === 'ok', JSON.stringify(devOk));
+}
+// C3 (final check) an EDIT to an old release, or a release older than the
+// newest, never takes the tickets that shipped since
+{
+  const old = new Date(Date.now() - 20 * 86400000).toISOString(), newer = new Date(Date.now() - 86400000).toISOString();
+  const mk = () => db({ dev_tickets: [{ ...ticket(730, 'done'), release_id: 14 }], dev_ticket_events: [], dev_ticket_links: [], dev_prerelease_prs: [],
+    dev_releases: [{ id: 14, status: 'in_progress', version: null }, { id: 60, status: 'published', version: 'v3.13.0', github_release_id: 800, published_at: old },
+      { id: 61, status: 'published', version: 'v3.14.0', github_release_id: 801, published_at: newer }] });
+  let sb = mk();
+  await mkRun(sb, true).release({ id: 800, tag_name: 'v3.13.0', name: 'v3.13.0', draft: false, published_at: old }, false);
+  check('C3 an edit to an old release leaves the shipped tickets where they are', get(sb, 730).release_id === 14, JSON.stringify(get(sb, 730)));
+  sb = mk();
+  await mkRun(sb, true).release({ id: 800, tag_name: 'v3.13.0', name: 'v3.13.0', draft: false, published_at: old }, true);
+  check('C3 …and so does a release that is not the newest', get(sb, 730).release_id === 14, JSON.stringify(get(sb, 730)));
+}
+// M2 (final check) a PR that links no ticket isn't checked (nowhere to show it)
+{
+  const sb = db({ dev_tickets: [], dev_ticket_events: [], dev_ticket_links: [], dev_prerelease_prs: [] });
+  const run = mkRun(sb, true);
+  let called = 0;
+  run.checks = async () => { called++; return []; };
+  await run.pr(PR(607, 'feat/h', { merged_at: null, state: 'open' }), 'opened');
+  await run.pr(PR(608, 'feat/i'), 'closed');
+  check('M2 a PR with no tickets spends no GitHub calls on checks', called === 0, `${called} check runs`);
+}
+// M2 (final check) a ticket linked later gets the checks already on record
+{
+  const sb = db({ dev_tickets: [ticket(712, 'in_progress', 'feat/j')], dev_ticket_events: [],
+    dev_ticket_links: [{ id: 5, ticket_id: 999, kind: 'pr', ref: '609', head_sha: 'h609', checks: [{ kind: 'function', level: 'todo', text: 'Deploy y' }] }], dev_prerelease_prs: [] });
+  const run = mkRun(sb, true);
+  let called = 0;
+  run.checks = async () => { called++; return []; };
+  await run.pr(PR(609, 'feat/j', { merged_at: null, state: 'open' }), 'synchronize');
+  const l = sb.tables.dev_ticket_links.find((x) => x.ticket_id === 712 && x.ref === '609');
+  check('M2 unchanged code: no re-check, and the new link carries the checks on record', called === 0 && l && l.checks && l.checks.length === 1, `called ${called}, link ${JSON.stringify(l)}`);
 }
 fs.rmSync(out);
 console.log(fails ? `${fails} failed` : 'all passed');
