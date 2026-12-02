@@ -70247,6 +70247,8 @@ function _fqTicksSaid(t) {
     if (t.title) out.push(_lrNote('Title Wrong', ''));
     if ((t.fields || []).length) out.push(_lrNote('Field Wrong', _ecEsc(t.fields.join(', '))));
     if (t.category) out.push(_lrNote('Wrong Category', ''));
+    if (t.retake) out.push(_lrNote('Retake The Photos', 'The note says what is wrong. This is not a flag against whoever listed it.'));
+    if (t.photoBack) out.push(_lrNote('The Photo Check Was Right', 'Fix what the note says, then press I Fixed It.'));
     // A full review's parts: the part, then his note on it.
     for (const pt of (t.parts || [])) out.push(_lrNote(_ecEsc(pt.part), _ecEsc(pt.note || '')));
     // Per photo, with the photo as Ethan saw it (the number can move once the
@@ -70264,6 +70266,10 @@ function _fqTicksSaid(t) {
 // No "By Ethan" (Ethan, 2026-11-24: "it's already implied that it came from me").
 const _FQ_RETURNED = { spot: 'Photo Spot Check', confirm: 'Fix Not Accepted', regrade: 'Recheck Still Found A Problem',
     full: 'Full Listing Review',
+    // Needs New Photos (2026-12-01): sent from a title note; a card, never a flag.
+    retake: 'Retake The Photos',
+    // Send Back from a photo note (2026-12-01): the store's Not Wrong overruled.
+    'photo-back': 'Photo Note Not Accepted',
     // Notes Only (0203): something to read, nothing to fix, never a flag.
     notes: 'Notes — Nothing To Fix' };
 // Test accounts (0203) send and fix on their own cards, which only test accounts see.
@@ -70317,7 +70323,9 @@ function _fqItems() {
     const pinned = new Set(np.map(c => c.productId));
     return np.concat(open.filter(c => !pinned.has(c.productId)));
 }
-const _fqKinds = c => new Set(c.lines.map(l => l.kind === 'label' ? 'title' : l.kind === 'relist' ? 'details' : l.kind));
+// A Needs New Photos card (its Ethan line carries ticks.retake) sits under Photos.
+const _fqKinds = c => new Set(c.lines.map(l => l.kind === 'label' ? 'title' : l.kind === 'relist' ? 'details'
+    : l.kind === 'ethan' && l.ticks && (l.ticks.retake || l.ticks.photoBack) ? 'photos' : l.kind));
 const _fqPass = (c, f) => f === 'all' || _fqKinds(c).has(f) || (f === 'photos' && _fqKinds(c).has('nophotos'));
 // ⚠️ JUST MINE (Ethan, 2026-11-30): "For Managers and ASM's can we add a sort
 // for them to view listing and photo tool flags that apply just to them since
@@ -70745,7 +70753,12 @@ function _fqDetailHtml(c, store, allClear) {
     // Ethan's own lines. A title or category line still open has its own
     // buttons, and marking the listing fixed over one would only bring it back.
     const notes = back && back.returnedKind === 'notes';
-    const handFix = c.lines.some(l => (l.kind === 'photos' && l.verdict !== 'reorder') || (l.kind === 'ethan' && !notes));
+    // ⚠️ AN ORDER CARD GETS I FIXED IT TOO (Ethan, 2026-12-01, MPL Gigabyte B560
+    // MO03-INV16: "will not let me mark as fixed, photos need reordering"). Once
+    // the photos change in Shopify, Fix The Order For Me refuses ("photos
+    // changed") and tells the store to press I Fixed It — which a reorder-only
+    // card never had, so the one way out was Not Wrong.
+    const handFix = c.lines.some(l => l.kind === 'photos' || (l.kind === 'ethan' && !notes));
     const oneClickOpen = c.lines.filter(l => !_fqSavingHas(c.productId, l.kind)).some(l => ['title', 'label', 'category'].includes(l.kind) || (l.kind === 'details' && !l.recheck && !l.clean) || (l.kind === 'relist' && !l.waiting));
     const busy = _fqBusy.has(c.productId) ? 'disabled' : '';
     const ethanLine = c.lines.find(l => l.kind === 'ethan');
@@ -72894,6 +72907,10 @@ function _lhToolPqHtml() {
             <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
             ${(r.findings || []).map(t => `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(t)}</span></div>`).join('')}
             ${_lhNoteEvidence(r, true)}
+            ${_lrMaySpot() && !r.gone ? `<div class="lh-tool-send">
+              <button type="button" class="lh-tool-send-btn" data-store="${_ecEsc(r.store || '')}" data-pid="${_ecEsc(r.productId || '')}"
+                      data-sku="${_ecEsc(r.sku || '')}" title="The photo check was right. A card on the store's list with your note — the flag stands."
+                      onclick="lhToolPqSendBack(this)">Send Back To The Store</button></div>` : ''}
           </div>`).join('')}
       </div>`).join('');
     return `<div class="lh-tool-pq"><div class="lh-tool-h">Picture Quality</div>
@@ -72936,6 +72953,36 @@ async function lhToolPqDone() {
     renderListingHealthTool();
 }
 window.lhToolPqDone = lhToolPqDone;
+// ⚠️ SEND BACK, FROM A PHOTO NOTE (Ethan, 2026-12-01, bucket C): the store's Not
+// Wrong is overruled. A "Photo Note Not Accepted" card goes on its list with the
+// note (listing-review "photo-back"), I Fixed It brings it to Confirm Fixes, and
+// the photo flag counts against the lister — the check was right.
+async function lhToolPqSendBack(btn) {
+    const store = btn.dataset.store, productId = btn.dataset.pid, sku = btn.dataset.sku;
+    if (!store || !productId) return;
+    const said = await _ltAsk({
+        kind: 'warn', eyebrow: 'Listing Health', title: `Send ${sku || 'This Listing'} Back To ${store}?`,
+        body: `<p class="lt-ask-say">A <b>Photo Note Not Accepted</b> card goes on ${_ecEsc(store)}’s list on SPEEKS Connect with your note.
+               When they press I Fixed It it comes to your Confirm Fixes. The photo flag <b>counts</b> against whoever listed it —
+               the check was right — and this note leaves the list.</p>`,
+        note: { label: 'What Still Needs Fixing?', required: true,
+                placeholder: 'e.g. Photo 5 is the bottom of the box. Take the back of the watch itself — the box is already open.',
+                hint: 'The store reads this on the card. Paste the Send Back note Claude wrote.' },
+        go: 'Send It Back', cancel: 'Not Yet' });
+    if (!said || !said.note) return;
+    btn.disabled = true;
+    const res = await _lrPost({ action: 'photo-back', store, productId, note: said.note });
+    if (!res.ok) {
+        btn.disabled = false;
+        await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: 'Not Sent Back',
+            body: `<p class="lt-ask-say">${_ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`,
+            go: 'OK', cancel: null });
+        return;
+    }
+    try { _lhToolPq = await _pqFetch('?view=feedback&days=30'); } catch (_) {}
+    renderListingHealthTool();
+}
+window.lhToolPqSendBack = lhToolPqSendBack;
 
 function _lhWhen(t) {
     const d = t ? new Date(t) : null;
@@ -73138,6 +73185,10 @@ function _lhToolTitleHtml() {
               <button type="button" class="lh-tool-send-btn" data-store="${_ecEsc(r.store || '')}"
                       data-pid="${_ecEsc(r.productId || '')}" data-sku="${_ecEsc(r.sku || '')}"
                       onclick="lhToolSendBack(this)">Send Back To The Store</button>
+              ${_lrMaySpot() ? `<button type="button" class="lh-tool-send-btn" data-store="${_ecEsc(r.store || '')}"
+                      data-pid="${_ecEsc(r.productId || '')}" data-sku="${_ecEsc(r.sku || '')}"
+                      title="The title is right but the photos mislead. A card on the store's list — not a flag against the lister."
+                      onclick="lhToolRetake(this)">Needs New Photos</button>` : ''}
             </div>
           </div>`).join('')}
       </div>`).join('');
@@ -73260,6 +73311,40 @@ async function lhToolSendBack(btn) {
     renderListingHealthTool();
 }
 window.lhToolSendBack = lhToolSendBack;
+// ⚠️ NEEDS NEW PHOTOS (Ethan, 2026-12-01): the third ending for a title note —
+// the title is right, the PHOTOS mislead (MPL's LS44 speakers shot in LS64
+// boxes). It goes to the store's Fix Queue as a Retake The Photos card with the
+// note on top (listing-review "retake"), comes back through I Fixed It to
+// Confirm Fixes, and is never a flag against the lister. The title note is
+// cleared with it, since this is its answer.
+async function lhToolRetake(btn) {
+    const store = btn.dataset.store, productId = btn.dataset.pid, sku = btn.dataset.sku;
+    if (!store || !productId) return;
+    const said = await _ltAsk({
+        kind: 'warn', eyebrow: 'Listing Health', title: `Send ${sku || 'This Listing'} To ${store} For New Photos?`,
+        body: `<p class="lt-ask-say">A <b>Retake The Photos</b> card goes on ${_ecEsc(store)}’s list on SPEEKS Connect with your note.
+               When they press I Fixed It it comes to your Confirm Fixes. It does <b>not</b> count against whoever listed it,
+               and this title note is cleared.</p>`,
+        note: { label: 'What Is Wrong With The Photos?', required: true,
+                placeholder: 'e.g. The speakers are photographed in LS64 boxes. Retake them out of the box so the photos show the LS44.',
+                hint: 'The store reads this on the card. Paste the Needs New Photos note Claude wrote.' },
+        go: 'Send For New Photos', cancel: 'Not Yet' });
+    if (!said || !said.note) return;
+    btn.disabled = true;
+    const res = await _lrPost({ action: 'retake', store, productId, note: said.note });
+    if (!res.ok) {
+        btn.disabled = false;
+        await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: 'Not Sent',
+            body: `<p class="lt-ask-say">${_ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`,
+            go: 'OK', cancel: null });
+        return;
+    }
+    await _ltPost({ action: 'triaged', store, keys: [{ store, productId }] });
+    try { _lhToolFb = await _ltFetch('?view=feedback&days=30'); } catch (_) {}
+    if (typeof checkTitleNoteReminders === 'function') checkTitleNoteReminders();
+    renderListingHealthTool();
+}
+window.lhToolRetake = lhToolRetake;
 
 // The tag resolved to a person, from the map the server sends. Falls back to
 // the tag verbatim, because "JSmith" still tells you who a leaver was — the

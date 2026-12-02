@@ -1768,6 +1768,53 @@ function soldWifiOnly(wrong: string): boolean {
   return /\bwi-?\s?fi\s*only\b/i.test(wrong);
 }
 
+// ⚠️ A CORRECTION THAT IS THE TITLE AGAIN, OR A GUESS, IS NOT A CORRECTION.
+// LEE's Peavey DM 112 (MO01-6404A-E10, denied 12-01 "it uses the exact model
+// information of this speaker"): photo 4's label reads "Item#03614480", the
+// title says "03614480", and the label check offered "Item#03614480... label
+// shows 03614480 with possible digit difference" — the same number with the
+// label's own prefix, then its doubt written into the title. A correction is
+// junk when, with a label prefix taken off, it IS the text it replaces, or when
+// it hedges ("possible", "appears", an ellipsis): nobody types a doubt into a
+// title. analyse drops it; labelVerdict never makes one.
+function nameFixJunk(wrong: string, right: string): boolean {
+  const fix = String(right || "").trim();
+  if (!fix) return false;
+  if (/\.\.\.|…|\b(possibl[ey]|probably|perhaps|maybe|appears?|seems?|likely|unclear|smudged|illegible|hard to read)\b/i.test(fix)) return true;
+  const squash = (s: string) => s.toLowerCase().replace(/[\s\-_.#:]/g, "");
+  const bare = fix.replace(/^(item|model|part|p\/n|pn|mpn|sku|s\/n|serial|cat|product)\s*(no\.?|number|#|:)?\s*[#:]?\s*/i, "");
+  return squash(bare) === squash(wrong) || squash(fix) === squash(wrong);
+}
+
+// ⚠️ COLOUR IS NOT A NAME, AND A DESCRIPTION IS NOT A CORRECTION. MPL's Lenovo
+// ThinkPad Thunderbolt 4 dock (MO03-3488A-R2R3, denied 11-25 "its black"): the
+// dock is black with a red plate underneath (photo 10), and the name check
+// offered to replace "Black" with "Black top with red bottom panel". The title's
+// colour was right; the "fix" only described the item at more length. So when
+// the text in question is nothing but colour words and the correction keeps it
+// and adds to it, there is nothing wrong to report. (A real colour error —
+// "Blue" for a black one — does not keep the wrong word, and still reports.)
+const COLOR_WORDS = /^(black|white|silver|gr[ae]y|space|red|blue|navy|green|gold|rose|pink|purple|violet|yellow|orange|brown|beige|tan|graphite|midnight|starlight|charcoal|titanium|natural|bronze|copper|teal|cream|ivory|clear|transparent|matte|glossy|dark|light|and|\/|&)$/i;
+function colorElaboration(wrong: string, right: string): boolean {
+  const w = String(wrong || "").trim().split(/\s+/).filter(Boolean);
+  if (!w.length || !w.every(t => COLOR_WORDS.test(t))) return false;
+  const r = String(right || "").toLowerCase();
+  return r.includes(String(wrong).toLowerCase()) && r.trim().split(/\s+/).length > w.length;
+}
+
+// ⚠️ THE MODEL'S OWN JSON LEAKS INTO ITS SENTENCES. Two denials of 11-26/11-30
+// carried it to the store verbatim: the Samsung T9's "…T9 is Samsung's portable
+// external SSD model name.','check':''." and the Asus's "…inside the laptop.ate."
+// A sentence is cut at the first piece of serialised JSON, and a stray lowercase
+// fragment after its last full stop is dropped.
+function cleanModelText(s: string): string {
+  let t = String(s ?? "").trim();
+  const cut = t.search(/['"]\s*[,:]\s*['"]?\s*(check|why|mixup|evidence_\w+|correct_text|wrong_text|verdict|id)['"]?\s*:|['"],\s*['"]/i);
+  if (cut > 0) t = t.slice(0, cut);
+  t = t.replace(/([a-z]{3,})\.\s*[a-z]{1,4}\.?$/, "$1.").replace(/['",\s]+$/, "").trim();
+  return t;
+}
+
 // ⚠️ SAY WHICH CHARACTER. A part number corrected by one character reads as two
 // unrelated codes side by side ("85M81UC" → "8TM81UC"), and the reviewer either
 // hunts for the difference or does not. Naming it is what makes it checkable
@@ -2001,7 +2048,13 @@ async function checkNamesBatch(
     throw new Error("the name check returned nothing that matched its schema");
   }
   for (const r of parsed.results) {
-    if (r && typeof r.id === "string") out[r.id] = r as NameVerdict;
+    if (r && typeof r.id === "string") {
+      // Cleaned on the way in, so no sentence a store reads carries serialised
+      // JSON (see cleanModelText).
+      const v = { ...r } as NameVerdict;
+      for (const k of ["why", "mixup", "check", "correct_text"] as const) if (v[k]) (v as any)[k] = cleanModelText(v[k]);
+      out[r.id] = v;
+    }
   }
   // Reported all the way out to the sweep response so the bill is a number
   // somebody can read after a run, not an estimate in a commit message.
@@ -2273,6 +2326,8 @@ function labelVerdict(title: string, ms: LabelMismatch[], urls: string[],
     if (!Number.isInteger(n) || n < 1 || n > urls.length || !fetched[n - 1]) continue;
     if (squash(quote) === squash(fix)) continue;
     if (/[\[\]<>{}]|\b(actual|correct|real|proper|insert|unknown|tbd|xxx+|serial)\b/i.test(fix)) continue;
+    // The label's own prefix or a doubt is not a correction (see nameFixJunk).
+    if (nameFixJunk(quote, fix)) continue;
     const at = title.toLowerCase().indexOf(quote.toLowerCase());
     if (at < 0) continue;
     const wrong = title.slice(at, at + quote.length);
@@ -2673,7 +2728,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // check proves the model read the title; it proves nothing about whether the
     // model KNOWS the answer. This is the other half.
     const placeholder = /[\[\]<>{}]|\b(actual|correct|real|proper|insert|unknown|tbd|xxx+)\b/i
-      .test(right);
+      .test(right) || nameFixJunk(wrong, rawRight);
     // No finding is pushed, so the sweep's own check — a non-ok verdict that
     // produced no name finding — counts it as `unverified`, exactly like a quote
     // that could not be located. Same failure, same counter, one rate to watch.
@@ -2807,8 +2862,8 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // panel can put the picture beside the sentence.
     const evidence = (photoSaysOurs || photoFix) && photo?.photo
       ? { n: photo.photo, url: photo.url || null } : null;
-    if (photoBlind || soldWifiOnly(wrong)) {
-      // See photoBlind and soldWifiOnly. Nothing to report.
+    if (photoBlind || soldWifiOnly(wrong) || colorElaboration(wrong, fixTo)) {
+      // See photoBlind, soldWifiOnly and colorElaboration. Nothing to report.
     } else if (saidBy && seen && photo?.answer === "listing") {
       // The photos show what the listing says, so the listing was right and our
       // knowledge was not. Nothing to report — counted by the sweep instead, so
@@ -4554,10 +4609,18 @@ function listingSaysItself(was: string, specs: Record<string, string>,
   for (let len = w.length; len >= 1; len--) {
     for (let i = 0; i + len <= w.length; i++) {
       const frag = w.slice(i, i + len);
-      if (len === 1 && frag[0].length < 3) continue;
+      // ⚠️ A SHORT WORD COUNTS ONLY WHEN IT IS THE WHOLE FIELD. Two-letter words
+      // are skipped ("4K", "II" turn up everywhere), which is how LEE's Samsung
+      // T9 microSD (MO01-6316C-QTY2-E8, denied 11-30) lost its own Model = T9:
+      // the name check, not knowing the 2025 T9 card, called it an SSD and the
+      // listing never got its say. A field whose entire value is that word is
+      // the listing stating it outright.
+      const short = len === 1 && frag[0].length < 3;
       if (!reaches(i, len)) continue;
       for (const f of fields) {
-        if (holds(f.t, frag)) return { field: f.field, value: f.value, matched: frag.join(" ") };
+        if (short ? (f.t.length === 1 && f.t[0] === frag[0]) : holds(f.t, frag)) {
+          return { field: f.field, value: f.value, matched: frag.join(" ") };
+        }
       }
     }
   }
@@ -4766,9 +4829,13 @@ function buildAsk(fb: Awaited<ReturnType<typeof feedbackFor>>): string {
   L.push(``);
   L.push(`  A. THE RULE IS WRONG — change it in supabase/functions/listing-titles/`);
   L.push(`     index.ts, add the case to the offline harness, and deploy.`);
-  L.push(`  B. THE LISTING CONTRADICTS ITSELF — two of its own fields disagree, so`);
-  L.push(`     no rule can settle it. Say which fields, and it goes on the list for`);
-  L.push(`     a person (photo review, when that exists).`);
+  L.push(`  B. THE LISTING CONTRADICTS ITSELF — two of its own fields disagree, or`);
+  L.push(`     the photos show something the title and fields do not (a different`);
+  L.push(`     box, a different unit), so no rule can settle it. Say which, and when`);
+  L.push(`     it is the PHOTOS that mislead, write a NEEDS NEW PHOTOS note — one or`);
+  L.push(`     two sentences to the store saying what to retake and why. The DM sends`);
+  L.push(`     it with Needs New Photos on that note: a card on the store's list, not`);
+  L.push(`     a flag against the lister.`);
   L.push(`  C. THE REVIEWER WAS MISTAKEN — the rule was right. Say so plainly and`);
   L.push(`     say what would have made the suggestion easier to trust. The listing`);
   L.push(`     is still wrong, so it goes BACK TO THE STORE: for each such row write`);

@@ -158,6 +158,8 @@ export type ReportR = {
   all_sides_shown?: boolean;
   // New In Box / Open Box: the packaging is flat (a blister or hanging card).
   flat_package?: boolean;
+  // The item is shown only inside its sealed / anti-static bag (2026-12-01).
+  in_static_bag?: boolean;
   screen_never_on?: boolean;
   // The listing calls it new / sealed / never used, and the photos show a used
   // item (LEE Payday 2, 2026-10-15). Older reports lack it.
@@ -190,6 +192,22 @@ export type Finding = {
 };
 
 export const BOX_SHEETS = new Set(["new-in-box", "new-open-box"]);
+
+// ⚠️ "NEW" AT THE START OF A TITLE IS A CONDITION ONLY WHEN THE CONDITION SAYS SO
+// (Ethan, 2026-12-01, MPL's two "New Nintendo 2DS XL" — used, condition Good).
+// "New Nintendo 2DS/3DS" is the console's NAME. A title starting "New" sent the
+// listing to New In Box (gameSheetFor), counted as a sealed game (Opened Case
+// excused) and as a new-claim to check — so two used consoles were asked for six
+// box photos. A title starting "New" now counts as new only when the listing's
+// Condition is empty (as before) or itself says new or sealed; a used grade
+// (Good, Fair, Acceptable, Excellent, Flawless, Like New, Open Box…) wins.
+export function titleSaysNew(l: { title: string; condition?: string }): boolean {
+  if (!/^new\b/i.test(l.title || "")) return false;
+  const c = String(l.condition || "").trim();
+  if (!c) return true;
+  if (/\b(like new|open(ed)? box|refurb\w*|pre-?owned|used|good|fair|acceptable|excellent|flawless|very good|broken|for parts)\b/i.test(c)) return false;
+  return /\b(new|sealed)\b/i.test(c);
+}
 
 // --- what kind of shot is this ------------------------------------------------
 // From the guide's real labels (checked 2026-10-11 across all 53 sheets). Core is
@@ -683,9 +701,61 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
   // Shots that cannot apply to some listings, decided here:
   //  - a SEALED game cannot be opened (OVL Death Stranding 2);
   //  - a LOT with no box has no box to photograph (the Dell WD15 lot).
-  const sealed = /^new\b/i.test(l.title) || /\bsealed\b/i.test(l.cosmetic);
+  const sealed = titleSaysNew(l) || /\bsealed\b/i.test(l.cosmetic);
   const hasBox = /\bbox\b/i.test(l.included);
+  // ⚠️ A BIG-BOX PC GAME HAS NO CASE TO OPEN (Ethan, 2026-12-01 — LEE's Legend of
+  // Faerghail, The Prophecy, Heroes of Might and Magic, Halo PC: cardboard boxes
+  // and sleeves, each with a photo of the disks out). PC games of the box era
+  // (2004 and before, read from the title's "(PC, year)") are not asked for
+  // Opened Case With Disk; the disks-out photo is what a buyer needs.
+  const pcYear = Number((/\(\s*PC\s*,\s*((?:19|20)\d\d)\s*\)/i.exec(l.title) || [])[1] || 0);
+  const bigBoxPc = gameSheet && pcYear > 0 && pcYear <= 2004;
+  // ⚠️ SHOTS THE ITEM CANNOT GIVE (Ethan, 2026-12-01). LEE's broken MacBook Air
+  // (MO01-4693A): the display is dead, so About, Storage, Battery, Processor and
+  // Graphics screens cannot be shown, and its screen damage is the cosmetic flaw
+  // photo 1 already shows. A listing that says the item is BROKEN (PayMore's
+  // "Broken …" title) or will not power on / show a picture is not asked for its
+  // settings pages; its serial is the label's, as on any device without a screen.
+  const deadScreen = /^broken\b/i.test(l.title)
+    || /\b(does not|doesn'?t|will not|won'?t) (power|turn|boot) on\b|\bno (display|image|picture|video)\b|\b(screen|display|lcd) (is )?(broken|dead|black|not working|does(n'?t| not) work)\b/i.test(`${l.functional} ${l.cosmetic}`);
+  // …and a battery door the listing says will not open (LEE Nikkormat
+  // MO01-6390A: "the battery compartment could not be opened"). Only when the
+  // LISTING says so — the store writes it, so a buyer reads it too.
+  const batteryShut = /\bbattery (door|cover|compartment|cap|lid)\b[^.]*\b(stuck|seized|corroded|won'?t open|will not open|does(n'?t| not) open|can(no|'?)t (be )?open(ed)?|could not (be )?open(ed)?)\b/i
+    .test(`${l.functional} ${l.cosmetic}`);
+  // Instant cameras (Polaroid, Instax) have no screen either.
+  const filmCamera = /\b(film|35\s?mm|slr|rangefinder|instant|polaroid|instax)\b/i.test(l.title) && !/\b(digital|dslr|mirrorless)\b/i.test(l.title);
+  // ⚠️ A NEW OR FLAWLESS PART LEFT IN ITS STATIC BAG (Ethan, 2026-12-01, MPL's two
+  // Gigabyte Z890 boards: "If the listing is New or Flawless in that case the box
+  // is fine, but we should take it out of the box and show the contents in there,
+  // but can leave it in the static bagging"). The grader says when the item is
+  // shown only inside its bag (in_static_bag). Then the box photos stand in for
+  // the bare-item views, and what is owed is ONE photo out of the box: the item,
+  // still bagged, laid out with everything that comes with it (Everything
+  // Included, required here whatever the Included field says).
+  const bagged = r.in_static_bag === true
+    && /^\s*(new|brand new|new in box|new open box|flawless)\b/i.test(String(l.condition || ""));
   const requiredShots = sheet.shots.filter(s => !s.cond)
+    .filter(() => !bagged)
+    // ⚠️ AN OPEN-BOX ITEM SEEN IN ITS BOX OWES NO BOTTOM (Ethan, 2026-12-01, MPL
+    // Garmin Fenix 9 MO03-3698B: "This is fine, New open box isn't perfect. In
+    // this case I wouldn't remove the watch but since you can see it, it's
+    // different than the motherboard example"). On New Open Box, once a photo
+    // shows the device itself — its top, or everything laid out — the store is
+    // not asked to lift it out to shoot its underside.
+    .filter(s => !(sheet.slug === "new-open-box" && /^bottom of device$/i.test(s.label.trim())
+      && r.photos.some(p => p.shots.some(x => /^(top of device|everything included)$/i.test(x.trim())))))
+    .filter(s => !(bigBoxPc && /opened case/i.test(s.label)))
+    // A SEALED game cannot show its disc either (LEE PSVR Demo Disc 2.0, factory
+    // sealed: "no possible way to get a picture of the disc").
+    .filter(s => !(sealed && gameSheet && /^(front|back) of (disc|cartridge|disc\/cartridge)/i.test(s.label)))
+    .filter(s => !(deadScreen && (shotKind(s.label) === "core" || shotKind(s.label) === "minor")))
+    .filter(s => !(batteryShut && /^battery compartment/i.test(s.label)))
+    // ⚠️ A FILM CAMERA HAS NO SCREEN (Ethan, 2026-12-01, LEE Nikon Nikkormat 35mm
+    // SLR graded on Point and Shoot: asked for Screen On and Screen Off). A title
+    // that says film / 35mm / SLR — and not digital, DSLR or mirrorless — is not
+    // asked for the screen shots.
+    .filter(s => !(sheet.slug === "point-and-shoot-cameras" && filmCamera && /\bscreen (on|off)\b|\blcd\b/i.test(s.label)))
     //  - a KIT of loose attachments on the Misc sheet has no sides, top or
     //    bottom of its own — its tray and its pieces are shown instead (Ethan,
     //    2026-10-15, LEE Wii Extreme Sports Kit: no retake).
@@ -717,7 +787,8 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
   const retake = requiredShots.length > 0 && missingRequired.length >= 3
     && missingRequired.length / requiredShots.length >= RETAKE_SHARE;
 
-  const screen = hasScreenInfo(sheet);
+  // A dead screen shows no settings page, so its serial is the label's (deadScreen).
+  const screen = hasScreenInfo(sheet) && !deadScreen;
   const flawViews = new Set((r.flaw_views || []).map(v => v.trim().toLowerCase()));
   const missing: Finding[] = [];
   const core: string[] = [];
@@ -755,9 +826,23 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
   // whole-item photo is not one a buyer can read on the listing (Ethan,
   // 2026-10-16, OVL Crucial DDR5: "there is no closeup of serial number").
   // Not a screen device — its settings page shows the serial.
+  // ⚠️ …UNLESS ONE PHOTO COVERS BOTH (Ethan, 2026-12-01, LEE HTC VIVE Tracker
+  // MO01-5058C: photo 6 is the tracker's underside, filled by its label, S/N
+  // readable — "it covered both"). A photo the grader tags as a view of the item
+  // AND as the serial shot is the closeup — on a listing that already has its 5
+  // photos. The Crucial DDR5 (3 photos, photo 1 the label face) still owes a
+  // separate closeup: "the RAM was different because we needed to try and hit 5
+  // pictures on the listing" (Ethan, same day).
+  const coversBoth = (p: PhotoR) => n >= 5 && !repeatSet.has(p.n)
+    && p.shots.some(s => s.trim().toLowerCase() === serialShot!.label.toLowerCase())
+    && p.shots.some(s => s.trim().toLowerCase() !== serialShot!.label.toLowerCase() && shotKind(s) === "view" && !/^extra/i.test(s.trim()));
   const closeupOnlyWhole = !screen && !!serialShot && /closeup/i.test(serialShot.label)
-    && !r.photos.some(p => !p.whole_item && p.shots.some(s => s.trim().toLowerCase() === serialShot.label.toLowerCase()));
-  if (r.serial !== "shown" || closeupOnlyWhole) {
+    && !r.photos.some(p => (!p.whole_item || coversBoth(p)) && p.shots.some(s => s.trim().toLowerCase() === serialShot.label.toLowerCase()));
+  // ⚠️ NO SERIAL ON A GAMING PC (Ethan, 2026-12-01: "Gaming PC's don't need a
+  // serial picture" — WSP PowerSpec and LEE CyberPower; the sheet never asked for
+  // one). Nor through a static bag (bagged, above).
+  const serialWanted = sheet.slug !== "gaming-pcs" && !bagged;
+  if (serialWanted && (r.serial !== "shown" || closeupOnlyWhole)) {
     if (screen) core.push(serialShot ? serialShot.label : "Serial Number (in settings or a closeup)");
     else if (serialShot) missing.push({ code: "missing_shot", tier: "serial", shot: serialShot.label, text: `Missing: ${serialShot.label}.` });
   }
@@ -784,6 +869,9 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
     // closeup (Ethan, WSP Beats Solo4 10-08 and again 10-15: "the inside of both
     // cushion pictures doubled up as the cosmetic flaw").
     if (/^cosmetic flaws/i.test(m) && partShown(l.unitCosmetic.join(" "), r.photos, sheet)) continue;
+    // A dead screen IS the flaw, and the lead photo shows the screen (LEE broken
+    // MacBook Air, 2026-12-01: photo 1 shows the damage).
+    if (/^cosmetic flaws/i.test(m) && deadScreen && /\b(screen|display|lcd)\b/i.test(l.unitCosmetic.join(" ")) && r.lead_ok) continue;
     if (/^lcd flaws/i.test(m) && !screenFault) continue;
     // WHAT THE LISTING SAYS THE FLAW IS, for the row (Ethan, 2026-10-15, LEE:
     // "give a brief description of what cosmetic or functionality flaws we
@@ -800,6 +888,14 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
         // "the listing says everything Included" read badly (WSP Galaxy Tab A9).
         ? `Missing: ${shot.label} — the listing lists what comes with it, so it needs one photo of the item with all of it together (photos of the accessories on their own don't count).`
         : `Missing: ${shot.label} — the listing says ${shot.cond.charAt(0).toLowerCase() + shot.cond.slice(1).replace(/\.$/, "")}, so it needs this photo.` });
+  }
+
+  // The bagged part's one owed photo (see bagged): out of the box, with its contents.
+  if (bagged && !missing.some(f => /^everything included/i.test(f.shot || ""))
+      && !r.photos.some(p => p.shots.some(s => /^everything included/i.test(s.trim())))) {
+    const ei = sheet.shots.find(s => /^everything included/i.test(s.label));
+    missing.push({ code: "missing_shot", tier: "needed", shot: ei ? ei.label : "Everything Included",
+      text: "Missing: Everything Included — take it out of the box (it can stay in its static bag) and lay it out with everything that comes with it." });
   }
 
   // Repeats: −4 each for now, an automatic flag once the trainer shows the
@@ -829,7 +925,7 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
   // Not a photo to retake — the words to correct, and a buyer who would return
   // it. The model judges the photos; the code checks the listing really says it.
   const saysNew = /\b(brand new|never (been )?used|factory sealed|still sealed|unopened)\b/i.test(`${l.cosmetic} ${l.title}`)
-    || /^new\b/i.test(l.title) || /^(new|brand new)$/i.test((l.condition || "").trim());
+    || titleSaysNew(l) || /^(new|brand new)$/i.test((l.condition || "").trim());
   if (r.new_claim_wrong === true && saysNew) {
     findings.push({ code: "new_claim",
       text: "The listing says it's brand new, but the photos show a used item — correct the condition and description." });
@@ -930,7 +1026,18 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
     if (isAcc(p)) return 3000;
     if (isBox(p)) return 2000;
     // A second cushion shot goes after both cushions, not between them.
-    if (secondOf(p)) return p.shots.some(cushion) ? 1499 : 1000;
+    // ⚠️ A SECOND CLOSEUP OF THE SAME SLOT STAYS BESIDE THE FIRST (Ethan,
+    // 2026-12-01, LEE LG 27GX790A: photos 7 and 8 are the two port groups — USB
+    // and power, then HDMI and DisplayPort — and the serial, photo 9, was put
+    // between them). A second WHOLE view still goes after the sheet's shots (the
+    // Beats Studio Pro rule above); a closeup of one part shot twice does not.
+    if (secondOf(p)) {
+      if (!p.whole_item && !p.shots.some(cushion)) {
+        const lab = p.shots.map(s => s.trim()).find(s => !/^extra$/i.test(s) && shotIx(s) >= 0);
+        if (lab) return (late(lab) ?? ixOf(lab)) + 0.0005;
+      }
+      return p.shots.some(cushion) ? 1499 : 1000;
+    }
     const ixs = p.shots.filter(s => shotIx(s) >= 0 && !/^extra accessor/i.test(s.trim())).map(s => late(s) ?? ixOf(s));
     if (!ixs.length && firstInfo >= 0 && p.shots.some(s => INFO_SHOT.test(s.trim()))) return firstInfo;
     return ixs.length ? Math.min(...ixs) : 1000;
@@ -997,6 +1104,14 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
     keep(p => p.shots.length > 0 && p.shots.every(s => /\b(side|corner)\b/i.test(s) && !/\b(top|bottom) side\b/i.test(s)));
     // A steelbook's slipcover front and back, then the steelbook's, as shot.
     if (steelbook) keep(p => p.shots.some(s => /^(front|back) of game/i.test(s.trim())));
+    // ⚠️ A BOX'S TWO ENDS KEEP THE STORE'S ORDER (Ethan, 2026-12-01, BAL's three
+    // Amazon Kids Tablet 8 boxes: photo 5 a plain white end, photo 6 an end
+    // printed "kids tablet 8" — nothing in either says which is the top, and the
+    // check guessed). Like the two sides above: the slots are the guide's, which
+    // end fills which is the store's. It also stops the one-swap reorders stores
+    // kept refusing on a box whose labelled end was shot first (OVL Galaxy S26 FE,
+    // LEE Apple TV 4K) — right by the guide, not worth a card.
+    if (BOX_SHEETS.has(sheet.slug)) keep(p => p.shots.length > 0 && p.shots.every(s => /^(top|bottom)( side)? of (the )?box\b/i.test(s.trim())));
   }
   // Among the photos that STAY: sending a deleted one to the end is not a
   // reorder of its own.
@@ -1128,6 +1243,7 @@ export function agree<T extends ReportR>(a: T, b: T): T {
     units_together: a.units_together !== false || b.units_together !== false,
     all_sides_shown: a.all_sides_shown === true || b.all_sides_shown === true,
     flat_package: a.flat_package === true || b.flat_package === true,
+    in_static_bag: a.in_static_bag === true || b.in_static_bag === true,
     screen_never_on: a.screen_never_on === true && b.screen_never_on === true,
     new_claim_wrong: a.new_claim_wrong === true && b.new_claim_wrong === true,
     main_flaw: bothNo ? a.main_flaw

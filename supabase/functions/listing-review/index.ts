@@ -39,6 +39,8 @@
 //     POST {action:"mine-dismiss", store, productId, reason}   a lister's Not Wrong on their photo flag
 //     POST {action:"spot-agree"|"spot-grade", id, ticks?, note?}       (spot key)
 //     POST {action:"spot-miss", id, note}   a mixed pick the check should have flagged (spot key)
+//     POST {action:"retake", store, productId, note}   Needs New Photos: a card, never a flag (spot key)
+//     POST {action:"photo-back", store, productId, note}   a photo Not Wrong overruled: a card, and the flag stands (spot key)
 //     POST {action:"confirm"|"send-back", store, productId, note?}     (spot key)
 //   SCHEDULE, ?secret= :
 //     ?daily=1     6am CT — listers, flags, the Full Listing Review's daily ten. Free.
@@ -1038,6 +1040,8 @@ function ticksSay(ticks: any): string {
   if ((ticks.fields || []).length) out.push(`Wrong field: ${ticks.fields.join(", ")}`);
   if (ticks.category) out.push("Wrong category");
   if (ticks.kind) out.push(`The ${SPOT_KIND_SAY[ticks.kind] || ticks.kind} passed it, and should have flagged it`);
+  if (ticks.retake) out.push("Retake the photos (see the note)");
+  if (ticks.photoBack) out.push("The photo check was right — fix what the note says");
   // A full review's parts (0197): the part, then Ethan's note on it.
   for (const pt of (ticks.parts || [])) out.push(`${pt.part}: "${pt.note || ""}"`);
   // Per photo (Ethan, 2026-11-19): what is wrong with EACH photo, and a note
@@ -1548,6 +1552,82 @@ async function handlePost(req: Request, scope: Scope) {
     return json({ ok: true });
   }
 
+  // ⚠️ NEEDS NEW PHOTOS — TO THE STORE, NEVER A FLAG (Ethan, 2026-12-01: "for a
+  // situation like the new photos, can we link a rule where like that it gets
+  // sent to the photo tool and flags it there (not a new flag towards the
+  // lister)"). MPL's Origin Audio LS44 (MO03-2038A-QTY2-R2R4): the title and
+  // fields say LS44 and are right, but the photos show the speakers in LS64
+  // boxes, so the title check flagged a correct title. No title rule can fix
+  // that; the photos have to change. From a title note in Listing Health Notes,
+  // the DM sends it here: a card on the store's Fix Queue headed Retake The
+  // Photos, with his note on top. I Fixed It takes it straight to his Confirm
+  // Fixes (nothing for the photo recheck to see — mark-fixed's eyeOnly). It is
+  // NOT a flag: no listing_flags row is written, here or later, because the
+  // lister listed it correctly — it is the photos that mislead.
+  // A listing already holding an unfinished card is refused rather than
+  // overwritten: that card's own lines would be lost.
+  if (action === "retake") {
+    const store = String(body.store || "").toUpperCase(), pid = String(body.productId || "");
+    if (!scope.stores.includes(store) || !pid) return json({ error: "forbidden" }, 403);
+    const note = String(body.note || "").trim().slice(0, 1000);
+    if (!note) return json({ error: "note required", detail: "Say what is wrong with the photos — the store reads it on the card." }, 400);
+    const card = await cardOf(store, pid, T);
+    if (card && card.status !== "done") {
+      return json({ error: "conflict", detail: "This listing already has a card open on the store's list. Add the photo note to that one instead." }, 409);
+    }
+    const m = (await minis(store, [pid], false).catch(() => new Map<string, Mini>())).get(pid);
+    if (!m) return json({ error: "gone", detail: "This listing is no longer in Shopify." }, 409);
+    const lw = await listingWeek(store, pid);
+    await upsertCard({ store_code: store, product_id: pid, sku: m.sku || null, title: m.title || null, price: m.price ?? null,
+      lister_tag: lw.lister, status: "open", round: card ? (card.round || 0) + 1 : 0,
+      ticks: { retake: true, missing: [], order: false, eye: [], photos: [] },
+      returned_kind: "retake", returned_note: note, returned_by: scope.name, returned_at: now,
+      assigned_to: null, assignee_seen_at: null, fixed_by: null, fixed_at: null,
+      regrade: null, regrade_batch: null, regraded_at: null, confirmed_by: null, confirmed_at: null }, T);
+    return json({ ok: true, card: "open" });
+  }
+
+  // ⚠️ SEND BACK, FROM A PHOTO NOTE — THE STORE'S NOT WRONG IS OVERRULED (Ethan,
+  // 2026-12-01, bucket C of the 32 photo notes: the flag was right and the
+  // listing still needs work — OVL Razer Core X with no bottom photo, MPL Garmin
+  // with the box's bottom for the watch's). A card on the store's list headed
+  // "Photo Note Not Accepted" with the DM's note on top; I Fixed It takes it to
+  // his Confirm Fixes by eye (the photo row stays dismissed, so mark-fixed's
+  // eyeOnly). Unlike Needs New Photos it COUNTS: the photo row's note becomes
+  // "overruled: …", which the morning ledger does not read as a dismissal, and
+  // the note leaves Listing Health Notes (it has had its answer).
+  if (action === "photo-back") {
+    const store = String(body.store || "").toUpperCase(), pid = String(body.productId || "");
+    if (!scope.stores.includes(store) || !pid) return json({ error: "forbidden" }, 403);
+    const note = String(body.note || "").trim().slice(0, 1000);
+    if (!note) return json({ error: "note required", detail: "Say what still needs fixing — the store reads it on the card." }, 400);
+    const card = await cardOf(store, pid, T);
+    if (card && card.status !== "done") {
+      return json({ error: "conflict", detail: "This listing already has a card open on the store's list. Add the photo note to that one instead." }, 409);
+    }
+    const pqRow = (await rows(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.dismissed&select=decided_note,lister_name&limit=1`))?.[0];
+    if (!pqRow) return json({ error: "conflict", detail: "This photo note is no longer a dismissal — the listing may have been graded again." }, 409);
+    const m = (await minis(store, [pid], false).catch(() => new Map<string, Mini>())).get(pid);
+    if (!m) return json({ error: "gone", detail: "This listing is no longer in Shopify." }, 409);
+    const lw = await listingWeek(store, pid);
+    await upsertCard({ store_code: store, product_id: pid, sku: m.sku || null, title: m.title || null, price: m.price ?? null,
+      lister_tag: lw.lister, status: "open", round: card ? (card.round || 0) + 1 : 0,
+      ticks: { photoBack: true, missing: [], order: false, eye: [], photos: [] },
+      returned_kind: "photo-back", returned_note: note, returned_by: scope.name, returned_at: now,
+      assigned_to: null, assignee_seen_at: null, fixed_by: null, fixed_at: null,
+      regrade: null, regrade_batch: null, regraded_at: null, confirmed_by: null, confirmed_at: null }, T);
+    if (!T) {
+      const was = String(pqRow.decided_note || "").replace(/^(dismissed|reorder denied):\s*/i, "");
+      await sb(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.dismissed`, {
+        method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ decided_note: `overruled: ${was}`.slice(0, 600), feedback_triaged_at: now, feedback_triaged_by: scope.name }) });
+      // The flag stands now, not at 6am.
+      await sb(`listing_flags?store_code=eq.${store}&product_id=eq.${enc(pid)}&source=eq.photos`, {
+        method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ dismissed: false }) }).catch(() => {});
+    }
+    return json({ ok: true, card: "open" });
+  }
+
   // Clear: Claude has been through these. A person's assertion, never a copy's.
   if (action === "spot-notes-clear") {
     const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(n => n > 0).slice(0, 500);
@@ -1621,7 +1701,8 @@ async function daily(onlyStore?: string) {
     for (let i = 0; i < ids.length; i += 150) {
       const chunk = inList(ids.slice(i, i + 150));
       const pq = await rows(`picture_quality_reviews?store_code=eq.${st}&product_id=in.${chunk}&verdict=in.(retake,fix,reorder)&select=product_id,status,decided_note`);
-      for (const p of pq) add(p.product_id, "photos", p.status === "dismissed" && !/^should flag/i.test(String(p.decided_note || "")));
+      // An "overruled" Not Wrong (photo-back, 2026-12-01) is not a dismissal: the flag stands.
+      for (const p of pq) add(p.product_id, "photos", p.status === "dismissed" && !/^(should flag|overruled)/i.test(String(p.decided_note || "")));
       // ⚠️ WHAT A TITLE FLAG IS (Ethan, 2026-11-23): coaching, not polish — "flag
       // just people who need coaching on misspellings, the cutting off titles".
       // So only The Title Is Wrong (3) and Hard To Find (2). Could Be Better (1)

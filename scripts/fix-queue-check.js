@@ -158,10 +158,14 @@ t('I Fixed It is held back while a title or category fix is open', function () {
     return h.indexOf('Answer the title, details and category boxes first') >= 0 || 'no reason given';
 });
 
-t('a pure reorder has no I Fixed It — Fix The Order is the fix', function () {
+// Changed 2026-12-01: a pure reorder offers I Fixed It too (MPL B560 MO03-INV16).
+// Fix The Order For Me stays the first answer, but once the photos change it
+// refuses and its own message sends the store to I Fixed It.
+t('a pure reorder offers Fix The Order and, beside it, I Fixed It', function () {
     fqAs('Manager');
     fqSetup([fqCard(1, 300, [{ kind: 'photos', verdict: 'reorder', findings: [], reorder: { suggested: [2, 1] } }])]);
-    return _fqHtml(false).indexOf('fqMarkFixed(') < 0 || 'I Fixed It offered on a reorder';
+    var h = _fqHtml(false);
+    return (h.indexOf('fqApproveOrder(') >= 0 && h.indexOf('fqMarkFixed(') >= 0) || 'not both offered on a reorder';
 });
 
 t('a listing Ethan sent back is marked in the list and says why on top', function () {
@@ -925,4 +929,87 @@ t('Confirm Fixes shows a hand-fixed title: what we wanted, what it became, and t
     if (h.indexOf('when the store pressed Recheck It') < 0) return 'no recheck line';
     if (h.indexOf('Passed The Photo Recheck') >= 0 || h.indexOf('What The Guide Shows') >= 0) return 'photo wording on a title card';
     return h.indexOf("cfConfirm('MPL'") >= 0 || 'no Confirm button';
+});
+// NEEDS NEW PHOTOS (2026-12-01): a Retake The Photos card from a title note —
+// on the store's list under Photos, headed with Ethan's note, not a flag.
+t('a Needs New Photos card reads Retake The Photos, sits under Photos, and goes to Confirm by eye', function () {
+    fqAs('Manager');
+    var card = { status: 'open', round: 0, returnedKind: 'retake', returnedNote: 'Shot in LS64 boxes — retake out of the box.',
+                 returnedBy: 'Ethan Kushnir', returnedAt: '2026-12-01T20:00:00Z' };
+    var c = fqCard(11, 120, [{ kind: 'ethan', ticks: { retake: true, missing: [], order: false, eye: [], photos: [] } }], card);
+    fqSetup([c]); _fqSel = c.productId;
+    var h = _fqDetailHtml(c, 'WSP');
+    if (h.indexOf('Retake The Photos') < 0) return 'no Retake The Photos heading';
+    if (h.indexOf('Shot in LS64 boxes') < 0) return 'the note is not on the card';
+    if (h.indexOf('not a flag against whoever listed it') < 0) return 'does not say it is not a flag';
+    if (h.indexOf('I Fixed It — Send For A Final Check') < 0) return 'not sent for a final check by eye';
+    return _fqPass(c, 'photos') || 'not under the Photos filter';
+});
+t('Listing Health Notes: a title note offers Needs New Photos to the DM', function () {
+    var was = window._jumpFeatureVisible;
+    window._jumpFeatureVisible = function () { return true; };
+    fqAs('District Manager');
+    try {
+        _lhToolFb = { total: 1, groups: [{ code: 'name-wrong', n: 1, rows: [{ store: 'MPL', productId: 'gid://shopify/Product/1', sku: 'MO03-2038A',
+            note: 'put inside a ls64 box', by: 'Joseph', current: 'Origin Audio LS44', suggested: 'Origin Audio LS64', findings: [] }] }], ask: 'x', keys: [] };
+        var h = _lhToolTitleHtml();
+        return h.indexOf('lhToolRetake(this)') >= 0 || 'no Needs New Photos button';
+    } finally { window._jumpFeatureVisible = was; _lhToolFb = null; }
+});
+// A photo-ORDER card gets I Fixed It too (2026-12-01, MPL B560 MO03-INV16): once
+// the photos change, Fix The Order For Me refuses and points at I Fixed It.
+t('a photo-order card offers I Fixed It as well as Fix The Order For Me', function () {
+    fqAs('Manager');
+    var l = { kind: 'photos', verdict: 'reorder', findings: [], reorder: { suggested: [2, 1], current: [1, 2] }, deletion: null };
+    var c = fqCard(21, 90, [l]); fqSetup([c]); _fqSel = c.productId;
+    var h = _fqDetailHtml(c, 'WSP');
+    if (h.indexOf("fqApproveOrder('WSP'") < 0) return 'lost Fix The Order For Me';
+    return h.indexOf("fqMarkFixed('WSP'") >= 0 || 'no I Fixed It on an order card';
+});
+// NOTHING SHOWS ABOVE THE TABS WHEN SCROLLED (2026-12-01): the strip sticks to
+// the very top of the box, covering its 20px padding, not 20px below it.
+t('Listing Health Notes: scrolled, the tab strip sits flush with the top of the box', function () {
+    var was = window._jumpFeatureVisible;
+    window._jumpFeatureVisible = function () { return true; };
+    fqAs('District Manager');
+    var b;
+    try {
+        _lhToolEl();
+        b = document.getElementById('listingHealthToolBody');
+        var row = { store: 'LEE', sku: 'MO01-1', title: 'Game', note: 'n', by: 'A', findings: [], photos: [], missing: [], guide: [] };
+        var many = []; for (var i = 0; i < 40; i++) many.push(row);
+        _lhToolFb = { total: 0, groups: [] };
+        _lhToolPq = { total: 40, groups: [{ code: 'x', label: 'Lots', n: 40, rows: many }], ask: 'x', keys: [] };
+        _lhToolDt = { total: 0, groups: [] }; _lhToolCat = { total: 0, groups: [] };
+        _lhnTab = 'photos'; _lhnPicked = true;
+        b.className = 'manage-content';
+        b.style.cssText = 'display:flex;flex-direction:column;height:400px;overflow-y:auto;visibility:visible;position:fixed;left:0;top:0;width:1100px';
+        renderListingHealthTool();
+        b.scrollTop = 600;
+        var gap = b.querySelector('.lh-tabs').getBoundingClientRect().top - b.getBoundingClientRect().top;
+        return Math.abs(gap) < 1.5 || 'tab strip sits ' + gap + 'px below the top of the box';
+    } finally { window._jumpFeatureVisible = was; if (b) { b.style.cssText = ''; } _lhToolFb = _lhToolPq = _lhToolDt = _lhToolCat = null; }
+});
+// SEND BACK FROM A PHOTO NOTE (2026-12-01, bucket C): the store's Not Wrong overruled.
+t('a photo Send Back card reads Photo Note Not Accepted, sits under Photos, and goes to Confirm by eye', function () {
+    fqAs('Manager');
+    var card = { status: 'open', round: 0, returnedKind: 'photo-back', returnedNote: 'Photo 5 is the bottom of the box — take the back of the watch.',
+                 returnedBy: 'Ethan Kushnir', returnedAt: '2026-12-01T22:00:00Z' };
+    var c = fqCard(31, 499, [{ kind: 'ethan', ticks: { photoBack: true, missing: [], order: false, eye: [], photos: [] } }], card);
+    fqSetup([c]); _fqSel = c.productId;
+    var h = _fqDetailHtml(c, 'WSP');
+    if (h.indexOf('Photo Note Not Accepted') < 0) return 'no heading';
+    if (h.indexOf('back of the watch') < 0) return 'the note is not on the card';
+    if (h.indexOf('I Fixed It — Send For A Final Check') < 0) return 'not sent for a final check by eye';
+    return _fqPass(c, 'photos') || 'not under the Photos filter';
+});
+t('Listing Health Notes: a photo note offers Send Back To The Store to the DM', function () {
+    var was = window._jumpFeatureVisible;
+    window._jumpFeatureVisible = function () { return true; };
+    fqAs('District Manager');
+    try {
+        _lhToolPq = { total: 1, groups: [{ code: 'missing_shot', label: 'x', n: 1, rows: [{ store: 'MPL', productId: 'gid://shopify/Product/9', sku: 'MO03-3698B',
+            title: 'Garmin', note: 'i did take a picture', by: 'Noah', findings: ['Missing: Bottom of Device.'], photos: [], missing: [], guide: [] }] }], ask: 'x', keys: [] };
+        return _lhToolPqHtml().indexOf('lhToolPqSendBack(this)') >= 0 || 'no Send Back on a photo note';
+    } finally { window._jumpFeatureVisible = was; _lhToolPq = null; }
 });

@@ -19157,7 +19157,12 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
    item with overflow-x:auto may shrink to nothing — the tab strip was being
    squeezed to its 1px border, so the tabs were there and nobody could see them
    (Ethan, 2026-12-01: "I am not seeing the 4 tabs"). */
-#listingHealthToolBody .lh-tabs { position: sticky; top: 0; z-index: 2; background: var(--cb-card, #fff); flex-shrink: 0; min-height: 40px; }
+/* ⚠️ The box has 20px of padding (.manage-content) ABOVE the sticky strip, and
+   notes scrolled up showed through it (Ethan, 2026-12-01: "you can see the stuff
+   go up behind it"). The strip sticks at -20px and carries that 20px itself, in
+   the box's own grey, so nothing shows above the tabs. */
+#listingHealthToolBody .lh-tabs { position: sticky; top: -20px; margin-top: -20px; padding-top: 20px; z-index: 2;
+    background: linear-gradient(#f9fafb 0 20px, var(--cb-card, #fff) 20px); flex-shrink: 0; min-height: 60px; box-sizing: border-box; }
 #listingHealthToolBody .lh-tab-body { flex-shrink: 0; }
 /* NO JUMP BETWEEN TABS (Ethan, 2026-12-01: "It glitches when switching tabs
    that have and don't have a scroll bar"). The scrollbar's room is always kept,
@@ -19634,7 +19639,9 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
 /* Send Back, per note. The same quiet button as Clear: it is one of two ways a
    note ends, not an alarm. Right-aligned so it never reads as part of the
    evidence above it. */
-.lh-tool-send { display: flex; justify-content: flex-end; margin-top: 7px; }
+/* gap: Send Back and Needs New Photos sit side by side (2026-12-01: "separate
+   the buttons more rather than them touching"). */
+.lh-tool-send { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 7px; }
 .lh-tool-send-btn {
     padding: 4px 10px; border-radius: 7px; border: 1px solid #cbd5e1;
     background: #fff; color: #334155; font-size: 11px; font-weight: 700;

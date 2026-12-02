@@ -57,6 +57,8 @@ let hasPartCode, labelVerdict;
 try {
     const code = strip([
         between('const PLACEHOLDER = ', '\n\n'),
+        // labelVerdict refuses a prefix-only or hedged read (2026-12-01).
+        between('function nameFixJunk', '\n}\n') + '\n}',
         between('function hasPartCode', '\n\n// The label answer'),
         between('function labelVerdict', '\n\nasync function labelCheck'),
     ].join('\n\n'));
@@ -305,6 +307,16 @@ const alone = (what, T, specs, m, wantRight) => {
     const r = decide(kv, T, { specs: { Brand: 'Western Digital WD', Model: 'Black SN850X', MPN: 'WBBB9G0010BNC' } });
     ok(r.findings[0] && r.findings[0].code === 'name-wrong' && r.fixable,
        'WD: knowledge + photo is still one click', r.findings[0] && r.findings[0].code);
+}
+
+console.log('\n== 7. A label prefix, or a doubt, is not a correction (Peavey, 2026-12-01) ==');
+{
+    const PEAVEY = 'Peavey DM 112 PA Speaker Black 03614480';
+    const read = (label) => labelVerdict(PEAVEY, [{ title_text: '03614480', label_text: label, photo: 2,
+        seen: 'the label reads Item#03614480' }], URLS, LOADED);
+    ok(read('Item#03614480') === null, 'the label\'s "Item#" prefix on the same number is refused');
+    ok(read('Item#03614480... label shows 03614480 with possible digit difference') === null, 'a hedged read is refused');
+    ok(!!read('03614481'), 'a real one-digit difference is still a verdict');
 }
 
 console.log('\n' + (fails ? fails + ' FAILED' : 'all passed') + '\n');
