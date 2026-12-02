@@ -10591,14 +10591,38 @@ async function pgDeleteCategory() {
 // it. Same shape as _uploadAuditPhoto: the object name carries a timestamp, so
 // replacing a photo never collides with the one it replaces and no viewer is
 // left holding a cached image that no longer matches its caption.
+// ⚠️ SHRUNK BEFORE IT IS SAVED (2026-12-02). Phone photos went in as taken —
+// 118 of them at 4284 or 3024px on 11-25 — and the photo check sends a sheet's
+// examples with every listing: Anthropic refuses any image over 3000px in a
+// many-image request, so every listing on those 17 sheets failed, every 5
+// minutes, for a week. The guide shows them at 563px anyway. Longest side
+// becomes PG_PHOTO_MAX, shape kept; a photo already that small goes as it is.
+const PG_PHOTO_MAX = 1200;
+async function _pgShrinkPhoto(file) {
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch (_) { return file; }
+    const big = Math.max(bmp.width, bmp.height);
+    if (big <= PG_PHOTO_MAX) { if (bmp.close) bmp.close(); return file; }
+    const k = PG_PHOTO_MAX / big;
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    if (bmp.close) bmp.close();
+    const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.92));
+    if (!blob) throw new Error('That photo could not be resized. Please shrink it to under 3000 pixels and try again.');
+    return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+}
 async function pgUploadShotPhoto(shotId, input) {
-    const file = input && input.files && input.files[0];
-    if (!file) return;
+    const picked = input && input.files && input.files[0];
+    if (!picked) return;
     input.value = '';                      // so re-picking the same file fires again
-    if (file.size > 10 * 1024 * 1024) { alert('That image is over 10MB. Please shrink it first.'); return; }
+    if (picked.size > 25 * 1024 * 1024) { alert('That image is over 25MB. Please shrink it first.'); return; }
     const row = input.closest('.pg-erow');
     if (row) row.classList.add('pg-erow-busy');
     try {
+        const file = await _pgShrinkPhoto(picked);
         const safe = `${Date.now()}_${Math.round(Math.random() * 1e6)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
         const resp = await fetch(`${_SUPABASE_URL}/storage/v1/object/picture-guide/${safe}`, {
             method: 'POST',

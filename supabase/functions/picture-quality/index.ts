@@ -1597,6 +1597,10 @@ async function pollBatches() {
     for (let i = 0; i < pids.length; i += 25) for (const l of await fetchListings(shop, token, pids.slice(i, i + 25))) live.set(l.id, l);
     const price = PRICES[b.model] || PRICES[DEFAULT_MODEL];
     let tin = 0, tcache = 0, tout = 0, ok = 0, failed = 0, changed = 0;
+    // ⚠️ SAY WHY IT FAILED (2026-12-02). A request Anthropic did not answer was
+    // only counted, so 28 listings failed every 5 minutes for days with nobody
+    // able to see why. The first few reasons are kept on the batch row.
+    const errors: { pid: string; type: string; why: string }[] = [];
     let lin = 0, lout = 0, ldisc = 0, liveLooks = 0;   // live follow-ups (quick), full price
     const liveLook = async (l: Listing, sh: Sheet) => {
       const r = await review(client, b.model, b.effort, l, sh, standard,
@@ -1610,7 +1614,12 @@ async function pollBatches() {
     for await (const res of await (client as any).messages.batches.results(b.batch_id)) {
       const p = items[res.custom_id];
       if (!p) continue;
-      if (res.result?.type !== "succeeded") { failed++; continue; }   // picked up again by the next sweep
+      if (res.result?.type !== "succeeded") {   // picked up again by the next sweep
+        failed++;
+        if (errors.length < 8) errors.push({ pid: p.pid, type: String(res.result?.type || "unknown"),
+          why: String(res.result?.error?.error?.message || res.result?.error?.message || JSON.stringify(res.result?.error || {})).slice(0, 400) });
+        continue;
+      }
       const msg = res.result.message;
       const u = msg.usage || {};
       tin += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0); tcache += u.cache_read_input_tokens || 0; tout += u.output_tokens || 0;
@@ -1694,7 +1703,7 @@ async function pollBatches() {
     const next = await submitBatch(client, b.store_code, b.model, b.effort, follow);
     await sb(`pq_batches?id=eq.${b.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({
       status: "done", finished_at: new Date().toISOString(), cost_usd: Math.round(cost * 1e4) / 1e4,
-      result: { ok, failed, changed, saved: save.length, followUp: follow.length, followBatch: next } }) });
+      result: { ok, failed, changed, saved: save.length, followUp: follow.length, followBatch: next, ...(errors.length ? { errors } : {}) } }) });
     await logUsage(b.store_code, b.model, b.effort, "batch", ok, tin + tcache, tout, cost);
     report.push({ batch: b.batch_id, store: b.store_code, ok, failed, changed, saved: save.length, followUp: follow.length, cost_usd: Math.round(cost * 1e4) / 1e4 });
   }
