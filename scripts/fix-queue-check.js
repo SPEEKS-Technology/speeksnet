@@ -667,14 +667,16 @@ t('pop-up wording: pass, missing, reorder; nothing for no_sheet', function () {
     return _pqPopSay({ verdict: 'no_sheet', title: 'X' }) === null || 'no_sheet should not pop';
 });
 
-t('a photo fix shows in My Listing Corrections without the store buttons', function () {
+t("a photo fix shows in My Listing Corrections with only the lister's own buttons", function () {
     _mfData = { store: 'OVL', shop: 'x', items: [], photoItems: [{ productId: 'gid://shopify/Product/9', title: 'Galaxy S26', sku: 'S1', price: 449,
         photos: [{ thumb: 't', url: 'u' }], lines: [{ kind: 'photos', verdict: 'reorder', findings: [], reorder: { suggested: [2, 1], current: [1, 2] }, guide: [] }] }] };
     _mfErr = null; _mfSel = null;
     var h = _mfHtml();
     if (h.indexOf('1 Listing Correction Requested') < 0) return 'count wrong';
     if (h.indexOf('lr-c-ph') < 0) return 'no Photos chip';
-    if (h.indexOf('Fix The Order For Me') >= 0 || h.indexOf('fqDismissPhotos') >= 0) return 'store buttons shown to the lister';
+    // 2026-12-02 (Ethan): the lister gets Fix The Order For Me on their own listing — the lister's own action, never the store's.
+    if (h.indexOf("mfApproveOrder('gid://shopify/Product/9')") < 0) return 'no Fix The Order For Me for the lister';
+    if (h.indexOf('fqApproveOrder(') >= 0 || h.indexOf('fqDismissPhotos') >= 0) return 'store buttons shown to the lister';
     // 2026-11-27: the lister marks it fixed (→ Being Rechecked) or sold —
     // or says Not Wrong with a note, through their own action (mine-dismiss).
     if (h.indexOf("mfMarkFixed('gid://shopify/Product/9')") < 0) return 'no I Fixed It for the lister';
@@ -1015,4 +1017,29 @@ t('Listing Health Notes: a photo note offers Send Back To The Store to the DM', 
             title: 'Garmin', note: 'i did take a picture', by: 'Noah', findings: ['Missing: Bottom of Device.'], photos: [], missing: [], guide: [] }] }], ask: 'x', keys: [] };
         return _lhToolPqHtml().indexOf('lhToolPqSendBack(this)') >= 0 || 'no Send Back on a photo note';
     } finally { window._jumpFeatureVisible = was; _lhToolPq = null; }
+});
+
+// 2026-12-02 one-click additions (Ethan).
+t('a lister sees Fix The Order For Me on their own photo card, nothing else', function () {
+    var l = { kind: 'photos', verdict: 'reorder', findings: [], reorder: { suggested: [2, 1] } };
+    var h = _fqFixHtml({ productId: 'p9', photos: [{ thumb: 'a', url: 'a' }, { thumb: 'b', url: 'b' }] }, l, 'OVL', 'mine');
+    if (h.indexOf("mfApproveOrder('p9')") < 0) return 'no lister reorder button';
+    if (h.indexOf('fqApproveOrder(') >= 0 || h.indexOf('fqDismissPhotos(') >= 0) return 'manager buttons leaked to the lister';
+    var ro = _fqFixHtml({ productId: 'p9', photos: [] }, l, 'OVL', true);
+    return ro.indexOf('lr-acts') < 0 || 'read-only box grew buttons';
+});
+t('title vs spec table offers both answers', function () {
+    var l = { kind: 'title', severity: 3, current: 'PC 8GB RAM 256GB SSD', suggested: null,
+        findings: [{ code: 'spec-conflict', says: 'x', pick: { field: 'Storage 1', specSays: '512 GB', specIfTitle: '256 GB', titleSays: '256GB', titleIfSpec: 'PC 8GB RAM 512GB SSD' } }] };
+    var h = _fqFixHtml({ productId: 'p8', photos: [] }, l, 'MPL');
+    if (h.indexOf("fqSpecSide('MPL','p8','title')") < 0 || h.indexOf("fqSpecSide('MPL','p8','spec')") < 0) return 'missing a side button';
+    return h.indexOf('No ready title') < 0 || 'still says fix it in Shopify';
+});
+t('No Category Picked starts on the best guess', function () {
+    _fqShelf.delete('p7');
+    _fqData = Object.assign({}, _fqData || {}, { shelves: [{ handle: 'drones', title: 'Drones' }, { handle: 'cameras', title: 'Cameras' }] });
+    var h = _fqFixHtml({ productId: 'p7', photos: [] }, { kind: 'category', mode: 'unmatched', from: ['Other'], guess: 'drones', guessTitle: 'Drones' }, 'OVL');
+    if (h.indexOf('value="drones" selected') < 0) return 'guess not preselected';
+    if (h.indexOf('best guess') < 0) return 'no best-guess line';
+    return h.indexOf('disabled onclick="fqApproveCategory') < 0 || 'Move It still disabled';
 });

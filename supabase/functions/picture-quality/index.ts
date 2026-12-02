@@ -173,7 +173,16 @@ function secretOk(url: URL): boolean {
 
 // --- who is asking (panel) ---------------------------------------------------
 
-type Scope = { name: string; role: string; stores: string[]; corp: boolean };
+type Scope = { name: string; role: string; stores: string[]; corp: boolean; mineOnly?: boolean };
+// ⚠️ THE LISTER'S OWN ONE-CLICK FIX (Ethan, 2026-12-02: "listers should be able
+// to see the photo one-click fix too or else those continue to fall on the
+// manager"). Whoever holds My Listing Corrections (ec-view-my-fixes — employees
+// and ASMs by default; ⚠️ match MINE_ROLES in listing-review) may press Fix The
+// Order For Me on a photo row graded with THEM as the lister, and nothing else
+// here. Repeats are not graded under GUIDE_ONLY, so there is no delete to give.
+const MINE_KEY = "ec-view-my-fixes";
+const MINE_DEFAULT_ROLES = ["employee", "assistant manager"];
+const sameName = (a: unknown, b: unknown) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase() && !!String(a || "").trim();
 
 async function scopeFor(pin: string): Promise<Scope | null> {
   if (!pin) return null;
@@ -200,7 +209,14 @@ async function scopeFor(pin: string): Promise<Scope | null> {
     const fr = fx.find((r: any) => lc(r.subject_type) === "role" && lc(r.subject) === slug);
     allowed = fu ? !!fu.enabled : fr ? !!fr.enabled : FIX_DEFAULT_ROLES.includes(role);
   }
-  if (!allowed) return null;
+  if (!allowed) {
+    const mx = await rows(`feature_overrides?feature_key=eq.${MINE_KEY}&select=subject_type,subject,enabled`);
+    const mu = mx.find((r: any) => lc(r.subject_type) === "user" && lc(r.subject) === lc(name));
+    const mr = mx.find((r: any) => lc(r.subject_type) === "role" && lc(r.subject) === slug);
+    const mine = mu ? !!mu.enabled : mr ? !!mr.enabled : MINE_DEFAULT_ROLES.includes(role);
+    const st = [String(user.store || "").toUpperCase()].filter(s => STORES.includes(s));
+    return mine && st.length ? { name, role, stores: st, corp: false, mineOnly: true } : null;
+  }
   const corp = ["district manager", "ceo", "mocd"].includes(role);
   const stores = corp ? STORES
     : [String(user.store || "").toUpperCase()].filter(s => STORES.includes(s));
@@ -824,9 +840,16 @@ function pickParams(l: Listing, sheets: Sheet[], model: string) {
            output_config: { effort: "low", format: { type: fmt.type, schema: fmt.schema } } };
 }
 // A pick's answer → the sheet to grade on, or null (no confident match).
+// ⚠️ NO MATCH = THE MISC GUIDE (Ethan, 2026-12-02: "if the photo check can't
+// confirm an exact or similar match then it should go as misc item"). A
+// listing with no confident sheet used to be saved as no_sheet — never graded,
+// and a dead card on the store's list. Now it is graded on the misc sheet, the
+// pick prompt's own last resort. no_sheet is left only for a project with no
+// misc sheet at all.
+const MISC_SHEET = "small-medium-misc-items";
 function sheetFromPick(l: Listing, pick: z.infer<typeof SheetPick> | null, sheets: Sheet[]): Sheet | null {
   const sheet = pick?.slug && pick.confidence !== "low" ? sheets.find(s => s.slug === pick.slug) || null : null;
-  return gameSheetFor(l, sheet, sheets);
+  return gameSheetFor(l, sheet, sheets) || sheets.find(s => s.slug === MISC_SHEET) || null;
 }
 
 // The sheet and its examples go first and are cached, so a store's fifty
@@ -1002,8 +1025,7 @@ async function runReviews(store: string, ids: string[], model: string, effort: s
       // terms so cost_usd stays one number.
       const pp = PRICES[pm] || price;
       tin += (u1?.input_tokens || 0) * pp[0] / price[0] + (u1?.output_tokens || 0) * pp[1] / price[0]; 
-      let sheet = pick?.slug && pick.confidence !== "low" ? sheets.find(s => s.slug === pick.slug) || null : null;
-      sheet = gameSheetFor(l, sheet, sheets);
+      let sheet = sheetFromPick(l, pick, sheets);
       if (!sheet) {
         return { ...base, verdict: "no_sheet", stamp: await stampFor(l, null), sheet_slug: null, sheet_name: null,
                  findings: [{ code: "no_sheet", text: `Not graded — no confident sheet match (${pick?.why || "no answer"}).` }] };
@@ -2743,6 +2765,7 @@ async function handlePost(req: Request, scope: Scope) {
   // as the title tool's `triaged`, and the same rule: it marks the NOTE read,
   // never the rule fixed.
   // A training label (see trainView) — one photo graded by a person.
+  if (scope.mineOnly && action !== "reorder") return json({ error: "forbidden", detail: "Only the photo order can be fixed from My Listing Corrections." }, 403);
   if (action === "label") return await saveLabel(scope, body);
   // Confirm Shots (see confirmView): one listing's photos, labelled by a person.
   if (action === "confirm-shots") return await saveShots(scope, body);
@@ -2797,6 +2820,12 @@ async function handlePost(req: Request, scope: Scope) {
     });
     return json({ ok: true, reopened: productId });
   }
+  if (scope.mineOnly) {
+    // See MINE_KEY: the lister's own reorder, nothing else.
+    if (action !== "reorder") return json({ error: "forbidden", detail: "Only the photo order can be fixed from My Listing Corrections." }, 403);
+    const own = (await rows(`picture_quality_reviews?${key}&select=lister_name&limit=1`))?.[0];
+    if (!own || !sameName(own.lister_name, scope.name)) return json({ error: "forbidden", detail: "This listing was not sent to you." }, 403);
+  }
   if (action === "reorder") return await applyReorder(scope, store, productId);
   if (action === "delete-photos") return await applyDeletion(scope, store, productId);
   return json({ error: `unknown action: ${action}` }, 400);
@@ -2831,6 +2860,10 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" || view === "review" || view === "counts" || view === "feedback" || view === "train" || view === "confirm") {
       const scope = await scopeFor(req.headers.get("x-user-pin") || "");
       if (!scope) return json({ error: "unauthorized", detail: "no matching user, or Picture Quality is not switched on for you" }, 401);
+      // A lister (mineOnly) may POST their own reorder and read nothing here.
+      if (scope.mineOnly && req.method !== "POST") return json({ error: "forbidden" }, 403);
+      if (scope.mineOnly && (await req.clone().json().catch(() => ({}))).action !== "reorder")
+        return json({ error: "forbidden", detail: "Only the photo order can be fixed from My Listing Corrections." }, 403);
       if (req.method === "POST") {
         // Check Again: one listing, graded now and saved — for the manager who
         // just retook the photos. Streamed, because two looks can pass 150s.

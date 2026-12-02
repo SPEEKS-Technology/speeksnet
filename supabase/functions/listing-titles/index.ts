@@ -2644,7 +2644,23 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
             [...(driveTotal.get(u) || [])].some(x => tUnits.get(u)?.has(x)));
           if (other || total) continue;
         }
+        // ⚠️ BOTH ANSWERS, READY (Ethan, 2026-12-02: "two one-click buttons").
+        // We cannot tell which side is wrong, so there is still no suggested
+        // title — but when it is one number against one number, the card offers
+        // The Title Is Right (the field takes the title's number) and The Spec
+        // Table Is Right (the title takes the field's), each a single write.
+        let pick: Record<string, string> | undefined;
+        if (!isDrive && mine.size === 1 && vals.size === 1) {
+          const tNum = [...mine][0], sNum = [...vals][0];
+          const uAlt = unit === "in" ? 'in|inch|"' : unit === "w" ? "w|watt|watts" : unit;
+          const numRe = (n: string) => new RegExp(`(?<![\\d.])${n.replace(/\./g, "\\.")}(\\s?)(${uAlt})(?![a-z0-9])`, "i");
+          const titleIfSpec = original.replace(numRe(tNum), (_m, gap, u) => sNum + gap + u);
+          const specIfTitle = v.replace(numRe(sNum), (_m, gap, u) => tNum + gap + u);
+          if (titleIfSpec !== original && specIfTitle !== v && titleIfSpec.length <= EBAY_TITLE_MAX)
+            pick = { field: k, specSays: v, specIfTitle, titleSays: tNum + unit.toUpperCase(), titleIfSpec };
+        }
         findings.push({
+          ...(pick ? { pick } : {}),
           code: "spec-conflict",
           says: `The title says ${[...mine].join("/")}${unit === "in" ? '"' : unit.toUpperCase()} but this listing's own ${isDrive
               ? `drives say ${drives.join(" + ")}${driveTotal.size ? ` (${[...driveTotal.get("tb")!][0]}TB together)` : ""}`
@@ -2678,6 +2694,24 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     const hanging = /\s(of|the|and|for|with|in|on|to|by|from)\s*$/i
       .test(original.trim());
     if (opens !== closes || dangling || hanging) {
+      // ⚠️ A READY REPAIR WHEN THERE IS ONE (Ethan, 2026-12-02). Every live case
+      // stops inside PayMore's "(Platform, Year)" bracket — "Batman: The Enemy
+      // Within (Playstation 4," — and the handle was cut at the same place, so
+      // it cannot supply the rest. The repair drops the dangling comma or dash,
+      // puts the Release Year back from the spec table when the bracket stopped
+      // at its comma, and closes the bracket. A title cut on a joining word ("…
+      // Tears of the") has lost words nobody can guess: no suggestion.
+      if (!hanging) {
+        let fix = original.trim();
+        const yr = String(extra?.specs?.["Release Year"] || "").trim();
+        const atComma = /,\s*$/.test(fix);
+        fix = fix.replace(/[,\-–/(]\s*$/, "").trim();
+        const open: string[] = [];
+        for (const ch of fix) { if (ch === "(" || ch === "[") open.push(ch); else if ((ch === ")" || ch === "]") && open.length) open.pop(); }
+        if (open.length && atComma && /^(19|20)\d\d$/.test(yr) && open[open.length - 1] === "(" && !fix.includes(yr)) fix += `, ${yr}`;
+        fix += open.reverse().map(ch => ch === "(" ? ")" : "]").join("");
+        if (fix !== original && fix.length <= EBAY_TITLE_MAX) { title = fix; fixable = true; }
+      }
       findings.push({
         code: "truncated-title",
         says: opens !== closes
@@ -6300,6 +6334,16 @@ async function handlePost(req: Request, scope: Scope) {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ title: saved, updated_at: new Date().toISOString() }),
     }).catch(() => { /* cosmetic only; the next sweep fixes it */ });
+  } else if (body.resolve === "spec-conflict" && (specRows || metafieldsFixed)) {
+    // THE TITLE IS RIGHT (Ethan, 2026-12-02): a spec-conflict answered by fixing
+    // the field to match the title. The row is done — the title stays, so a
+    // recheck against the catalogue's day-old description would only flag it
+    // again. Still a flag (it was wrong when listed), the same as an approve.
+    await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`, {
+      method: "PATCH", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ status: "applied", applied_title: saved, decided_by: scope.name, decided_at: new Date().toISOString(),
+        decided_note: "the title was right — the spec table was changed to match it" }),
+    });
   }
 
   // descHits is reported because a SILENT no-op is what hid this for weeks: the

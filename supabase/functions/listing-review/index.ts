@@ -479,16 +479,49 @@ async function categoryLines(store: string): Promise<Map<string, any>> {
     rows(`collection_proposals?store_code=eq.${store}&select=product_id,sku,title,keyword,target_handle&limit=1000`),
     rows(`collection_misfiled?store_code=eq.${store}&select=product_id,sku,title,keyword,target_handle,wrong_handles&limit=1000`),
     rows(`collection_unmatched?store_code=eq.${store}&select=product_id,sku,title&limit=1000`),
-    rows(`shopify_collections?select=handle,title`),
+    rows(`shopify_collections?select=handle,title,matchable`),
   ]);
   const name = new Map<string, string>(shelves.map((s: any) => [s.handle, s.title]));
+  const movable = new Set<string>(shelves.filter((s: any) => s.matchable && s.handle !== "other").map((s: any) => s.handle));
   const out = new Map<string, any>();
   for (const p of other) out.set(p.product_id, { mode: "other", sku: p.sku, title: p.title, rule: p.keyword, to: p.target_handle,
     toTitle: name.get(p.target_handle) || p.target_handle, from: ["Other"] });
   for (const p of misfiled) out.set(p.product_id, { mode: "misfiled", sku: p.sku, title: p.title, rule: p.keyword, to: p.target_handle,
     toTitle: name.get(p.target_handle) || p.target_handle, from: (p.wrong_handles || []).map((h: string) => name.get(h) || h) });
-  for (const p of unmatched) if (!out.has(p.product_id)) out.set(p.product_id, { mode: "unmatched", sku: p.sku, title: p.title, from: ["Other"] });
+  for (const p of unmatched) if (!out.has(p.product_id)) {
+    const guess = await shelfGuess(p.title, movable).catch(() => null);
+    out.set(p.product_id, { mode: "unmatched", sku: p.sku, title: p.title, from: ["Other"],
+      ...(guess ? { guess, guessTitle: name.get(guess) || guess } : {}) });
+  }
   return out;
+}
+
+// ⚠️ A BEST GUESS FOR "NO CATEGORY PICKED" (Ethan, 2026-12-02: "the more the
+// system can give them a recommended one click fix … they will still review").
+// No keyword rule knows the item, so the dropdown used to start empty. Now it
+// starts on a category only when one clearly owns a word of its title: for
+// each word (whole word, all five stores, our filed listings), the category
+// holding the most of them must hold 70% or more, with three or more behind it
+// ("Drone" → Drones, 18 of 19). Common words split across categories and never
+// win ("Controller" is 60% video-game accessories — a drone controller is not).
+// Checked 2026-12-02 on the four open cases: one good guess, no wrong ones; the
+// others start empty, as before. Free: catalogue reads only, and only for the
+// few listings in this state. Only a category the store could pick itself.
+const GUESS_SKIP = /^(with|series|model|edition|black|white|silver|gray|grey|used|works|tested|great|condition|bundle|only|new|pro|plus|mini|max|ultra|gen|generation|version|system|device|unit|item|for|the|and)$/i;
+async function shelfGuess(title: string, movable: Set<string>): Promise<string | null> {
+  const words = [...new Set(String(title || "").split(/[^A-Za-z]+/).filter(w => w.length >= 4 && !GUESS_SKIP.test(w)))].slice(0, 6);
+  let best: { h: string; share: number } | null = null;
+  for (const w of words) {
+    const got = await rows(`ebay_catalog?title=imatch.${enc("\\m" + w + "\\M")}&collections=not.is.null&select=collections&limit=300`);
+    if (got.length < 3) continue;
+    const votes = new Map<string, number>();
+    for (const r of got) for (const h of new Set<string>(r.collections || [])) if (movable.has(h)) votes.set(h, (votes.get(h) || 0) + 1);
+    const top = [...votes.entries()].sort((x, y) => y[1] - x[1])[0];
+    if (!top || top[1] < 3) continue;
+    const share = top[1] / got.length;
+    if (share >= 0.7 && (!best || share > best.share)) best = { h: top[0], share };
+  }
+  return best ? best.h : null;
 }
 
 // THE DETAILS CHECK (listing-details, 0218): wrong / blank spec values, What's

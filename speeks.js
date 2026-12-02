@@ -70687,7 +70687,7 @@ function _fqFixHtml(c, l, store, ro) {
     const id = _ecEsc(c.productId), st = _ecEsc(store), busy = _fqBusy.has(c.productId) ? 'disabled' : '';
     const notWrong = fn => `<button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="${fn}('${st}','${id}'${fn === 'fqDismissPhotos' ? `, ${l.verdict === 'reorder'}` : ''})">Not Wrong…</button>`;
     // `ro` (My Listing Corrections): what to fix, without the store's buttons.
-    const box = (tag, head, body, acts) => `<div class="lr-fix"><div class="lr-fix-h">${tag}<b>${head}</b></div>${body}${acts && !ro ? `<div class="lr-acts">${acts}</div>` : ''}</div>`;
+    const box = (tag, head, body, acts) => `<div class="lr-fix"><div class="lr-fix-h">${tag}<b>${head}</b></div>${body}${acts && (!ro || ro === 'mine') ? `<div class="lr-acts">${acts}</div>` : ''}</div>`;
     // Answered, and saving in the background (see _fqRun) — nothing to press.
     if (!ro && _fqSaving.has(c.productId) && _fqSaving.get(c.productId).has(l.kind)) {
         const t = _FQ_TAG[l.kind] || ['Fix', 'lr-c-ti'];
@@ -70716,6 +70716,9 @@ function _fqFixHtml(c, l, store, ro) {
             // will stand, each moved one marked with where it came from.
             + (order ? `<p class="lr-say">${l.verdict === 'reorder' || !miss.length ? 'Here is the order the guide wants' : 'They are also out of the guide’s order — here is the order it wants'}. We can fix it for you; nothing is added or removed.</p>
                 <div class="pq-cmp pq-ro"><div class="pq-ro-row"><span class="lt-lab">New Order</span>${_pqStrip((c.photos || []).map(p => ({ thumb: p.thumb, full: p.url })), l.reorder.suggested, new Set(), true)}</div></div>` : ''),
+            // The lister's own card (ro === 'mine'): Fix The Order For Me too, on
+            // their own listing (Ethan, 2026-12-02) — box() shows it for 'mine'.
+            ro === 'mine' ? (order ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="mfApproveOrder('${id}')">Fix The Order For Me</button>` : '') :
             (order ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveOrder('${st}','${id}')">Fix The Order For Me</button>` : '')
             + (del ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveDeletion('${st}','${id}')">Delete The Repeat</button>` : '')
             + notWrong('fqDismissPhotos'));
@@ -70723,16 +70726,21 @@ function _fqFixHtml(c, l, store, ro) {
     if (l.kind === 'title' || l.kind === 'label') {
         const changes = l.suggested && l.suggested !== l.current;
         const first = (l.findings || [])[0];
+        const pick = !changes && ((l.findings || []).find(f => f.code === 'spec-conflict' && f.pick) || {}).pick;
         const head = l.severity === 3 ? 'The Title Is Wrong' : l.severity === 2 ? 'The Title Is Hard To Find' : 'The Title Could Be Better';
         return box(`<span class="lr-chip lr-c-ti">${l.kind === 'label' ? 'Label' : 'Title'}</span>`, head,
             `<ul class="lt-why lr-why">${_ltWhy(l.findings)}</ul>`
+            + (pick ? `<p class="lr-say">The title says <b>${_ecEsc(pick.titleSays)}</b>, the spec table’s <b>${_ecEsc(pick.field)}</b> says <b>${_ecEsc(pick.specSays)}</b>. Check the item and pick the one that is right — we change the other.</p>` : '')
             + (changes ? `<div class="lr-diff"><span class="lr-old">${_ecEsc(l.current || '')}</span><span class="lr-new">${_ecEsc(l.suggested)}</span></div>`
-                       : '<p class="lr-say">No ready title for this one — fix it in Shopify, then press <b>I Fixed It — Recheck It</b>. The title check reads the new title and takes it off the list if it passes.</p>'),
+                       : pick ? '' : '<p class="lr-say">No ready title for this one — fix it in Shopify, then press <b>I Fixed It — Recheck It</b>. The title check reads the new title and takes it off the list if it passes.</p>'),
             (changes ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveTitle('${st}','${id}')">Use This Title</button>` : '')
+            // TITLE VS SPEC TABLE, BOTH ANSWERS READY (Ethan, 2026-12-02).
+            + (pick ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqSpecSide('${st}','${id}','title')">The Title Is Right</button>
+                <button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqSpecSide('${st}','${id}','spec')">The Spec Table Is Right</button>` : '')
             // ⚠️ A HAND FIX GOES BACK THROUGH THE CHECK (Ethan, 2026-12-01), like
             // photos do. Offered with or without a ready title — a store may
             // write its own. listing-titles recheck: rules only, free.
-            + `<button type="button" class="lr-btn ${changes ? 'lr-btn-ghost' : 'lr-btn-go'}" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`
+            + `<button type="button" class="lr-btn ${changes || pick ? 'lr-btn-ghost' : 'lr-btn-go'}" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`
             + notWrong('fqDismissTitle'));
     }
     if (l.kind === 'category') {
@@ -70742,10 +70750,14 @@ function _fqFixHtml(c, l, store, ro) {
         // category, Move It — shopify-recat's apply with the chosen shelf.
         const unmatched = l.mode === 'unmatched' || !l.to;
         if (unmatched) {
+            // The best guess starts selected (Ethan, 2026-12-02) — the store
+            // still presses Move It, and can pick another.
+            if (!_fqShelf.has(c.productId) && l.guess) _fqShelf.set(c.productId, l.guess);
             const picked = _fqShelf.get(c.productId) || '';
             const opts = (_fqData?.shelves || []).map(sh => `<option value="${_ecEsc(sh.handle)}"${sh.handle === picked ? ' selected' : ''}>${_ecEsc(sh.title)}</option>`).join('');
             return box('<span class="lr-chip lr-c-ca">Category</span>', 'No Category Picked',
                 '<p class="lr-say">It is in <b>Other</b> on the online store, so shoppers browsing a category will not find it. Pick where it belongs.</p>'
+                + (l.guess ? `<p class="lr-say">Our best guess is <b>${_ecEsc(l.guessTitle || l.guess)}</b>, where most listings like it are filed. Check it, then press Move It.</p>` : '')
                 + `<select class="lr-shelf" data-dd-down aria-label="Category for this listing" onchange="fqPickShelf('${id}', this.value)">
                     <option value="">Choose A Category…</option>${opts}</select>`,
                 `<button type="button" class="lr-btn lr-btn-go" ${busy || (picked ? '' : 'disabled')} onclick="fqApproveCategory('${st}','${id}','unmatched')">Move It</button>`
@@ -71123,6 +71135,27 @@ async function fqRecheckTitle(store, pid) {
         `“${out.title}” — ${(out.findings || []).map(f => f.says).filter(Boolean).join(' ') || 'the title check still has something to change.'}`, 'warn', 'Listing Fixes');
 }
 window.fqRecheckTitle = fqRecheckTitle;
+// THE TITLE IS RIGHT / THE SPEC TABLE IS RIGHT (Ethan, 2026-12-02): a title
+// that contradicts its own spec table, one number against one. Title right →
+// the field is rewritten to the title's number (listing-titles "fields",
+// resolve spec-conflict closes the row). Spec right → the title takes the
+// field's number through the ordinary approve.
+async function fqSpecSide(store, pid, side) {
+    const l = _fqLine(pid, ['title', 'label']);
+    const pick = l && ((l.findings || []).find(f => f.code === 'spec-conflict' && f.pick) || {}).pick;
+    if (!pick) return;
+    const titleSide = side === 'title';
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'Listing Fixes',
+        title: titleSide ? `Change The Spec Table’s ${pick.field}?` : 'Change This Listing’s Title?',
+        body: titleSide ? _ltAskPair(pick.specSays, pick.specIfTitle) + `<p class="lt-ask-say">The title stays as it is. The spec table and the hidden fields take the title’s number.</p>`
+            : _ltAskPair(l.current, pick.titleIfSpec) + '<p class="lt-ask-say">This updates the Shopify product, so it changes <b>the online store</b> and <b>eBay</b>.</p>',
+        go: titleSide ? 'Change The Spec Table' : 'Change The Title', cancel: 'Cancel' });
+    if (!said) return;
+    await _fqRun(pid, () => titleSide
+        ? _ltPost({ action: 'fields', store, productId: pid, resolve: 'spec-conflict', fields: [{ field: pick.field, value: pick.specIfTitle }] })
+        : _ltPost({ action: 'approve', store, productId: pid, title: pick.titleIfSpec }), false, l.kind);
+}
+window.fqSpecSide = fqSpecSide;
 // Recheck Now, from Being Rechecked: a title changed in Shopify, checked on the
 // spot instead of on the title check's next pass.
 async function fqRecheckWaiting(store, pid) {
@@ -72077,7 +72110,7 @@ function _mfHtml() {
             ${_lrPhotos(c.photos, _fqMissingList(pl))}
             ${(pl.guide || []).length ? `<span class="lr-k">The Guide — Shoot It Like This</span>${_lrGuideStrip(pl.guide, null,
                 new Set(_fqMissingList(pl).map(x => x.toLowerCase())))}` : ''}
-            <div class="lr-fixes">${_fqFixHtml(c, pl, _mfData.store, true)}</div>
+            <div class="lr-fixes">${_fqFixHtml(c, pl, _mfData.store, 'mine')}</div>
             <div class="lr-done">
               <button type="button" class="lr-btn lr-btn-main" ${busy} onclick="mfMarkFixed('${_ecEsc(c.productId)}')">I Fixed It — Recheck It</button>
               <button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${busy} onclick="mfMarkSold('${_ecEsc(c.productId)}')">It Sold</button>
@@ -72296,6 +72329,35 @@ async function mfMarkFixed(pid) {
     if (c && c.sample) return _mfSampleAct(pid, 'fixed');
     await _mfRun(pid, { action: 'mark-fixed' });
 }
+// FIX THE ORDER FOR ME, FROM MY LISTING CORRECTIONS (Ethan, 2026-12-02): the
+// lister's own reorder (picture-quality lets a My Listing Corrections holder
+// reorder only rows graded with them as lister). The row closes when nothing
+// else is wrong; a missing shot keeps it on the list.
+async function mfApproveOrder(pid) {
+    const c = _mfItem(pid), l = c && !c.card ? c.lines[0] : null;
+    if (!l || !l.reorder) return;
+    const photos = (c.photos || []).map(p => ({ thumb: p.thumb, full: p.url }));
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'My Listing Corrections', title: 'Save This Photo Order?',
+        body: `<p class="lt-ask-say">${_ecEsc(c.title || '')}</p>${_pqStrip(photos, l.reorder.suggested, new Set())}
+               <p class="lt-ask-say">The photos are rearranged in Shopify — nothing is added or removed.</p>`,
+        go: 'Save The Order', cancel: 'Cancel' });
+    if (!said) return;
+    if (c.sample) return _mfSampleAct(pid, 'fixed');
+    _mfBusy.add(pid); ecRender();
+    const res = await _pqPost({ action: 'reorder', store: _mfData.store, productId: pid });
+    _mfBusy.delete(pid);
+    if (!res.ok) {
+        ecRender();
+        const changed = res.body && res.body.code === 'photos-changed';
+        await _ltAsk({ kind: 'warn', eyebrow: 'My Listing Corrections', title: 'Order Not Saved',
+            body: `<p class="lt-ask-say">${changed ? 'The photos changed after they were checked, so this order no longer fits. If you fixed it yourself, press I Fixed It — Recheck It.'
+                : _ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`, go: 'OK', cancel: null });
+        return;
+    }
+    _mfSel = null;
+    await _mfLoad(); ecRender();
+    if (typeof checkMyFixReminders === 'function') checkMyFixReminders();
+}
 async function mfMarkSold(pid) {
     const c = _mfItem(pid);
     const said = await _ltAsk({ kind: 'ok', eyebrow: 'My Listing Corrections', title: 'Mark This Listing Sold?',
@@ -72328,7 +72390,7 @@ async function mfUndoFixed(pid) {
     if (String(pid).startsWith('sample-')) return _mfSampleAct(pid, 'undo');
     await _mfRun(pid, { action: 'undo-fixed' });
 }
-Object.assign(window, { mfPick, mfMarkFixed, mfMarkSold, mfNotWrong, mfUndoFixed, mfWaiting });
+Object.assign(window, { mfPick, mfMarkFixed, mfApproveOrder, mfMarkSold, mfNotWrong, mfUndoFixed, mfWaiting });
 
 async function _frLoadList() {
     _frList = null; _frListErr = null;
