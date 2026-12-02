@@ -4,10 +4,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SPEEKSNET | QuickPortal</title>
-  <!-- Arriving back from the arcade: cover the page from its very first paint
-       (styles.css, LISTING XP ARCADE). speeks.js is defer, so without this the
-       dashboard flashes before the portal overlay exists. -->
-  <script>try { if (sessionStorage.getItem('speeksArcPortal')) document.documentElement.classList.add('arc-landing'); } catch (e) {}</script>
   <style>
     /* Critical anti-FOUC: keep slide-in side panels out of flow until styles.css loads.
        styles.css (loaded next) restores their display:flex + off-canvas positioning. */
@@ -2172,24 +2168,6 @@
         <span class="ns-save-note" id="notifySaveNote"></span>
         <button id="notifySaveBtn" class="btn-primary" onclick="saveNotifySettings()">Save Changes</button>
     </div>
-</div>
-
-<!-- MAIL ALERTS LIST (2026-11-26): where a work-email phone alert lands
-     (index.html?mail=1). Wears the Settings sheet's classes so it sizes the same
-     — full height on a phone. Filled by openMailAlerts() in speeks.js. -->
-<div class="modal-menu settings-menu mla-menu" id="mailAlertsModal">
-    <div class="modal-header tool-head">
-      <div class="tool-head-main">
-        <span class="tool-head-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg></span>
-        <div class="tool-head-titles">
-          <span class="tool-head-eyebrow">Phone Alerts</span>
-          <span class="tool-head-title">Work Email</span>
-          <span class="tool-head-sub">Last 7 days, sorted by what each email needs from you.</span>
-        </div>
-      </div>
-      <button class="modal-close-btn" onclick="closeAllModals()" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-    </div>
-    <div class="manage-content" id="mailAlertsBody"><div class="ns-loading">Loading…</div></div>
 </div>
 
 </body>

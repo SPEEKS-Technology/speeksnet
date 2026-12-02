@@ -32,8 +32,8 @@ makes a stale map wrong in a new way; it needs regenerating from the banners.
 
 3. **Ship a JS/CSS change → bump the cache-buster in every HTML page.** Assets
    are served raw with a hand-maintained query string, e.g.
-   `<script src="speeks.js?v=20260903k" defer>` (`index.html:28`). The seven pages
-   that carry it: `index.html`, `operations.html`, `b2b.html`, `workspace.html`, `stats.html`, `arcade.html`,
+   `<script src="speeks.js?v=20260903k" defer>` (`index.html:28`). The six pages
+   that carry it: `index.html`, `operations.html`, `b2b.html`, `workspace.html`, `stats.html`,
    `docs.html`. Forget this and users keep the old file.
    `grep -ho "speeks.js?v=[0-9a-z]*" *.html | sort | uniq -c` should print one line.
    **`dev.html` is the exception:** it loads `dev.js` + `dev.css` (its own `?v=`),
@@ -74,7 +74,6 @@ makes a stale map wrong in a new way; it needs regenerating from the banners.
 | `stats.html` | Stats/reporting page. |
 | `dev.html` | **The Development tracker** (2026-11): tickets for SPEEKSNET itself, imported from GitHub Issues and replacing them. Only `dev-tracker` holders (Nick, Ethan — a per-person Feature Access grant, off for every role) see its green header button right of Settings, and the page and the `dev-tickets` function gate it too. **Its own app** (2026-11-19, Nick: "PERFECT. Polished, snappy, fluid"): `dev.js` + `dev.css`, dark, full screen, keyboard-driven — **no `speeks.js`, no `styles.css`, no SPEEKSNET header** on this page. Functions `dev-tickets`, `github-webhook` (GitHub sync + branch actions), `idea-submit` (Submit a Ticket); migrations `0188`, `0191`–`0193`. Plan and phase log: `docs/plans/dev-tracker-HANDOFF.md`. |
 | `docs.html` | *Not* developer docs — the in-app Processes & Policies library (CMS-driven). |
-| `arcade.html` | The Listing XP arcade (2026-11-17): no nav bar, reached from the QuickPortal launcher through a portal animation. Front end only on sample numbers (`ARC_SAMPLE`, section LISTING XP ARCADE at the end of `speeks.js`); gated by `widget-arcade`, DM only for now. |
 | `tv.html` | Retired. A redirect stub to `index.html`, kept only for the five wall TVs still bookmarked to it. The shop-floor board is now the Command Center card on the QuickPortal — see `STORE_BOARD_FEATURES`. |
 | `speeks.js` | The entire front end. See `docs/modules/README.md`. |
 | `styles.css` | ~970 KB, same monolithic story. |
