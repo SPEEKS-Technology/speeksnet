@@ -1949,6 +1949,11 @@ const FEED_SWITCHES = [
     blurb: "The card listing every deal in pricing and when each one is due." },
   { key: "b2b_unlisted", label: "B2B Unlisted Value",
     blurb: "Monday's card with the unlisted value at every store." },
+  // Added 2026-12-01 (Ethan: "a notification I can't disable"). The card for
+  // deals at approval, the quote, pickup and routing had no switch, so it was
+  // the one B2B card corp could not turn off. Same key as the email sub for it.
+  { key: "b2b_stage", label: "B2B Deals Waiting",
+    blurb: "The card counting deals at a stage you act on (approval, the quote, pickup), oldest first." },
 ];
 const FEED_KEYS = new Set(FEED_SWITCHES.map((s) => s.key));
 

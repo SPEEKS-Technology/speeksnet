@@ -2,6 +2,18 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "speeksnet-ps",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "scripts/serve-local.ps1"
+      ],
+      "port": 5501
+    },
+    {
       "name": "speeksnet",
       "runtimeExecutable": "python",
       "runtimeArgs": [

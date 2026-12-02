@@ -36,6 +36,8 @@ makes a stale map wrong in a new way; it needs regenerating from the banners.
    that carry it: `index.html`, `operations.html`, `b2b.html`, `workspace.html`, `stats.html`, `arcade.html`,
    `docs.html`. Forget this and users keep the old file.
    `grep -ho "speeks.js?v=[0-9a-z]*" *.html | sort | uniq -c` should print one line.
+   **`dev.html` is the exception:** it loads `dev.js` + `dev.css` (its own `?v=`),
+   never `speeks.js` — bump those when they change.
 
 4. **Migration numbers are already duplicated.** Two parallel work streams both
    numbered from the same base, so there are two each of `0004`–`0009` and
@@ -44,7 +46,9 @@ makes a stale map wrong in a new way; it needs regenerating from the banners.
    file was `0180`, `0181`–`0184` existed only on `Main-December-Update-2---Ethan`,
    and the database held a `0185` (`ebay_deletion_notices_retention`) that no
    branch here had at all — the Projects file was written as 0185 and caught
-   only by `list_migrations`.
+   only by `list_migrations`. Again 2026-11-19: the database held `0189` and
+   `0190` that no branch, local or pushed, carried, so the dev tracker's
+   attachments file became `0191`, then the GitHub sync `0192` (the max as of that day).
    **The checkout is not the authority any more — the database is.** Unmerged
    branches apply migrations too: on 2026-10-16 pre-release's highest file was
    `0140` while Ethan's `Main-November-Update-2` had already applied `0141`–`0147`,
@@ -68,6 +72,7 @@ makes a stale map wrong in a new way; it needs regenerating from the banners.
 | `b2b.html` | **B2B lives here** since 2026-10: its own nav tab, full screen. The pane keeps id `#ops-pane-b2b`; `operations.html#b2b` forwards here. |
 | `workspace.html` | Analytics workspace — Monthly Brief, Store KPIs, Variance, Claims, and **Projects** (`#projects`, 2026-11): approval and tracking for work *next to* SPEEKSNET — Claude-built tools, extensions, scripts; nothing starts until the DM approves it. `speeks.js` "24b. MODULE: PROJECTS", the `projects` edge function, migration `0186`. Three Feature Access keys (`nav-projects`, `projects-request`, `projects-approve`) whose defaults live in **both** `FEATURE_CATALOG` and the function's `DEFAULTS`. The DM, CEO and MOCD always see every project — by role (`SEES_ALL_ROLES` in the function), deliberately *not* a Feature Access switch — as does anyone holding `projects-approve`; everyone else is sent just the ones they asked for or are listed on. Filtered in the function, not the browser. Plan for what comes next: `docs/plans/projects-and-dev-tracker.md`. |
 | `stats.html` | Stats/reporting page. |
+| `dev.html` | **The Development tracker** (2026-11): tickets for SPEEKSNET itself, imported from GitHub Issues and replacing them. Only `dev-tracker` holders (Nick, Ethan — a per-person Feature Access grant, off for every role) see its green header button right of Settings, and the page and the `dev-tickets` function gate it too. **Its own app** (2026-11-19, Nick: "PERFECT. Polished, snappy, fluid"): `dev.js` + `dev.css`, dark, full screen, keyboard-driven — **no `speeks.js`, no `styles.css`, no SPEEKSNET header** on this page. Functions `dev-tickets`, `github-webhook` (GitHub sync + branch actions), `idea-submit` (Submit a Ticket); migrations `0188`, `0191`–`0193`. Plan and phase log: `docs/plans/dev-tracker-HANDOFF.md`. |
 | `docs.html` | *Not* developer docs — the in-app Processes & Policies library (CMS-driven). |
 | `arcade.html` | The Listing XP arcade (2026-11-17): no nav bar, reached from the QuickPortal launcher through a portal animation. Front end only on sample numbers (`ARC_SAMPLE`, section LISTING XP ARCADE at the end of `speeks.js`); gated by `widget-arcade`, DM only for now. |
 | `tv.html` | Retired. A redirect stub to `index.html`, kept only for the five wall TVs still bookmarked to it. The shop-floor board is now the Command Center card on the QuickPortal — see `STORE_BOARD_FEATURES`. |
@@ -133,6 +138,16 @@ Projects has the same three (`projects-check.js`, `projects-layout-check.js`,
 plain, once with `-WindowSize 1440,900`: anything driven by a media query reads
 the *window*, not the stage a check builds, so a 1440px stage in headless
 Chrome's ~800px window is measured with phone CSS.
+
+The Development suite (`dev.html`) isn't `speeks.js`, so its checks load its
+own files with **`-Js dev.js -Css dev.css`** (runner options, opt-in):
+`dev-tracker-check.js`, `dev-tracker-layout-check.js` (twice, as above),
+`dev-tracker-page-check.js -Html dev.html`; plus `dev-header-check.js -Html
+b2b.html` for its door in the other pages' header. A check sets
+`window.DEV_NO_BOOT = true` so dev.js doesn't boot (and leave for index.html),
+and swaps the network once with `Dev.stub(fn)`. How GitHub sync moves tickets
+(`github-webhook`, Deno) has its own Node test: `node --experimental-strip-types
+scripts/github-webhook-sim.mjs` — run it, and add a scenario, when you change that.
 
 A `-Html` check that changes `sessionStorage` must put it back before the file
 ends: the page's own init runs after the check script, and a page gate reading a
@@ -207,8 +222,28 @@ you must clean up Chrome, filter on `--headless` in the command line
 - There is **no test suite** and no CI build. `.github/workflows/main.yml` is only
   a branch-policy check: `main` may only be merged into from `pre-release`.
 
+## Branches, merges and tickets — read `docs/DEVELOPMENT-WORKFLOW.md` first
+
+Both developers do most of their branching and merging through Claude, so the
+rules are written for you. The short version:
+
+- **`pre-release` is the next update.** Whatever is on it ships with the next
+  Go live. **Merging into `pre-release` is the decision to ship**, so never
+  merge without the user saying so. Ask, naming the tickets and the version.
+- **Branches come from `pre-release`** and are named `feat/` / `fix/` / `chore/`
+  plus what the work does. A branch can carry several tickets. Create branches
+  through the `speeksnet-dev` connector (`start_branch`) when it's available.
+- **Every change belongs to a ticket.** Put `SN-n` in commit messages and
+  `Closes SN-n` (one per line) in the PR body. Ticket titles become the patch
+  notes word for word.
+- **Never touch `main`.** No push, no PR, no merge, no tags, no GitHub
+  releases, no `APP_VERSION` bump. The suite's Go live button does all of
+  that.
+- **Migrations and edge functions go live when applied or deployed**, not when
+  merged. Ask first, and note it on the ticket.
+
 ## Git flow
 
-`main` ← `pre-release` ← `release/vX.Y.Z`. Version constant `APP_VERSION` at `speeks.js:42`
+`main` ← `pre-release` ← feature branches. Version constant `APP_VERSION` at `speeks.js:42`
 (`0. APP VERSION`) — bump it with the release. Patch notes are a DB-backed
 in-app feature (`patch-notes` function, editor around `speeks.js:31582-31909`).

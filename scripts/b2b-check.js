@@ -2968,9 +2968,33 @@ t('oct 3.2 nothing waiting means no card', function () {
     return _b2bUnlistedSummary([], false) === '' || 'expected empty';
 });
 t('oct 3 the waiting card leaves pricing and listing to their own cards', function () {
-    var src = _srcOf(checkB2BReminders);
+    var src = _srcOf(_b2bWaitingCard);
     return (src.indexOf("d.stage !== 'pricing'") > -1 && src.indexOf("d.stage !== 'listing'") > -1)
         || 'the generic card still repeats pricing/listing deals';
+});
+// Ethan, 2026-11-13: "Here is a notification I can't disable." The DM is on the
+// delegated approval gates, so a deal at Awaiting Approval put B2B Deals Waiting
+// on their feed, and it was the one B2B card with no switch in Settings.
+t('dec waiting card: the DM sees a deal at approval, and can switch the card off', function () {
+    _b2bFeedAnchor();
+    var d = new Date(Date.now() - 7 * 86400000).toISOString();
+    var deals = [{ id: 'w1', ref: 'MARI-002', stage: 'review', pricing_store: 'OVL', stage_changed_at: d }];
+    return _asRole('district manager', 'CORP', function () {
+        _b2bWaitingCard(deals, new Set());
+        var b = document.getElementById('b2bAlertBubble');
+        if (!b || b.style.display === 'none') return 'card not live for the DM with a deal at approval';
+        var s = document.getElementById('b2bAlertBubbleText').dataset.summary || '';
+        if (s.indexOf('MARI-002') === -1) return 'summary does not name the deal: ' + s;
+        _b2bWaitingCard(deals, new Set(['b2b_stage']));
+        if (b.style.display !== 'none') return 'b2b_stage muted, card still live';
+        // The other two switches must not take this card with them.
+        _b2bWaitingCard(deals, new Set(['b2b_pricing_due', 'b2b_unlisted']));
+        return b.style.display !== 'none' || 'muting the pricing/unlisted cards hid the waiting card';
+    });
+});
+t('dec waiting card: checkB2BReminders hands the mutes to the waiting card', function () {
+    var src = _srcOf(checkB2BReminders);
+    return src.indexOf('_b2bWaitingCard(deals, muted)') > -1 || 'checkB2BReminders no longer draws the waiting card with the mutes';
 });
 t('oct 3.4 settings draw the on-site switches only when the server sends them', function () {
     var host = document.getElementById('notifySettingsBody');
