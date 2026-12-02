@@ -70295,6 +70295,20 @@ function _lrPhotos(photos, missing, big) {
 // The guide's own shot names. A finding that carries `shot`/`shots` is read
 // as-is; only an old one without them falls back to its sentence, cut at the
 // dash so "Lock/Home Screen — the first photo the guide asks for" is the shot.
+// ⚠️ NO I FIXED IT WHERE THE SYSTEM DOES THE FIX (Ethan, 2026-12-02: "any new
+// one click fixes, no need to have the I fixed it button for those since the
+// system is fixing it for them"). A photo line is one-click only when every
+// finding is something a button fixes — the order (Fix The Order For Me) or a
+// repeat (Delete The Repeat) — and nothing needs a camera. If the one-click is
+// refused because the photos changed, the refusal itself offers I Fixed It, so
+// a store that fixed it by hand is never stuck.
+function _fqOneClickPhotos(l) {
+    if (!l || l.kind !== 'photos' || l.verdict === 'retake' || _fqMissingList(l).length) return false;
+    const order = !!(l.reorder && Array.isArray(l.reorder.suggested) && l.verdict !== 'pass');
+    const del = !!(l.deletion && Array.isArray(l.deletion.photos) && l.deletion.photos.length);
+    if (!order && !del) return false;
+    return (l.findings || []).every(f => (f.code === 'order' && order) || (f.code === 'repeat' && del));
+}
 function _fqMissingList(l) {
     if (!l || l.kind !== 'photos') return [];
     const out = [];
@@ -70740,7 +70754,9 @@ function _fqFixHtml(c, l, store, ro) {
             // ⚠️ A HAND FIX GOES BACK THROUGH THE CHECK (Ethan, 2026-12-01), like
             // photos do. Offered with or without a ready title — a store may
             // write its own. listing-titles recheck: rules only, free.
-            + `<button type="button" class="lr-btn ${changes || pick ? 'lr-btn-ghost' : 'lr-btn-go'}" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`
+            // Not when a one-click fix is offered (Ethan, 2026-12-02) — the
+            // system makes the change, so there is nothing to recheck by hand.
+            + (changes || pick ? '' : `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`)
             + notWrong('fqDismissTitle'));
     }
     if (l.kind === 'category') {
@@ -70822,7 +70838,7 @@ function _fqDetailHtml(c, store, allClear) {
     // the photos change in Shopify, Fix The Order For Me refuses ("photos
     // changed") and tells the store to press I Fixed It — which a reorder-only
     // card never had, so the one way out was Not Wrong.
-    const handFix = c.lines.some(l => l.kind === 'photos' || (l.kind === 'ethan' && !notes));
+    const handFix = c.lines.some(l => (l.kind === 'photos' && !_fqOneClickPhotos(l)) || (l.kind === 'ethan' && !notes));
     const oneClickOpen = c.lines.filter(l => !_fqSavingHas(c.productId, l.kind)).some(l => ['title', 'label', 'category'].includes(l.kind) || (l.kind === 'details' && !l.recheck && !l.clean) || (l.kind === 'relist' && !l.waiting));
     const busy = _fqBusy.has(c.productId) ? 'disabled' : '';
     const ethanLine = c.lines.find(l => l.kind === 'ethan');
@@ -71036,9 +71052,12 @@ async function _fqRun(pid, work, advance, kind) {
     const changed = !res.ok && res.body && res.body.code === 'photos-changed';
     // Redraw first, so the list is current behind any message.
     await _fqReload();
-    if (changed) await _ltTell('The Photos Were Changed',
-        `The photos were changed in Shopify after they were checked, so this fix no longer fits them${named}. If you have fixed the photos, press I Fixed It — they are checked again within about 15 minutes.`,
-        'warn', 'Listing Fixes');
+    if (changed) {
+        const fixed = await _ltAsk({ kind: 'warn', eyebrow: 'Listing Fixes', title: 'The Photos Were Changed',
+            body: `<p class="lt-ask-say">The photos were changed in Shopify after they were checked, so this fix no longer fits them${_ecEsc(named)}. If you fixed the photos yourself, press I Fixed It — they are checked again within about 15 minutes.</p>`,
+            go: 'I Fixed It — Recheck It', cancel: 'Not Yet' });
+        if (fixed && _fqData && _fqData.store) return _fqRun(pid, () => _lrPost({ action: 'mark-fixed', store: _fqData.store, productId: pid }), true);
+    }
     else if (!res.ok) await _ltTell('That Was Not Saved', `${title || 'This listing'}: ${(res.body && (res.body.detail || res.body.error)) || 'The request failed.'}`, null, 'Listing Fixes');
     if (_lrMaySpot()) _spLoad().then(ecRender);
     return res.ok;
@@ -72142,10 +72161,10 @@ function _mfHtml() {
                 new Set(_fqMissingList(pl).map(x => x.toLowerCase())))}` : ''}
             <div class="lr-fixes">${_fqFixHtml(c, pl, _mfData.store, 'mine')}</div>
             <div class="lr-done">
-              <button type="button" class="lr-btn lr-btn-main" ${busy} onclick="mfMarkFixed('${_ecEsc(c.productId)}')">I Fixed It — Recheck It</button>
+              ${_fqOneClickPhotos(pl) ? '' : `<button type="button" class="lr-btn lr-btn-main" ${busy} onclick="mfMarkFixed('${_ecEsc(c.productId)}')">I Fixed It — Recheck It</button>`}
               <button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${busy} onclick="mfMarkSold('${_ecEsc(c.productId)}')">It Sold</button>
               <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="mfNotWrong('${_ecEsc(c.productId)}')">Not Wrong…</button>
-              <span class="lr-hint">Fix the photos in Shopify first. I Fixed It moves it to Being Rechecked — the photos are checked again within about 15 minutes of your last change.</span></div>
+              <span class="lr-hint">${_fqOneClickPhotos(pl) ? 'Fix The Order For Me does it for you — nothing to change in Shopify.' : 'Fix the photos in Shopify first. I Fixed It moves it to Being Rechecked — the photos are checked again within about 15 minutes of your last change.'}</span></div>
           </div>`
         : `<div class="lr-detail-in">
             ${window._speeksTestSession ? _LR_TEST_NOTE : ''}
@@ -72379,9 +72398,11 @@ async function mfApproveOrder(pid) {
     if (!res.ok) {
         ecRender();
         const changed = res.body && res.body.code === 'photos-changed';
-        await _ltAsk({ kind: 'warn', eyebrow: 'My Listing Corrections', title: 'Order Not Saved',
-            body: `<p class="lt-ask-say">${changed ? 'The photos changed after they were checked, so this order no longer fits. If you fixed it yourself, press I Fixed It — Recheck It.'
-                : _ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`, go: 'OK', cancel: null });
+        const fixed = await _ltAsk({ kind: 'warn', eyebrow: 'My Listing Corrections', title: 'Order Not Saved',
+            body: `<p class="lt-ask-say">${changed ? 'The photos changed after they were checked, so this order no longer fits. If you fixed it yourself, press I Fixed It — the photos are checked again.'
+                : _ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`,
+            go: changed ? 'I Fixed It — Recheck It' : 'OK', cancel: changed ? 'Not Yet' : null });
+        if (changed && fixed) await _mfRun(pid, { action: 'mark-fixed' });
         return;
     }
     _mfSel = null;

@@ -158,14 +158,24 @@ t('I Fixed It is held back while a title or category fix is open', function () {
     return h.indexOf('Answer the title, details and category boxes first') >= 0 || 'no reason given';
 });
 
-// Changed 2026-12-01: a pure reorder offers I Fixed It too (MPL B560 MO03-INV16).
-// Fix The Order For Me stays the first answer, but once the photos change it
-// refuses and its own message sends the store to I Fixed It.
-t('a pure reorder offers Fix The Order and, beside it, I Fixed It', function () {
+// Changed 2026-12-02 (Ethan): a one-click fix has no I Fixed It — the system
+// does the fix. If the photos changed, the refusal itself offers I Fixed It.
+t('a pure reorder offers Fix The Order and no I Fixed It', function () {
     fqAs('Manager');
     fqSetup([fqCard(1, 300, [{ kind: 'photos', verdict: 'reorder', findings: [], reorder: { suggested: [2, 1] } }])]);
     var h = _fqHtml(false);
-    return (h.indexOf('fqApproveOrder(') >= 0 && h.indexOf('fqMarkFixed(') >= 0) || 'not both offered on a reorder';
+    if (h.indexOf('fqApproveOrder(') < 0) return 'no Fix The Order';
+    return h.indexOf('fqMarkFixed(') < 0 || 'I Fixed It still shown on a one-click reorder';
+});
+t('a reorder with a hand fix still gets I Fixed It', function () {
+    var l = { kind: 'photos', verdict: 'reorder', findings: [{ code: 'lead', text: 'Lead photo is dark' }], reorder: { suggested: [2, 1] } };
+    return !_fqOneClickPhotos(l) || 'a lead-photo finding is not one-click';
+});
+t('a ready title or both spec answers drop Recheck It', function () {
+    var ready = _fqFixHtml({ productId: 'p5', photos: [] }, { kind: 'title', severity: 2, current: 'A', suggested: 'B', findings: [] }, 'MPL');
+    if (ready.indexOf('fqRecheckTitle(') >= 0) return 'Recheck It beside a ready title';
+    var hand = _fqFixHtml({ productId: 'p6', photos: [] }, { kind: 'title', severity: 2, current: 'A', suggested: null, findings: [] }, 'MPL');
+    return hand.indexOf('fqRecheckTitle(') >= 0 || 'hand-fix title lost Recheck It';
 });
 
 t('a listing Ethan sent back is marked in the list and says why on top', function () {
@@ -677,9 +687,9 @@ t("a photo fix shows in My Listing Corrections with only the lister's own button
     // 2026-12-02 (Ethan): the lister gets Fix The Order For Me on their own listing — the lister's own action, never the store's.
     if (h.indexOf("mfApproveOrder('gid://shopify/Product/9')") < 0) return 'no Fix The Order For Me for the lister';
     if (h.indexOf('fqApproveOrder(') >= 0 || h.indexOf('fqDismissPhotos') >= 0) return 'store buttons shown to the lister';
-    // 2026-11-27: the lister marks it fixed (→ Being Rechecked) or sold —
-    // or says Not Wrong with a note, through their own action (mine-dismiss).
-    if (h.indexOf("mfMarkFixed('gid://shopify/Product/9')") < 0) return 'no I Fixed It for the lister';
+    // 2026-12-02: a reorder-only card has no I Fixed It (the button fixes it);
+    // the lister can still say sold, or Not Wrong with a note (mine-dismiss).
+    if (h.indexOf("mfMarkFixed('gid://shopify/Product/9')") >= 0) return 'I Fixed It on a one-click reorder';
     if (h.indexOf("mfNotWrong('gid://shopify/Product/9')") < 0) return 'no Not Wrong for the lister';
     return h.indexOf("mfMarkSold('gid://shopify/Product/9')") >= 0 || 'no It Sold for the lister';
 });
@@ -961,15 +971,15 @@ t('Listing Health Notes: a title note offers Needs New Photos to the DM', functi
         return h.indexOf('lhToolRetake(this)') >= 0 || 'no Needs New Photos button';
     } finally { window._jumpFeatureVisible = was; _lhToolFb = null; }
 });
-// A photo-ORDER card gets I Fixed It too (2026-12-01, MPL B560 MO03-INV16): once
-// the photos change, Fix The Order For Me refuses and points at I Fixed It.
-t('a photo-order card offers I Fixed It as well as Fix The Order For Me', function () {
+// Was "I Fixed It too" (2026-12-01); since 2026-12-02 the way out after a
+// "photos changed" refusal is in the refusal itself, so the card has none.
+t('a photo-order card offers Fix The Order For Me without I Fixed It', function () {
     fqAs('Manager');
     var l = { kind: 'photos', verdict: 'reorder', findings: [], reorder: { suggested: [2, 1], current: [1, 2] }, deletion: null };
     var c = fqCard(21, 90, [l]); fqSetup([c]); _fqSel = c.productId;
     var h = _fqDetailHtml(c, 'WSP');
     if (h.indexOf("fqApproveOrder('WSP'") < 0) return 'lost Fix The Order For Me';
-    return h.indexOf("fqMarkFixed('WSP'") >= 0 || 'no I Fixed It on an order card';
+    return h.indexOf("fqMarkFixed('WSP'") < 0 || 'I Fixed It on a one-click order card';
 });
 // NOTHING SHOWS ABOVE THE TABS WHEN SCROLLED (2026-12-01): the strip sticks to
 // the very top of the box, covering its 20px padding, not 20px below it.
