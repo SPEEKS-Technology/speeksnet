@@ -46,7 +46,7 @@
 // 3.15.0 (2026-12-01): the Development suite (dev.html — the pipeline board,
 // Submit a Ticket intake, GitHub sync, the Claude connector). Public patch note
 // kept to one line (Nick: "nothing big needed to display for public").
-const APP_VERSION = '3.15.0';
+const APP_VERSION = '3.16.0';
 
 // Every .version-tag on the page, not the first: a page is free to grow a second
 // without needing to touch this, and one did — the shop-floor board had one in
