@@ -79,6 +79,10 @@ notes are written automatically from the titles of the tickets that merged.
 - With the connector, merge through `merge_branch`: call it first without
   `confirm` (a preview — what ships, blockers, warnings), show that, ask, and only
   after an explicit yes call it again with the exact confirm phrase it returned.
+- **In the suite**, a person can do the same thing without Claude: **Merge…** on
+  the branch's column, or **Merge into pre-release…** in its menu. It runs the same
+  preview first, then merges when they press **Merge and ship**. That's the
+  person's own decision. Claude never presses it.
 - Before merging, check:
   - the branch is up to date with `pre-release`
   - the PR's checks pass (the suite shows migration / cache-buster /
@@ -187,6 +191,7 @@ you, so keep it in your own account, not an org-wide one.
 | The `speeksnet-dev` connector | ✅ `dev-mcp` + `.mcp.json` |
 | Starting a branch from the suite / connector | ✅ (Contents write accepted 2026-11-25) |
 | Every merge into pre-release in the patch notes, ticket or not | ✅ (`dev_prerelease_prs`) |
+| Merge into pre-release from the suite (preview, then Merge and ship) | ✅ SN-1005 — on speeksnet.com once it ships |
 | Go live (version, merge to main, tag, notes) | ❌ still done by hand — §6b step 5 |
 
 Where the connector isn't set up, follow rules 1–6 by hand: name the tickets

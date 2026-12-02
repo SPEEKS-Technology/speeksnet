@@ -316,6 +316,35 @@ kbd {
 .dv-confirm p { margin: 0; color: var(--text-2); line-height: 1.5; }
 .dv-confirm .dv-modal-body { padding: 18px 18px 14px; }
 
+/* Merge into pre-release (SN-1005): the preview, then the merge. Merging ships,
+   so the lead says it before anything else. The body scrolls on its own so a
+   long list of warnings never pushes the buttons off a short screen. */
+.dv-merge { width: min(560px, calc(100vw - 32px)); }
+.dv-merge .dv-modal-body { padding: 12px 18px 14px; max-height: min(56vh, 520px); overflow-y: auto; overflow-x: hidden; }
+.dv-merge h2 { overflow-wrap: anywhere; }
+.dv-merge h2 .dv-mono { font-size: 13.5px; }
+.dv-merge-arrow { color: var(--text-3); font-weight: 400; }
+.dv-merge-lead { margin: 0 0 10px !important; }
+.dv-merge-lead b:first-child { color: var(--warn); }
+.dv-merge-ships { list-style: none; margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--bg-raise); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.dv-merge-ships li { color: var(--text); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; padding-left: 14px; position: relative; }
+.dv-merge-ships li::before { content: ''; position: absolute; left: 2px; top: .6em; width: 5px; height: 5px; border-radius: 50%; background: var(--teal); }
+.dv-merge-ships li.none { color: var(--text-2); }
+.dv-merge-ships li.none::before { background: var(--warn); }
+.dv-merge-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+.dv-merge-meta a, .dv-merge-meta > span:first-child { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); min-width: 0; }
+.dv-merge-meta a:hover { color: var(--text); }
+.dv-merge-meta svg { width: 13px; height: 13px; flex: none; }
+.dv-merge-checks { margin: 8px 0 0; }
+.dv-merge-wait { color: var(--text-3); font-size: 12.5px; padding: 6px 0 2px; animation: dv-wait 1.2s ease-in-out infinite; }
+@keyframes dv-wait { 50% { opacity: .45; } }
+.dv-merge-stop { margin: 10px 0 0 !important; color: #ff8b82 !important; font-weight: 600; font-size: 12.5px; }
+.dv-merge-tip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dv-lane-merge { margin-left: auto; flex: none; }
+.dv-lane-merge svg { width: 13px; height: 13px; }
+@media (max-width: 560px) { .dv-merge-tip { display: none; } }
+@media (prefers-reduced-motion: reduce) { .dv-merge-wait { animation: none; } }
+
 .dv-keys { width: min(520px, calc(100vw - 32px)); }
 .dv-keys .dv-modal-body { padding: 14px 18px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 22px; }
 .dv-key { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-2); font-size: 12.5px; padding: 3px 0; }

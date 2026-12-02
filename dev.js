@@ -28,7 +28,8 @@
 
    The rules all live on the server: dev-tickets (to_branch, branch_done,
    set_next, comments, fields — every name from the PIN) and github-webhook
-   (sync, start_branch, delete_branch). Access is the dev-tracker Feature
+   (sync, start_branch, delete_branch, merge_branch — Merge into pre-release,
+   SN-1005, the connector's two steps behind a button). Access is the dev-tracker Feature
    Access switch, enforced by both; a 403 here shows the gate, not the app.
 
    Plain script in an IIFE. The only global is window.Dev, for the checks
@@ -509,7 +510,9 @@ function laneHtml(b) {
         <div class="dv-lane-b dv-drop" data-zone="branch" data-branch="${esc(b.name)}" data-scroll="lane:${esc(b.name)}">
             ${vis.map((t) => cardHtml(t, true)).join('') || `<div class="dv-emptybox">${S.query.trim() && ts.length ? 'No matches' : 'Drag tickets here from the Backlog'}</div>`}
         </div>
-        <div class="dv-lane-f"><span>${ts.length ? plural(ts.length, 'ticket') : 'No tickets yet'}</span>${b.pr_number && state === 'open' ? '<span class="dv-lane-hint">Merging the PR ships these</span>' : ''}</div>
+        <div class="dv-lane-f"><span>${ts.length ? plural(ts.length, 'ticket') : 'No tickets yet'}</span>${canMerge(b)
+            ? `<button class="dv-btn dv-btn-sm dv-lane-merge" data-bmerge="${esc(b.name)}" title="Merge into pre-release — ships ${ts.length ? 'these' : 'it'} in the next update">${ICON.merge}Merge…</button>`
+            : b.pr_number && state === 'open' ? '<span class="dv-lane-hint">Merging the PR ships these</span>' : ''}</div>
     </div>`;
 }
 function renderLanes() {
@@ -1440,6 +1443,103 @@ async function deleteBranch(name) {
         toast(`Deleted ${name}`);
     } catch (e) { toast(e.message, { bad: true }); }
 }
+// ---- Merge into pre-release (SN-1005, Nick 2026-12-01: "I should have a
+// button to do that if i want") ---------------------------------------------
+// The same two steps as the connector's merge_branch, through the SAME server
+// code (github-webhook mergeBranchAction — PIN, dev-tracker holders, logged as
+// a write naming who). There is no second merge path, here or there:
+//   1. {action:'merge_branch', branch}           a PREVIEW, changes nothing:
+//      the PR (or "one will be opened"), the tickets that ship, ahead/behind,
+//      the checks worked out fresh from the code, blockers and warnings.
+//   2. {…, confirm: preview.confirm}             merges — only with the exact
+//      phrase the preview returned ("merge <branch> into pre-release").
+// MERGING IS SHIPPING: everything on the branch goes out in the next update,
+// so the dialog says so in its first line and on its button, opens on CANCEL
+// (as the delete dialog does since cycle 6), Enter presses only the focused
+// button, and any blocker disables the merge. The server refuses blockers
+// again on step 2 — the disabled button is a courtesy, not the gate.
+// Never main: the server won't take main or pre-release as the branch.
+const canMerge = (b) => !!b && canWrite() && !b.pending && !b.unknown && b.kind !== 'base' && !prMerged(b) && Number(b.ahead) > 0;
+function mergeBranch(name) {
+    if (!canWrite()) { toast('Test accounts can only read.', { bad: true }); return; }
+    const next = pipe().next;
+    const ver = next && next.version ? next.version : 'the next update';
+    const m = openModal(`<div class="dv-modal-top">${ICON.merge}Merge into pre-release<button class="dv-icon-btn" data-act="modal-close" title="Close (Esc)">${ICON.x}</button></div>
+        <div class="dv-modal-body dv-merge-body" id="dvMergeBody"></div>
+        <div class="dv-modal-foot"><span class="dv-merge-tip">GitHub checks it first; nothing merges until you press Merge</span>
+            <button class="dv-btn dv-btn-ghost" data-no>Cancel</button>
+            <button class="dv-btn dv-btn-primary" data-yes disabled>${ICON.merge}Merge and ship</button></div>`, 'dv-confirm dv-merge');
+    const yes = $('[data-yes]', m), no = $('[data-no]', m), body = $('#dvMergeBody', m);
+    const live = () => modal === m;
+    let preview = null, busy = false;
+    no.addEventListener('click', () => closeModal());
+    // Enter presses the focused button and nothing else; Esc is Cancel.
+    m.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.stopPropagation(); closeModal(); }
+        if (e.key === 'Enter' && !(e.target.closest && e.target.closest('button'))) e.preventDefault();
+    });
+    const lines = (list, cls, mark) => list.map((x) => `<li class="dv-check ${cls}"><b>${mark}</b><span>${esc(x)}</span></li>`).join('');
+    // p: the preview (null while it's being worked out); err: a refusal to show.
+    const draw = (p, err) => {
+        const ships = p ? (p.ships || []) : [];
+        const pr = p && p.pr && typeof p.pr === 'object'
+            ? `<a href="${esc(p.pr.url || `${REPO_URL}/pull/${p.pr.number}`)}" target="_blank" rel="noopener">${ICON.pr}PR #${esc(String(p.pr.number))}</a>`
+            : `<span>${ICON.pr}No PR yet — one is opened into pre-release, a “Closes SN-n” line per ticket</span>`;
+        const blockers = p ? (p.blockers || []) : [];
+        const warnings = p ? (p.warnings || []) : [];
+        body.innerHTML = `
+            <h2><span class="dv-mono">${esc(name)}</span> <span class="dv-merge-arrow">→</span> <span class="dv-mono">pre-release</span></h2>
+            <p class="dv-merge-lead"><b>Merging ships it.</b> Everything on this branch goes out in <b>${esc(ver)}</b>${ships.length ? ':' : '.'}</p>
+            ${p ? `<ul class="dv-merge-ships">${ships.map((s) => `<li>${esc(s)}</li>`).join('') || '<li class="none">No tickets on it — it ships without a patch note until one is written.</li>'}</ul>
+            <div class="dv-merge-meta">${pr}<span>+${Number(p.ahead) || 0} commit${Number(p.ahead) === 1 ? '' : 's'}</span>${Number(p.behind) ? `<span class="dv-behind">${Number(p.behind)} behind</span>` : ''}</div>` : ''}
+            ${!p && !err ? '<div class="dv-merge-wait">Checking the branch with GitHub…</div>' : ''}
+            ${err || blockers.length || warnings.length
+                ? `<ul class="dv-checks dv-merge-checks">${err ? lines([err], 'error', '×') : ''}${lines(blockers, 'error', '×')}${lines(warnings, 'warn', '!')}</ul>`
+                : p ? `<ul class="dv-checks dv-merge-checks">${lines(['No conflicts and no failed checks.'], 'ok', '✓')}</ul>` : ''}
+            ${blockers.length ? '<p class="dv-merge-stop">It can\'t be merged until the blockers are fixed.</p>' : ''}`;
+        const can = !!p && !err && !blockers.length && !!p.confirm;
+        yes.disabled = !can;
+        yes.innerHTML = `${ICON.merge}${can ? `Merge and ship in ${esc(ver)}` : 'Merge and ship'}`;
+    };
+    draw(null);
+    no.focus();
+    (async () => {
+        try {
+            const p = await ghPost({ action: 'merge_branch', branch: name });
+            if (!live()) return;
+            preview = p;
+            draw(p);
+        } catch (e) {
+            if (live()) draw(null, e.message);
+        }
+        // Drawing never moves the focus: it stays on Cancel, so a reflex Enter is a no.
+        if (live() && !m.contains(document.activeElement)) no.focus();
+    })();
+    yes.addEventListener('click', async () => {
+        // A second click while it merges, or no clean preview to merge on (a
+        // blocker, a refusal): nothing is sent — the server would refuse anyway.
+        if (busy || yes.disabled || !preview || !preview.confirm || (preview.blockers || []).length) return;
+        busy = true; yes.disabled = true; no.disabled = true; yes.textContent = 'Merging…';
+        const ids = laneTickets(name).map((t) => Number(t.id));
+        try {
+            const r = await ghPost({ action: 'merge_branch', branch: name, confirm: preview.confirm });
+            if (live()) closeModal();
+            ids.forEach((id) => S.landed.add(id));
+            toast(`Merged ${name} — ${ids.length ? `${ids.map((id) => `SN-${id}`).join(', ')} ship${ids.length === 1 ? 's' : ''} in ${ver}` : `it ships in ${ver}`}`,
+                r && r.url ? { action: { label: `PR #${r.pr}`, fn: () => window.open(r.url, '_blank', 'noopener') } } : undefined);
+            await load(true);
+        } catch (e) {
+            busy = false; no.disabled = false;
+            if (!live()) { toast(`Not merged — ${e.message}`, { bad: true }); return; }
+            // Not merged (the branch moved since the preview, GitHub said no …):
+            // said in the dialog, and the merge stays off — close and look again.
+            draw(preview, `Not merged — ${e.message}`);
+            no.focus();
+        }
+    });
+    return m;
+}
+
 // A branch name in a GitHub URL: each segment encoded, the slashes kept
 // (2026-12-01 audit — a CLI-pushed name with # ? or % broke the link).
 const urlPath = (name) => String(name || '').split('/').map(encodeURIComponent).join('/');
@@ -1454,6 +1554,7 @@ function branchMenu(name, anchor) {
         ${b.pr_number ? `<a class="dv-opt" href="${esc(b.pr_url || `${REPO_URL}/pull/${b.pr_number}`)}" target="_blank" rel="noopener">${ICON.pr}<span>Open PR #${b.pr_number}</span></a>`
             : !b.unknown ? `<a class="dv-opt" href="${esc(`${REPO_URL}/compare/pre-release...${urlPath(name)}?expand=1`)}" target="_blank" rel="noopener">${ICON.pr}<span>Open a PR into pre-release</span></a>` : ''}
         <button class="dv-opt" data-copy="git fetch origin &amp;&amp; git switch ${esc(name)}">${ICON.copy}<span>Copy the checkout command</span></button>
+        ${canMerge(b) ? `<hr><button class="dv-opt" data-bmerge="${esc(name)}">${ICON.merge}<span>Merge into pre-release…</span></button>` : ''}
         ${w && b.merged && !laneTickets(name).length ? `<hr><button class="dv-opt danger" data-bdelete="${esc(name)}">${ICON.trash}<span>Delete branch…</span></button>` : ''}`);
 }
 function tidyMenu(anchor) {
@@ -1748,7 +1849,7 @@ function openFromHash() {
 }
 
 // ---- events (one delegated handler) -------------------------------------
-const ACTIONABLE = '[data-act],[data-id],[data-open],[data-chk],[data-more],[data-bmore],[data-size],[data-pick],[data-npick],[data-copy],[data-bdelete],[data-reword],[data-note-pr]';
+const ACTIONABLE = '[data-act],[data-id],[data-open],[data-chk],[data-more],[data-bmore],[data-size],[data-pick],[data-npick],[data-copy],[data-bdelete],[data-bmerge],[data-reword],[data-note-pr]';
 function onClick(e) {
     if (!e.target || !e.target.closest) return;
     const el = e.target.closest(ACTIONABLE);
@@ -1772,6 +1873,7 @@ function onClick(e) {
     if (d.id && el.classList.contains('dv-card')) return open(Number(d.id));
     if (d.copy) { closePop(); return copy(d.copy.replace(/&amp;/g, '&'), 'Command copied'); }
     if (d.bdelete) { closePop(); return deleteBranch(d.bdelete); }
+    if (d.bmerge) { e.stopPropagation(); closePop(); return mergeBranch(d.bmerge); }
     if (d.pick && t) return pickFor(t, d.pick, el);
     if (d.npick) return draftPick(d.npick, el);
     switch (d.act) {
@@ -1993,7 +2095,7 @@ window.Dev = {
     S, idx, setData, renderAll, renderShell, renderBoard, renderPanel, open, closePanel,
     lanes, backlogTickets, laneTickets, preTickets, tidyBranches, stageOf, matchesQuery, personFor,
     moveTicket, toggleDone, setSize, saveNextTitle, moveMenu, branchMenu, newBranch, connector, meMenu, openHistory, toggleRelease, releaseText,
-    untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout, deleteTicket, canDelete, openInClaude, claudePromptForTicket, claudePromptForBranch, claudeLink, claudeSettings, claudePrefs,
+    untrackedMerges, notesText, reword, toggleBacklog, applyLayout, resetWidth, layout, deleteTicket, canDelete, mergeBranch, canMerge, openInClaude, claudePromptForTicket, claudePromptForBranch, claudeLink, claudeSettings, claudePrefs,
     stIcon, slugify, eventText, onClick, onKey, onInput, onDrop, picker, menu, closePop,
     newTicket, closeModal, toast, optimistic, setStatus, pickFor, openFromHash, syncHash, load, listen,
     stub: (fn) => { stub = fn; },
