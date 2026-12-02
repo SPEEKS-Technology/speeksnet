@@ -70730,7 +70730,7 @@ function _fqFixHtml(c, l, store, ro) {
         const head = l.severity === 3 ? 'The Title Is Wrong' : l.severity === 2 ? 'The Title Is Hard To Find' : 'The Title Could Be Better';
         return box(`<span class="lr-chip lr-c-ti">${l.kind === 'label' ? 'Label' : 'Title'}</span>`, head,
             `<ul class="lt-why lr-why">${_ltWhy(l.findings)}</ul>`
-            + (pick ? `<p class="lr-say">The title says <b>${_ecEsc(pick.titleSays)}</b>, the spec table’s <b>${_ecEsc(pick.field)}</b> says <b>${_ecEsc(pick.specSays)}</b>. Check the item and pick the one that is right — we change the other.</p>` : '')
+            + (pick ? _fqSpecPickHtml(l, pick, st, id) : '')
             + (changes ? `<div class="lr-diff"><span class="lr-old">${_ecEsc(l.current || '')}</span><span class="lr-new">${_ecEsc(l.suggested)}</span></div>`
                        : pick ? '' : '<p class="lr-say">No ready title for this one — fix it in Shopify, then press <b>I Fixed It — Recheck It</b>. The title check reads the new title and takes it off the list if it passes.</p>'),
             (changes ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveTitle('${st}','${id}')">Use This Title</button>` : '')
@@ -71156,6 +71156,24 @@ async function fqSpecSide(store, pid, side) {
         : _ltPost({ action: 'approve', store, productId: pid, title: pick.titleIfSpec }), false, l.kind);
 }
 window.fqSpecSide = fqSpecSide;
+// ⚠️ SHOW WHERE EACH ONE IS (Ethan, 2026-12-02: "make the full listing visible on
+// those or else people may not know what spec table is"). The two places that
+// disagree, side by side with the number marked, and a button that opens the
+// full listing scrolled to that spec-table row with the row lit up.
+function _fqMarkNum(text, num) {
+    const n = String(num || '').match(/[\d.]+/);
+    const t = _ecEsc(text || '');
+    if (!n) return t;
+    return t.replace(new RegExp(`(?<![\\d.])${n[0].replace(/\./g, '\\.')}(\\s?[A-Za-z"]*)`, 'i'), m => `<mark class="lr-sp-mark">${m}</mark>`);
+}
+function _fqSpecPickHtml(l, pick, st, id) {
+    return `<p class="lr-say">The title and the spec table disagree. The <b>spec table</b> is the table of details in the listing’s description (Brand, Model, Storage…). Check the item, then pick the one that is right — we change the other.</p>
+      <div class="lr-sp">
+        <div class="lr-sp-row"><span class="lr-sp-k">Title</span><span class="lr-sp-v">${_fqMarkNum(l.current, pick.titleSays)}</span></div>
+        <div class="lr-sp-row"><span class="lr-sp-k">Spec Table · ${_ecEsc(pick.field)}</span><span class="lr-sp-v">${_fqMarkNum(pick.specSays, pick.specSays)}</span></div>
+        <button type="button" class="lr-sp-go" onclick="openListingView('${st}','${id}', ${_ecEsc(JSON.stringify(pick.field))})">See It In The Full Listing ›</button>
+      </div>`;
+}
 // Recheck Now, from Being Rechecked: a title changed in Shopify, checked on the
 // spot instead of on the title check's next pass.
 async function fqRecheckWaiting(store, pid) {
@@ -71919,7 +71937,7 @@ function _lvEl() {
     document.body.appendChild(el);
     return el;
 }
-async function openListingView(store, pid) {
+async function openListingView(store, pid, focusField) {
     _lvEl();
     closeAllModals();
     toggleModal('listingViewModal');
@@ -71934,6 +71952,18 @@ async function openListingView(store, pid) {
     set('listingViewTitle', d.title || 'Untitled Listing');
     set('listingViewSub', [d.sku, d.lister, d.createdAt ? 'Listed ' + _fqDay(d.createdAt) : '', _fqMoney(d.price)].filter(Boolean).join(' · '));
     if (body) body.innerHTML = _lrListingHtml(d, null);
+    if (focusField && body) _lvFocusRow(body, focusField);
+}
+// Light up one spec-table row (its first cell names the field) and scroll to it.
+function _lvFocusRow(body, field) {
+    const want = String(field).trim().toLowerCase();
+    const row = [...body.querySelectorAll('tr')].find(tr => {
+        const c = tr.querySelector('td, th');
+        return c && c.textContent.trim().replace(/[?:\s]+$/, '').toLowerCase() === want;
+    });
+    if (!row) return;
+    row.classList.add('lr-lv-hit');
+    setTimeout(() => row.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
 }
 window.openListingView = openListingView;
 

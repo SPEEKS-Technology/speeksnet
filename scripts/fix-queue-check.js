@@ -1035,6 +1035,18 @@ t('title vs spec table offers both answers', function () {
     if (h.indexOf("fqSpecSide('MPL','p8','title')") < 0 || h.indexOf("fqSpecSide('MPL','p8','spec')") < 0) return 'missing a side button';
     return h.indexOf('No ready title') < 0 || 'still says fix it in Shopify';
 });
+t('title vs spec table shows both places and the jump to the listing', function () {
+    var l = { kind: 'title', severity: 3, current: 'PC 8GB RAM 256GB SSD', suggested: null,
+        findings: [{ code: 'spec-conflict', says: 'x', pick: { field: 'Storage 1', specSays: '512 GB', specIfTitle: '256 GB', titleSays: '256GB', titleIfSpec: 'PC 8GB RAM 512GB SSD' } }] };
+    var h = _fqFixHtml({ productId: 'p8', photos: [] }, l, 'MPL');
+    if (h.indexOf('<mark class="lr-sp-mark">256GB</mark>') < 0) return 'title number not marked';
+    if (h.indexOf('<mark class="lr-sp-mark">512 GB</mark>') < 0) return 'spec value not marked';
+    if (h.indexOf("openListingView('MPL','p8', &quot;Storage 1&quot;)") < 0) return 'no jump to the spec row';
+    var box = document.createElement('div');
+    box.innerHTML = '<table><tr><td>Storage 1:</td><td>512 GB</td></tr><tr><td>RAM Size</td><td>8 GB</td></tr></table>';
+    _lvFocusRow(box, 'Storage 1');
+    return box.querySelector('tr').classList.contains('lr-lv-hit') || 'row not lit';
+});
 t('No Category Picked starts on the best guess', function () {
     _fqShelf.delete('p7');
     _fqData = Object.assign({}, _fqData || {}, { shelves: [{ handle: 'drones', title: 'Drones' }, { handle: 'cameras', title: 'Cameras' }] });
