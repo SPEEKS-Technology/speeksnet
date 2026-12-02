@@ -13,7 +13,7 @@
        styles.css (loaded next) restores their display:flex + off-canvas positioning. */
     .goals-side-panel, .checklist-side-panel { display: none; }
   </style>
-  <link rel="stylesheet" href="styles.css?v=20261130e">
+  <link rel="stylesheet" href="styles.css?v=20261201a">
   <style>
     /* Cache-proof guarantees for the order-tool modals (Box Order / Recycle
        Inventory). These also live in styles.css, but are duplicated inline here
@@ -35,7 +35,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.0.0"></script>
-  <script src="speeks.js?v=20261130g" defer></script>
+  <script src="speeks.js?v=20261201b" defer></script>
 </head>
 
 <body class="preload">
@@ -2218,6 +2218,24 @@
         <span class="ns-save-note" id="notifySaveNote"></span>
         <button id="notifySaveBtn" class="btn-primary" onclick="saveNotifySettings()">Save Changes</button>
     </div>
+</div>
+
+<!-- MAIL ALERTS LIST (2026-11-26): where a work-email phone alert lands
+     (index.html?mail=1). Wears the Settings sheet's classes so it sizes the same
+     — full height on a phone. Filled by openMailAlerts() in speeks.js. -->
+<div class="modal-menu settings-menu mla-menu" id="mailAlertsModal">
+    <div class="modal-header tool-head">
+      <div class="tool-head-main">
+        <span class="tool-head-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg></span>
+        <div class="tool-head-titles">
+          <span class="tool-head-eyebrow">Phone Alerts</span>
+          <span class="tool-head-title">Work Email</span>
+          <span class="tool-head-sub">Last 7 days, sorted by what each email needs from you.</span>
+        </div>
+      </div>
+      <button class="modal-close-btn" onclick="closeAllModals()" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="manage-content" id="mailAlertsBody"><div class="ns-loading">Loading…</div></div>
 </div>
 
 </body>

@@ -13,6 +13,8 @@
 //     POST {action:"apply", store, productIds:[...]}
 //     POST {action:"skip",  store, productId, reason}
 //     POST {action:"unskip", store, productId}
+//     GET  ?view=feedback&days=30      Not Wrong notes (skips with a reason) for Listing Health Notes (0221)
+//     POST {action:"triaged", keys:[{store,productId}]}   those notes have been read
 //
 //   THE SWEEP, ?secret= :
 //     ?store=OVL                       DRY RUN: what would move, and by which rule
@@ -443,9 +445,74 @@ async function applyProducts(store: string, todo: Proposal[], who: string) {
 
 // --- the panel --------------------------------------------------------------
 
+// --- the notes, for Listing Health Notes (0221, Ethan 2026-12-01) ---------------
+// Every Not Wrong on a category — a skip WITH a reason — not yet cleared, across
+// the reader's stores, grouped by what the check had said. Same shape as the
+// other three note sources (titles, photos, details), so the notes tool draws it
+// the same way, and the ask is written for Claude here, next to the data.
+async function feedbackView(scope: Scope, days: number) {
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const all = await rows(`collection_skips?store_code=in.(${scope.stores.join(",")})&reason=not.is.null`
+    + `&created_at=gte.${since}&triaged_at=is.null&select=store_code,product_id,reason,skipped_by,created_at,said`
+    + `&order=created_at.desc&limit=300`);
+  const open = all.filter((r: any) => String(r.reason || "").trim());
+  const titles = open.length ? await shelfTitles() : {};
+  const cat = new Map<string, any>();
+  for (const st of [...new Set(open.map((r: any) => r.store_code))]) {
+    const ids = open.filter((r: any) => r.store_code === st).slice(0, 150).map((r: any) => `"${r.product_id}"`).join(",");
+    for (const c of await rows(`ebay_catalog?store_code=eq.${st}&product_id=in.(${ids})&select=product_id,sku,title,collections`)) {
+      if (!cat.has(`${st}|${c.product_id}`)) cat.set(`${st}|${c.product_id}`, c);
+    }
+  }
+  const items = open.map((r: any) => {
+    const c = cat.get(`${r.store_code}|${r.product_id}`) || {};
+    return { store: r.store_code, productId: r.product_id, sku: c.sku || null, title: c.title || null,
+      note: String(r.reason).trim(), by: r.skipped_by, at: r.created_at, said: r.said || null,
+      in: (c.collections || []).filter((h: string) => h !== "newly-listed-devices").map((h: string) => titles[h] || h) };
+  });
+  const groupOf = (it: any) => !it.said ? "Older skip — what the check said was not kept"
+    : it.said.startsWith("Misfiled") ? "Said it is on the wrong shelf" : it.said.startsWith("In Other, and no") ? "Said it is in Other with no rule" : "Said to file it out of Other";
+  const g: Record<string, any[]> = {};
+  for (const it of items) (g[groupOf(it)] ||= []).push(it);
+  const groups = Object.entries(g).map(([label, rows]) => ({ label, n: rows.length, rows }));
+  const ask = !items.length ? "" : [
+    "SPEEKS Categories — rule feedback (Not Wrong) from the stores",
+    `${scope.stores.join(", ")} · last ${days} days · ${items.length} note${items.length === 1 ? "" : "s"}`,
+    "",
+    "A store looked at these listings, decided the category check was wrong about where they belong, and wrote why.",
+    "For each one say which it is, before changing anything:",
+    "  A. THE RULE IS WRONG — change it in collection_rules (a migration), and say what else it would move.",
+    "  B. THE STORE WAS MISTAKEN — the check was right. Say so plainly.",
+    "",
+    ...groups.flatMap(gr => [`## ${gr.label} — ${gr.n}`, ...gr.rows.map((it: any) => [
+      `- ${it.store} ${it.sku || ""} — ${it.title || "(no longer in the catalogue)"}`,
+      `  Shopify: https://admin.shopify.com/store/${(SHOP_BY_STORE[it.store] || "").replace(".myshopify.com", "")}/products/${String(it.productId).split("/").pop()}`,
+      it.in.length ? `  Sits in now: ${it.in.join(", ")}` : "",
+      it.said ? `  The check said: ${it.said}` : "",
+      `  Store's note (${it.by || "?"}): "${it.note}"`,
+    ].filter(Boolean).join("\n")), ""]),
+  ].join("\n");
+  return { scope: { stores: scope.stores }, total: items.length, groups, ask,
+           keys: items.map((it: any) => ({ store: it.store, productId: it.productId })) };
+}
+
 async function handlePost(req: Request, scope: Scope) {
   const body = await req.json().catch(() => ({}));
   const action = String(body.action || "");
+  // Clear: Claude has been through these notes. A person's assertion, never a
+  // copy's. Across stores, so it comes before the one-store check below.
+  if (action === "triaged") {
+    const keys = (Array.isArray(body.keys) ? body.keys : []).slice(0, 300)
+      .map((k: any) => ({ store: String(k?.store || "").toUpperCase(), pid: String(k?.productId || "") }))
+      .filter((k: any) => scope.stores.includes(k.store) && k.pid);
+    const now = new Date().toISOString();
+    for (const k of keys) {
+      await sb(`collection_skips?store_code=eq.${k.store}&product_id=eq.${encodeURIComponent(k.pid)}&triaged_at=is.null`, {
+        method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ triaged_at: now, triaged_by: scope.name }) });
+    }
+    return json({ ok: true, triaged: keys.length });
+  }
   const store = String(body.store || "").toUpperCase();
   if (!scope.stores.includes(store)) return json({ error: "forbidden", detail: `not your store: ${store}` }, 403);
 
@@ -457,12 +524,29 @@ async function handlePost(req: Request, scope: Scope) {
         { method: "DELETE" });
       return json({ ok: true, unskipped: productId });
     }
+    // What the check said, kept with the skip (0221): the queues drop a skipped
+    // product, so this is the only moment it can be read. Best-effort — a skip
+    // must never fail because the views are slow.
+    let said: string | null = null;
+    try {
+      const pidQ = `&product_id=eq.${encodeURIComponent(productId)}`;
+      const [p, m, u] = await Promise.all([
+        rows(`collection_proposals?store_code=eq.${store}${pidQ}&select=keyword,target_handle&limit=1`),
+        rows(`collection_misfiled?store_code=eq.${store}${pidQ}&select=keyword,target_handle,wrong_handles&limit=1`),
+        rows(`collection_unmatched?store_code=eq.${store}${pidQ}&select=product_id&limit=1`),
+      ]);
+      const titles = (p[0] || m[0]) ? await shelfTitles() : {};
+      if (m[0]) said = `Misfiled: move from ${(m[0].wrong_handles || []).map((h: string) => titles[h] || h).join(", ")} to ${titles[m[0].target_handle] || m[0].target_handle} (rule "${m[0].keyword}")`;
+      else if (p[0]) said = `In Other: file it under ${titles[p[0].target_handle] || p[0].target_handle} (rule "${p[0].keyword}")`;
+      else if (u[0]) said = "In Other, and no rule matched — pick a category";
+    } catch (_) { /* the skip still saves */ }
     await sb("collection_skips", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify({
         store_code: store, product_id: productId,
         skipped_by: scope.name, reason: String(body.reason || "").slice(0, 300) || null,
+        said, triaged_at: null, triaged_by: null, created_at: new Date().toISOString(),
       }),
     });
     return json({ ok: true, skipped: productId });
@@ -532,7 +616,7 @@ Deno.serve(async (req) => {
 
     // --- panel ---------------------------------------------------------------
     if (req.method === "POST" || view === "review" || view === "counts"
-        || view === "photos") {
+        || view === "photos" || view === "feedback") {
       const scope = await scopeFor(pin, req.method === "GET");
       // A stale sessionStorage PIN outlives a PIN change and lands exactly here.
       if (!scope) {
@@ -552,6 +636,11 @@ Deno.serve(async (req) => {
       }
       if (view === "photos" && !scope.mayPhotos) return noPhotos();
       if (view === "review" && !scope.mayCats) return noCats();
+      if (view === "feedback") {
+        if (!scope.mayCats) return noCats();
+        const days = Math.min(Math.max(Number(url.searchParams.get("days") || 30), 1), 180);
+        return json(await feedbackView(scope, days));
+      }
 
       // JUST THE NUMBERS, for the notification check that every manager runs
       // on a timer. The review payload carries a whole store queue with it —

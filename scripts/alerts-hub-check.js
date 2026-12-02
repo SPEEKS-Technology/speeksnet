@@ -17,6 +17,11 @@ function _ahMount() {
     return b;
 }
 sessionStorage.setItem('speeksUserRole', 'district manager');   // the block is DM-only by default
+// Since 2026-11-25 the block draws on phones only (_pushIsPhone), and headless
+// Chrome is not one — without this every drawing test saw an empty block.
+// The last test below calls the real one.
+var _ahRealIsPhone = window._pushIsPhone;
+window._pushIsPhone = function () { return true; };
 function _ahWithEnv(env, fn) {
     var real = window._pushEnv;
     window._pushEnv = function () { return env; };
@@ -103,4 +108,21 @@ t('the block draws nothing for a manager, and draws for the DM', function () {
     } finally {
         if (role === null) sessionStorage.removeItem('speeksUserRole'); else sessionStorage.setItem('speeksUserRole', role);
     }
+});
+
+t('the Work Email Alerts list is reachable from the block (global handler)', function () {
+    return typeof window.openMailAlerts === 'function' || 'openMailAlerts is not global';
+});
+
+t('a computer (this headless Chrome) gets no block at all — phones only', function () {
+    var b = _ahMount();
+    window._pushIsPhone = _ahRealIsPhone;
+    try {
+        if (_pushIsPhone() !== false) return 'headless desktop Chrome was taken for a phone';
+        _ahWithEnv({ ios: false, android: false, standalone: false, supported: false }, function () {
+            renderNotifySettings({ prefs: { enabled: false }, categories: [], muted: [] });
+        });
+        var box = document.getElementById('nsPush');
+        return (box && box.innerHTML === '') || 'block drew on a computer: ' + (box && box.textContent.slice(0, 60));
+    } finally { window._pushIsPhone = function () { return true; }; }
 });

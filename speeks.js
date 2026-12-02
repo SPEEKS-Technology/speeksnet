@@ -233,6 +233,7 @@ const LIVE_URL          = `${_BASE}/shopify-live`;
 const USAGE_URL         = `${_BASE}/usage`;
 const NOTIFY_URL        = `${_BASE}/notify`;
 const ALERTS_HUB_URL    = `${_BASE}/alerts-hub`;   // phone push (Alerts Hub, 2026-11-20)
+const M365_MAIL_URL     = `${_BASE}/m365-mail`;    // work-email alert list (2026-11-26)
 const DAILY_BRIEF_URL   = `${_BASE}/daily-brief`;
 const DISTRICT_WATCH_URL = `${_BASE}/district-watch`;
 const BOX_ITEMS_URL     = `${_SUPABASE_URL}/rest/v1/box_order_items?select=*&order=sort_order.asc`;
@@ -8046,6 +8047,8 @@ function switchOperationsTab(name) {
         pgLoad();
     } else if (name === 'ebay') {
         ecLoad();
+    } else if (name === 'schedule') {
+        schLoad();
     }
 }
 
@@ -10822,7 +10825,7 @@ function initOperations() {
         _lhTab = hash === 'photos' ? 'photos' : hash === 'titles' ? 'titles' : 'cats';
     }
     let initial = (hash === 'categories' || hash === 'photos' || hash === 'titles') ? 'ebay'
-        : ['marginguide', 'pictureguide', 'callbacks', 'ebay'].includes(hash) ? hash : 'ebay';
+        : ['marginguide', 'pictureguide', 'callbacks', 'ebay', 'schedule'].includes(hash) ? hash : 'ebay';
     // COMPUTED display, not the inline one. The fallback below was written for
     // Feature Access, which writes `display: none !important` onto the element —
     // but the mobile curation cuts a plain [data-feature] tab from a STYLESHEET
@@ -13737,8 +13740,11 @@ function _lvNpOverlay(v, n) {
         npTrack: live ? n.track : p.track,
         npLastMonth: n.lastMonth,
         // Month to date at yesterday's close whatever tab is showing — what the Today
-        // tab's "Net Profit This Month" tile reads (Ethan 2026-11-13). Null on the 1st.
-        npMtdThru: p ? p.mtd : null,
+        // tab's "Net Profit This Month" tile reads (Ethan 2026-11-13). ZERO on the
+        // 1st (Ethan 2026-12-01): no day of the month has closed yet, so the month
+        // through yesterday is $0 -- not today's estimate, which is what the tile
+        // used to fall back to. Null only when there is no prev block at all.
+        npMtdThru: p ? p.mtd : (_lvFirstOfMonth(_lvData) ? 0 : null),
         pctOfGoal: live ? n.pctOfGoal : p.pctOfGoal,
         paceIndex: live ? n.paceIndex : p.paceIndex,
         // Finished days only (the NP tab's own days), for the Month table's eBay
@@ -14009,14 +14015,23 @@ const _LV_THRU_TAG = '<span class="lv-thru">Through Yesterday</span>';
 // "NP THIS MONTH" ON THE TODAY TAB IS THROUGH YESTERDAY TOO (Ethan 2026-11-13),
 // for the same reason as % to goal: the live month figure carries today's
 // ESTIMATED net profit, so it moved all day and sat beside a % to goal that did
-// not. Both now stop at yesterday's close and agree with each other. Null when
-// there is no in-month yesterday (the 1st) — the caller keeps the live figure.
+// not. Both now stop at yesterday's close and agree with each other.
+// On the 1st there is no in-month yesterday, so the month through yesterday is
+// $0 (Ethan 2026-12-01: "remain at 0 as if the first day hadn't finalized").
+// This used to return null there and the caller kept the live figure, which on
+// the 1st is just today's estimated NP passed off as a month.
+function _lvFirstOfMonth(d) {
+    return !!(d && d.prev && d.prev.inMonth === false);
+}
 function _lvNpMtdThruStore(m, d) {
-    if (!(d && d.prev && d.prev.inMonth) || !m || m.error) return null;
+    if (!m || m.error) return null;
+    if (_lvFirstOfMonth(d)) return _lvView(m).npKind ? 0 : null;
+    if (!(d && d.prev && d.prev.inMonth)) return null;
     const v = _lvAsPrev(() => _lvView(m));
     return v && v.npKind && v.npMtd !== undefined ? v.npMtd : null;
 }
 function _lvNpMtdThruRoll(rollup, stores, d) {
+    if (_lvFirstOfMonth(d)) return _lvNpKind() ? 0 : null;
     if (!(d && d.prev && d.prev.inMonth)) return null;
     const pv = _lvAsPrev(() => (rollup && rollup.prev)
         ? _lvView(rollup)
@@ -33863,7 +33878,7 @@ function initDashboardData() {
         // a DM/CEO-pushed reminder wins (it's personal + already states the aging
         // count); the generic aging alert only fires if no reminder claimed the
         // bubble. Awaiting avoids the login flicker of one overwriting the other.
-        setTimeout(async () => { await checkClaimReminders(); checkAgingClaims(); checkAgingClaimsDM(); checkClaimsDueAlerts(); checkClaimsConfirmAlerts(); checkVarianceReminders(); checkVarianceDmReminders(); checkRecycleReminders(); checkAgingInvReminders(); checkAgingInvDmReminders(); checkKpiDueReminders(); checkPreferredReminders(); checkB2BReminders(); checkCallbackMatchReminders(); checkListingGoalsDailyReminder(); checkExpenseFileReminder(); startGpGoalReminder(); startDailyBriefReminder(); checkCategoryQueueReminders(); checkTitleNoteReminders(); checkSpotNoteReminders(); checkMyFixReminders(); checkPqPopAsk(); }, 1600);
+        setTimeout(async () => { await checkClaimReminders(); checkAgingClaims(); checkAgingClaimsDM(); checkClaimsDueAlerts(); checkClaimsConfirmAlerts(); checkVarianceReminders(); checkVarianceDmReminders(); checkRecycleReminders(); checkAgingInvReminders(); checkAgingInvDmReminders(); checkKpiDueReminders(); checkPreferredReminders(); checkB2BReminders(); checkCallbackMatchReminders(); checkListingGoalsDailyReminder(); checkExpenseFileReminder(); startGpGoalReminder(); startDailyBriefReminder(); checkCategoryQueueReminders(); checkTitleNoteReminders(); checkSpotNoteReminders(); checkMyFixReminders(); checkPqPopAsk(); checkSchedulePosted(); }, 1600);
 
 
         // Pre-load checklist in background so chip + glow appear without opening the panel
@@ -39332,7 +39347,68 @@ function _holdPaintBadges(ctx) {
     });
 }
 
+// WHAT YOU'RE TYPING SURVIVES A REDRAW (Ethan, 2026-11-27: "when typing, it'll
+// sometimes just get rid of what I'm typing" — resolving, sending back, any
+// note). The list is rebuilt wholesale with innerHTML, and it is rebuilt
+// without anyone pressing anything: opening the tool draws it, then asks eBay
+// for a fresh read, and when that read changes something (seconds later) it
+// draws again — over a note half written in the first drawing. Tab switches
+// and the filters redraw too. So every redraw lifts what is in the note boxes
+// and claim fields first and puts it back after, cursor included. Matched by
+// the ITEM'S KEY, never the position in the id: a redraw can add or drop a
+// card above, and a position would hand the note to its neighbour. A box whose
+// card is gone (eBay closed it in the meantime) has nowhere to go and is let go.
+function _holdKeepTyped(ctx) {
+    const kept = [];
+    const act = document.activeElement;
+    ['mismatch', 'returns', 'cases', 'payments', 'confirm'].forEach(t => {
+        const w = _holdWrap(ctx, t);
+        if (!w) return;
+        w.querySelectorAll('textarea[id], input[id], select[id]').forEach(el => {
+            let m = el.id.match(/^hold-(note|cl)-[a-z]+-(\d+)(.*)$/), key = null, pre = '', suf = '';
+            if (m) {
+                const e = (_holdIndex[ctx] || [])[+m[2]];
+                if (e) { key = 'i:' + _holdKeyOf(e); pre = m[1]; suf = m[3]; }
+            } else if ((m = el.id.match(/^hold-dm-note-(\d+)$/))) {
+                const x = _holdDmIndex[+m[1]];
+                if (x) { key = 'd:' + x.type + '|' + x.key; pre = 'dm'; }
+            }
+            if (!key) return;
+            const untouched = el.tagName === 'SELECT'
+                ? el.selectedIndex === Math.max(0, [...el.options].findIndex(o => o.defaultSelected))
+                : el.value === el.defaultValue;
+            if (untouched && el !== act) return;
+            let s = null, e2 = null;
+            try { s = el.selectionStart; e2 = el.selectionEnd; } catch (_) {}
+            kept.push({ key, pre, suf, value: el.value, focus: el === act, s, e: e2 });
+        });
+    });
+    return kept;
+}
+function _holdPutTyped(ctx, kept) {
+    if (!kept.length) return;
+    const pos = {};
+    (_holdIndex[ctx] || []).forEach((e, i) => { pos['i:' + _holdKeyOf(e)] = i; });
+    if (ctx === 'ov') _holdDmIndex.forEach((x, i) => { pos['d:' + x.type + '|' + x.key] = i; });
+    kept.forEach(k => {
+        const i = pos[k.key];
+        if (i === undefined) return;
+        const id = k.pre === 'dm' ? `hold-dm-note-${i}` : `hold-${k.pre}-${ctx}-${i}${k.suf}`;
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = k.value;
+        if (k.focus) {
+            el.focus();
+            try { if (k.s != null) el.setSelectionRange(k.s, k.e); } catch (_) {}
+        }
+    });
+}
 function renderHoldItems(ctx) {
+    const kept = _holdKeepTyped(ctx);
+    _holdDrawItems(ctx);
+    _holdPutTyped(ctx, kept);
+}
+function _holdDrawItems(ctx) {
     _holdIndex[ctx] = [];
     const d = _holdData[ctx];
     if (!d) return;
@@ -45685,6 +45761,13 @@ const FEATURE_CATALOG = [
     // away -- granting it to anyone else draws nothing.
     { key: 'tool-picture-manage',      label: 'Picture Guide — Edit (DM/CEO only)',          tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo'] },
     { key: 'widget-ops-callbacks',     label: 'Customer Call Backs (Tab)',     tab: 'widgets', group: 'Operations', def: 'all' },
+    // ---- Staff Schedule (Operations tab, 2026-11-30, 0217) ----
+    // The schedule edge fn reads the SAME keys with the SAME defaults (DEFAULTS
+    // there) — change a def here, change it there. Everyone reads their store's
+    // posted week; store managers and the DM build and publish (Ethan: 'manager
+    // builds and publishes'). 'store' is the shop-floor login, for the counter.
+    { key: 'nav-schedule',             label: 'Schedule — See the Posted Week', tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo', 'mocd', 'manager', 'owner-manager', 'assistant-manager', 'employee', 'store'] },
+    { key: 'schedule-edit',            label: 'Schedule — Build and Publish',  tab: 'widgets', group: 'Operations', def: ['district-manager', 'manager', 'owner-manager'] },
     { key: 'widget-ops-b2b',           label: 'B2B Deals (Tab)',               tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo', 'mocd', 'manager', 'owner-manager', 'assistant-manager', 'employee'] },
     // ---- Projects (the Workspace tab, 2026-11) ----
     // Three switches, and the projects edge fn reads the SAME keys with the SAME
@@ -45990,7 +46073,7 @@ const _SECTION_TABS = {
     // all — none of the other tabs is theirs.
     'workspace.html': ['widget-ws-monthly-breakdown', 'widget-ws-weekly-kpis', 'widget-variance-replies', 'widget-aging-inventory', 'tool-claims-store', 'tool-claims-oversight', 'nav-projects'],
     'operations.html': ['widget-ops-marginguide', 'tool-margin-manage', 'widget-ops-pictureguide',
-                        'tool-picture-manage', 'widget-ops-callbacks',
+                        'tool-picture-manage', 'widget-ops-callbacks', 'nav-schedule', 'schedule-edit',
                         'ec-upload', 'ec-view-categories', 'ec-view-photos',
                         'ec-view-titles', 'ec-view-picture-quality', 'ec-view-fix-queue', 'ec-view-spot-check', 'ec-view-full-review', 'ec-view-my-fixes'],
     // B2B left Operations for its own page and nav tab (2026-10). Same feature
@@ -46791,6 +46874,8 @@ async function faClearUser() {
 const JUMP_KEYWORDS = {
     'widget-ops-marginguide':    'margin guide buy ladder buying percentages offer ceiling rebuttals condition testing tips projection what should i offer',
     'widget-ops-pictureguide':   'picture guide photo guide pictures photos what pictures to take shot list binder printout listing photos camera order of pictures lcd flaws cosmetic flaws',
+    'nav-schedule':              'schedule shifts week roster who is working hours gusto time off pto',
+    'schedule-edit':             'schedule build publish shifts template copy last week gusto',
     'widget-ops-callbacks':      'callback sheet call back call backs customer calls waiting hold looking for item phone',
     'widget-ops-b2b':            'business to business wholesale bulk corporate deals scan',
     'nav-projects':              'projects approval request pitch claude tool extension',
@@ -46864,6 +46949,7 @@ const JUMP_PLACES = [
     { id: 'ops-mg',      label: 'Margin Guide',       sub: 'Operations', kind: 'tab', feature: 'widget-ops-marginguide',    page: 'operations.html', hash: 'marginguide', fn: 'switchOperationsTab' },
     { id: 'ops-pg',      label: 'Picture Guide',      sub: 'Operations', kind: 'tab', feature: 'widget-ops-pictureguide',   page: 'operations.html', hash: 'pictureguide', fn: 'switchOperationsTab' },
     { id: 'ops-cb',      label: 'Customer Call Backs', sub: 'Operations', kind: 'tab', feature: 'widget-ops-callbacks',       page: 'operations.html', hash: 'callbacks', fn: 'switchOperationsTab' },
+    { id: 'ops-sch',     label: 'Schedule',            sub: 'Operations', kind: 'tab', feature: 'nav-schedule',               page: 'operations.html', hash: 'schedule',  fn: 'switchOperationsTab', keys: 'schedule shifts week roster hours working gusto' },
     { id: 'page-b2b',    label: 'B2B Deals',             sub: 'Main navigation', kind: 'page', page: 'b2b.html',        keys: 'b2b business deals pickup quote listing wholesale bulk corporate' },
     { id: 'ws-projects', label: 'Projects',           sub: 'Workspace',  kind: 'tab', feature: 'nav-projects',            page: 'workspace.html',  hash: 'projects',  fn: 'switchWorkspaceTab', keys: 'projects project approval approve request pitch claude tool extension side idea build' },
     { id: 'ops-ebay',    label: 'SPEEKS Connect',     sub: 'Operations', kind: 'tab', feature: ['ec-upload', 'ec-view-categories', 'ec-view-photos', 'ec-view-titles', 'ec-view-picture-quality', 'ec-view-fix-queue', 'ec-view-spot-check', 'ec-view-full-review', 'ec-view-my-fixes'], page: 'operations.html', hash: 'ebay',      fn: 'switchOperationsTab' },
@@ -60752,7 +60838,10 @@ function _samReminderCfg() {
         // blue dot, and offers "Mark read" instead of Snooze. Clicking the card
         // body opens My Requests, which marks it read as a side effect.
         { key: 'preferredOwner', id: 'preferredOwnerAlertBubble', text: 'preferredOwnerAlertBubbleText', title: 'Purchase Requests', urgency: 1, due: 'Review', cls: 'sam-due-amber', action: "openPreferredOwner()" },
-        { key: 'preferredMine', id: 'preferredMineAlertBubble', text: 'preferredMineAlertBubbleText', title: 'Purchase Request Answered', urgency: 0, due: '', cls: 'sam-due-grey', noDue: true, readAction: "plMarkRead(event)", action: "openPreferredMine()" }
+        { key: 'preferredMine', id: 'preferredMineAlertBubble', text: 'preferredMineAlertBubbleText', title: 'Purchase Request Answered', urgency: 0, due: '', cls: 'sam-due-grey', noDue: true, readAction: "plMarkRead(event)", action: "openPreferredMine()" },
+        // Staff Schedule (0217): a posted week is news, not a task — no badge,
+        // Mark Read. checkSchedulePosted stamps the copy off the posted week.
+        { key: 'schedulePosted', id: 'schedulePostedAlertBubble', text: 'schedulePostedAlertBubbleText', title: (document.getElementById('schedulePostedAlertBubbleText') || { dataset: {} }).dataset.updated ? 'Schedule Updated' : 'New Schedule Posted', urgency: 0, due: '', cls: 'sam-due-grey', noDue: true, readAction: "schFeedRead(event)", action: "schFeedOpen()" }
     ];
     // KPI due reminders (weekly + monthly) — data-aware, driven by
     // checkKpiDueReminders. The bubbles gate visibility; title/due/urgency flip to
@@ -61237,6 +61326,9 @@ const _RT_TOOL_CHECKS = {
     // The projects fn broadcasts on every request and decision, so an open
     // Projects board moves the card the moment Ethan approves it elsewhere.
     projects:      ['prjRealtimeRefresh'],
+    // The schedule fn broadcasts on publish and on edits to a posted week: the
+    // team's feed card lights at once, and an open read-only week repaints.
+    schedule:      ['schRealtimeRefresh'],
 };
 
 // Re-run a tool's checks (sequentially, so any UI-refresh step runs after its
@@ -66578,6 +66670,9 @@ async function _pushRender() {
                <div class="ns-push-btns">
                  <button type="button" class="btn-secondary" onclick="pushTest(this)">Send A Test</button>
                  <button type="button" class="btn-ghost" onclick="pushDisable(this)">Turn Off</button>
+               </div>
+               <div class="ns-push-btns is-one">
+                 <button type="button" class="btn-secondary" onclick="openMailAlerts()">Work Email Alerts</button>
                </div>`
             : `<div class="ns-hint">Get SPEEKSNET alerts on this device, like a text — only for work.</div>
                <div class="ns-push-btns is-one">
@@ -66664,6 +66759,108 @@ async function pushDisable(btn) {
     }
 }
 window.pushDisable = pushDisable;
+
+// ============================================================================
+// MAIL ALERTS LIST (2026-11-26) — where a work-email phone alert lands
+// ============================================================================
+// m365-mail sorts Ethan's work email into now / needs / later / skip (migration
+// 0212) and every alert it sends opens index.html?mail=1. This sheet lists the
+// last 7 days in those groups. Each email shows the model's one-line "why", so
+// a wrong call is easy to spot and bring back to be tuned. Two ways to open the email:
+//   Outlook App — ms-outlook:// opens the Outlook app. iOS documents no link
+//     into a single message, so it lands on the inbox.
+//   On The Web  — the message's own Graph webLink: Outlook on the web, opened
+//     on that exact email (asks for the Microsoft sign-in the first time).
+// The function returns the list only to the mailbox owner, resolved from the
+// PIN on the server; anyone else gets a refusal, not data.
+const _MLA_GROUPS = [
+    { title: 'Needs You',          test: i => (i.bucket === 'now' || i.bucket === 'needs') && i.unread !== false },
+    { title: 'To Read',            test: i => i.bucket === 'later' && i.unread !== false },
+    // "Unread" is read from the INBOX: Ethan files mail out of it, so a filed
+    // email counts as dealt with whether or not it was opened.
+    { title: 'Opened Or Filed',    test: i => i.bucket !== 'skip' && i.unread === false, closed: true },
+    { title: 'Skipped — No Alert', test: i => i.bucket === 'skip', closed: true },
+];
+
+function _mlaWhen(iso) {
+    try {
+        return new Date(iso).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
+    } catch (_) { return ''; }
+}
+
+function _mlaCard(i) {
+    const now = i.bucket === 'now' ? '<span class="mla-now">Today</span>' : '';
+    const web = i.link
+        ? `<a class="btn-secondary" href="${_samEsc(i.link)}" target="_blank" rel="noopener">On The Web</a>`
+        : '';
+    return `<div class="mla-item${i.bucket === 'now' ? ' is-now' : ''}">
+        <div class="mla-head"><b>${_samEsc(i.who || '')}</b><span class="mla-short">${_samEsc(i.short || i.subject || '')}</span>${now}</div>
+        ${i.detail ? `<div class="mla-detail">${_samEsc(i.detail)}</div>` : ''}
+        <div class="mla-meta">${_samEsc(_mlaWhen(i.at))}${i.why ? ' · ' + _samEsc(i.why) : ''}</div>
+        <div class="mla-btns${web ? '' : ' is-one'}">
+          <a class="btn-secondary" href="ms-outlook://">Outlook App</a>${web}
+        </div>
+      </div>`;
+}
+
+function _mlaHtml(j) {
+    const items = Array.isArray(j.items) ? j.items : [];
+    if (!items.length) return '<div class="ns-hint">No sorted email from the last 7 days yet.</div>';
+    const out = _MLA_GROUPS.map(g => {
+        const rows = items.filter(g.test);
+        if (!rows.length) return '';
+        const head = `${_samEsc(g.title)} <span class="mla-count">${rows.length}</span>`;
+        return g.closed
+            ? `<details class="mla-group"><summary>${head}</summary>${rows.map(_mlaCard).join('')}</details>`
+            : `<div class="mla-group"><div class="mla-title">${head}</div>${rows.map(_mlaCard).join('')}</div>`;
+    }).join('');
+    const note = j.read_state ? '' : '<div class="ns-hint">Couldn’t check which emails you’ve opened, so everything shows as new.</div>';
+    return note + (out || '<div class="ns-hint">Nothing waiting on you.</div>');
+}
+
+async function openMailAlerts() {
+    const el = document.getElementById('mailAlertsModal');
+    if (!el) { location.href = 'index.html?mail=1'; return; }       // other pages: the sheet lives on the dashboard
+    if (!el.classList.contains('show')) toggleModal('mailAlertsModal');
+    const body = document.getElementById('mailAlertsBody');
+    if (!body) return;
+    body.innerHTML = '<div class="ns-loading">Loading…</div>';
+    try {
+        const res = await fetch(M365_MAIL_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-user-pin': sessionStorage.getItem('speeksUserPin') || '' },
+            body: JSON.stringify({ action: 'list' }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || j.error) throw new Error(j.error || ('HTTP ' + res.status));
+        body.innerHTML = _mlaHtml(j);
+    } catch (e) {
+        body.innerHTML = `<div class="ns-hint">Couldn’t load your email list — ${_samEsc(e.message || 'try again')}.</div>`;
+    }
+}
+window.openMailAlerts = openMailAlerts;
+
+// A tap on an alert lands on index.html?mail=1, often on a fresh launch of the
+// home-screen app where the sign-in screen comes first. Wait for the PIN, then
+// a beat for the dashboard's own start-up (which closes stray modals), then
+// open — and drop ?mail from the address so a refresh doesn't reopen it.
+function _mlaFromLink() {
+    let want = false;
+    try { want = new URLSearchParams(location.search).has('mail'); } catch (_) { want = false; }
+    if (!want || !document.getElementById('mailAlertsModal')) return;
+    const started = Date.now();
+    const timer = setInterval(() => {
+        if (Date.now() - started > 10 * 60e3) { clearInterval(timer); return; }
+        if (!sessionStorage.getItem('speeksUserPin')) return;
+        clearInterval(timer);
+        setTimeout(() => {
+            openMailAlerts();
+            try { history.replaceState(null, '', location.pathname + location.hash); } catch (_) {}
+        }, 1200);
+    }, 500);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _mlaFromLink);
+else _mlaFromLink();
 
 // One category row. A category the function gave sub-switches for becomes a
 // disclosure: the category tick still governs the whole thing, and the caret
@@ -69530,15 +69727,15 @@ function _pqRow(r, done, rc) {
             : isReorder && !r.stale
             ? `<button class="lt-ok" onclick="pqReorder('${_ecEsc(id)}')" ${busy ? 'disabled' : ''}>${busy && !checking ? 'Saving…' : 'Approve Order'}</button>
                <button class="lt-no" onclick="pqDismiss('${_ecEsc(id)}', true)" ${busy ? 'disabled' : ''}
-                  title="The current order is fine. Say why, and the note comes to Listing Health Notes.">Dismiss</button>`
+                  title="The current order is fine. Say why, and the note comes to Listing Health Notes.">Not Wrong</button>`
             : oneClick && del
             ? `<button class="lt-ok" onclick="pqDeletePhotos('${_ecEsc(id)}')" ${busy ? 'disabled' : ''}>${busy && !checking ? 'Saving…' : 'Approve Deletion'}</button>
                <button class="lt-no" onclick="pqDismiss('${_ecEsc(id)}', false)" ${busy ? 'disabled' : ''}
-                  title="Keep the photo. Say why, and the note comes to Listing Health Notes.">Dismiss</button>`
+                  title="Keep the photo. Say why, and the note comes to Listing Health Notes.">Not Wrong</button>`
             : `<button class="lt-ok" onclick="pqRecheck('${_ecEsc(id)}')" ${busy ? 'disabled' : ''}
                   title="After the photos are retaken in Shopify, this grades them again now instead of waiting for the next sweep. About a minute.">${checking ? 'Checking…' : 'Recheck'}</button>
                <button class="lt-no" onclick="pqDismiss('${_ecEsc(id)}', false)" ${busy ? 'disabled' : ''}
-                  title="The photos are fine as they are. Say why, and the note comes to Listing Health Notes so the rule gets looked at.">Dismiss</button>`}
+                  title="The photos are fine as they are. Say why, and the note comes to Listing Health Notes so the rule gets looked at.">Not Wrong</button>`}
         </div>
         <!-- A duplicate to delete beside a reorder, or on a flagged row: its own
              line, so the row's main pair keeps its one job. -->
@@ -69570,7 +69767,7 @@ async function pqDismiss(pid, isReorder) {
         note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true,
                 placeholder: isReorder ? 'e.g. the box shot first is deliberate here' : 'e.g. the serial is under the battery cover',
                 hint: 'Required — this note is how we find out a rule is wrong. Nothing on the listing changes.' },
-        go: 'Dismiss It', cancel: 'Cancel' });
+        go: 'Not Wrong', cancel: 'Cancel' });
     if (!said) return;
     _pqBusy.add(pid); ecRender();
     const res = await _pqPost({ action: isReorder ? 'deny-reorder' : 'dismiss', store: _ecStore,
@@ -69803,10 +70000,11 @@ async function _spLoadNow() {
     // here leaves the line off rather than taking Today down.
     try {
         const t = await _ltFetch('?view=feedback&days=30').catch(() => null);
-        const p = typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('ec-view-picture-quality')
+        const p = _lhMayPq()
             ? await _pqFetch('?view=feedback&days=30').catch(() => null) : null;
         const dn = await _ldFetch('?view=counts').catch(() => null);
-        _tdNotes = (t?.total || 0) + (p?.total || 0) + (dn?.noted || 0);
+        const cn = _lhMayCat() ? await _rcFetchFeedback().catch(() => null) : null;
+        _tdNotes = (t?.total || 0) + (p?.total || 0) + (dn?.noted || 0) + (cn?.total || 0);
     } catch (_) { _tdNotes = null; }
 }
 async function _spReload() { await _spLoad(); ecRender(); }
@@ -69943,7 +70141,7 @@ function _fqRowHtml(c) {
     return `<button type="button" class="lr-row${sel ? ' lr-row-on' : ''}${back ? ' lr-row-back' : ''}" onclick="fqPick('${_ecEsc(c.productId)}')">
       <span class="lr-thumb">${thumb}</span>
       <span class="lr-row-mid"><span class="lr-row-t">${_ecEsc(c.title || 'Untitled Listing')}</span>
-        <span class="lr-chips">${back ? (back === 'notes' ? '<span class="lr-chip lr-c-notes">Notes</span>' : '<span class="lr-chip lr-c-bad">Sent Back</span>') : ''}${tags}</span></span>
+        <span class="lr-chips">${_fqSaving.has(c.productId) ? '<span class="lr-chip lr-c-saving">Saving…</span>' : ''}${back ? (back === 'notes' ? '<span class="lr-chip lr-c-notes">Notes</span>' : '<span class="lr-chip lr-c-bad">Sent Back</span>') : ''}${tags}</span></span>
       <span class="lr-row-p">${_fqMoney(c.price)}</span>
     </button>`;
 }
@@ -70138,7 +70336,7 @@ async function fqDtSave(store, pid) {
         if (!note) return; rowsOut['i' + i] = { action: 'not_wrong', note };
     }
     let body = null;
-    const ok = await _fqRun(pid, async () => { const r = await _ldPost({ action: 'save', store, productId: pid, rows: rowsOut }); body = r.body; return r; }, true);
+    const ok = await _fqRun(pid, async () => { const r = await _ldPost({ action: 'save', store, productId: pid, rows: rowsOut }); body = r.body; return r; }, false, 'details');
     if (ok) { _dtOff.delete(pid); _dtVal.delete(pid); }
     if (ok && body && body.dry) await _ltAsk({ kind: 'ok', eyebrow: 'Details Check', title: 'Test Run — Nothing Changed',
         body: `<p class="lt-ask-say">On a real listing, Save would have written:</p><ul class="dtk-did">${(body.did || []).map(d => `<li>${_ecEsc(d)}</li>`).join('') || '<li>Nothing — every row was Not Wrong.</li>'}</ul>`
@@ -70155,7 +70353,7 @@ async function fqDtNotWrong(store, pid, relist) {
         note: { label: 'Why Is It Right?', required: true, placeholder: relist ? 'e.g. it is a kit, not just a dock' : 'e.g. the photos are of a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
-    await _fqRun(pid, () => _ldPost({ action: 'not-wrong', store, productId: pid, note: said.note }), true);
+    await _fqRun(pid, () => _ldPost({ action: 'not-wrong', store, productId: pid, note: said.note }), false, relist ? 'relist' : 'details');
 }
 async function fqRelisted(store, pid) {
     const c = _fqCard(pid), l = c && (c.lines || []).find(x => x.kind === 'relist');
@@ -70163,7 +70361,7 @@ async function fqRelisted(store, pid) {
         body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p><p class="lt-ask-say">Re-listed in PayMore under <b>${_ecEsc(((l && l.relist && l.relist.to) || []).join(' › '))}</b>, and the old listing ended? This card closes by itself once the old one is off sale.</p>`,
         go: 'I Re-Listed It', cancel: 'Not Yet' });
     if (!said) return;
-    await _fqRun(pid, () => _ldPost({ action: 'relisted', store, productId: pid }), false);
+    await _fqRun(pid, () => _ldPost({ action: 'relisted', store, productId: pid }), false, 'relist');
 }
 Object.assign(window, { fqDtTick, fqDtVal, fqDtSave, fqDtNotWrong, fqRelisted });
 
@@ -70212,6 +70410,12 @@ function _fqFixHtml(c, l, store, ro) {
     const notWrong = fn => `<button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="${fn}('${st}','${id}'${fn === 'fqDismissPhotos' ? `, ${l.verdict === 'reorder'}` : ''})">Not Wrong…</button>`;
     // `ro` (My Listing Corrections): what to fix, without the store's buttons.
     const box = (tag, head, body, acts) => `<div class="lr-fix"><div class="lr-fix-h">${tag}<b>${head}</b></div>${body}${acts && !ro ? `<div class="lr-acts">${acts}</div>` : ''}</div>`;
+    // Answered, and saving in the background (see _fqRun) — nothing to press.
+    if (!ro && _fqSaving.has(c.productId) && _fqSaving.get(c.productId).has(l.kind)) {
+        const t = _FQ_TAG[l.kind] || ['Fix', 'lr-c-ti'];
+        return `<div class="lr-fix lr-fix-saving"><div class="lr-fix-h"><span class="lr-chip ${t[1]}">${t[0]}</span><b><span class="lt-ask-spin"></span> Saving In The Background</b></div>
+          <p class="lr-say">Done on your side — carry on. This box goes once Shopify has it.</p></div>`;
+    }
     if (l.kind === 'nophotos') {
         return box('<span class="lr-chip lr-c-bad">No Photos</span>', 'Live On The Online Store With No Photos',
             '<p class="lr-say">Shoppers can see this now. Add the photos in Shopify — it comes off this list by itself.</p>', '');
@@ -70245,8 +70449,12 @@ function _fqFixHtml(c, l, store, ro) {
         return box(`<span class="lr-chip lr-c-ti">${l.kind === 'label' ? 'Label' : 'Title'}</span>`, head,
             `<ul class="lt-why lr-why">${_ltWhy(l.findings)}</ul>`
             + (changes ? `<div class="lr-diff"><span class="lr-old">${_ecEsc(l.current || '')}</span><span class="lr-new">${_ecEsc(l.suggested)}</span></div>`
-                       : '<p class="lr-say">No ready title for this one — fix it in Shopify and it comes off this list by itself.</p>'),
+                       : '<p class="lr-say">No ready title for this one — fix it in Shopify, then press <b>I Fixed It — Recheck It</b>. The title check reads the new title and takes it off the list if it passes.</p>'),
             (changes ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveTitle('${st}','${id}')">Use This Title</button>` : '')
+            // ⚠️ A HAND FIX GOES BACK THROUGH THE CHECK (Ethan, 2026-12-01), like
+            // photos do. Offered with or without a ready title — a store may
+            // write its own. listing-titles recheck: rules only, free.
+            + `<button type="button" class="lr-btn ${changes ? 'lr-btn-ghost' : 'lr-btn-go'}" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`
             + notWrong('fqDismissTitle'));
     }
     if (l.kind === 'category') {
@@ -70320,13 +70528,17 @@ function _fqDetailHtml(c, store, allClear) {
     // buttons, and marking the listing fixed over one would only bring it back.
     const notes = back && back.returnedKind === 'notes';
     const handFix = c.lines.some(l => (l.kind === 'photos' && l.verdict !== 'reorder') || (l.kind === 'ethan' && !notes));
-    const oneClickOpen = c.lines.some(l => ['title', 'label', 'category'].includes(l.kind) || (l.kind === 'details' && !l.recheck && !l.clean) || (l.kind === 'relist' && !l.waiting));
+    const oneClickOpen = c.lines.filter(l => !_fqSavingHas(c.productId, l.kind)).some(l => ['title', 'label', 'category'].includes(l.kind) || (l.kind === 'details' && !l.recheck && !l.clean) || (l.kind === 'relist' && !l.waiting));
     const busy = _fqBusy.has(c.productId) ? 'disabled' : '';
     const ethanLine = c.lines.find(l => l.kind === 'ethan');
     const fromCard = back && (ethanLine || back.returnedNote) && back.returnedKind !== 'regrade';
     // A card with only his lines on it skips the overnight recheck (eye-only)
     // and goes straight to his Confirm Fixes — so the button says that.
     const toEthan = !photoLine;
+    // IT SOLD (Ethan, 2026-11-27): a flagged listing that sold has nothing left to
+    // fix — this takes it off the list. It still counts as a flag on the lister.
+    const soldable = !notes && (photoLine || ethanLine);
+    const soldBtn = soldable ? `<button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${busy} onclick="fqMarkSold('${_ecEsc(store)}','${_ecEsc(c.productId)}')">It Sold</button>` : '';
     return `<div class="lr-detail-in">
       ${window._speeksTestSession ? _LR_TEST_NOTE : ''}
       ${back && !fromCard ? `<div class="lr-back"><b>⟲ ${_FQ_RETURNED[back.returnedKind] || 'Sent Back'}</b>
@@ -70344,7 +70556,9 @@ function _fqDetailHtml(c, store, allClear) {
       <div class="lr-fixes">${c.lines.filter(l => !(fromCard && l.kind === 'ethan')).map(l => _fqFixHtml(c, l, store)).join('')}</div>
       ${handFix ? `<div class="lr-done">
           <button type="button" class="lr-btn lr-btn-main" ${busy || (oneClickOpen ? 'disabled' : '')} onclick="fqMarkFixed('${_ecEsc(store)}','${_ecEsc(c.productId)}')">${toEthan ? 'I Fixed It — Send For A Final Check' : 'I Fixed It — Recheck It'}</button>
-          <span class="lr-hint">${oneClickOpen ? 'Answer the title, details and category boxes first.' : toEthan ? 'Checked once more before it closes. Opens the next listing.' : 'Opens the next listing.'}</span></div>` : ''}
+          ${soldBtn}
+          <span class="lr-hint">${oneClickOpen ? 'Answer the title, details and category boxes first.' : toEthan ? 'Checked once more before it closes. Opens the next listing.' : 'Moves it to Being Rechecked and opens the next listing.'}</span></div>`
+        : soldBtn ? `<div class="lr-done">${soldBtn}<span class="lr-hint">Sold before it was fixed? This takes it off the list.</span></div>` : ''}
       ${notes ? `<div class="lr-done">
           <button type="button" class="lr-btn lr-btn-main" ${busy} onclick="fqNotesSeen('${_ecEsc(store)}','${_ecEsc(c.productId)}')">Got It</button>
           <span class="lr-hint">Nothing to fix — this is not a flag on anyone. Got It takes the notes off your list.</span></div>` : ''}
@@ -70364,6 +70578,8 @@ function _fqWaitingHtml(store) {
             <span class="lr-meta">${said(c.card.status)}${c.card.fixedBy ? ` · ${_ecEsc(c.card.fixedBy)}` : ''}</span></span>
           ${c.card.status === 'fixed' ? `<button type="button" class="lr-btn lr-btn-ghost" ${_fqBusy.has(c.productId) ? 'disabled' : ''}
               onclick="fqUndoFixed('${_ecEsc(store)}','${_ecEsc(c.productId)}')">Undo</button>` : ''}
+          ${c.card.status === 'fixed' || c.card.status === 'regrading' ? `<button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${_fqBusy.has(c.productId) ? 'disabled' : ''}
+              onclick="fqMarkSold('${_ecEsc(store)}','${_ecEsc(c.productId)}')">It Sold</button>` : ''}
         </div>`).join('') : '<div class="lr-empty">Nothing Waiting.</div>'}
     </div>`;
 }
@@ -70483,17 +70699,44 @@ function _fqNextAfter(pid) {
     const i = shown.findIndex(c => c.productId === pid);
     return i >= 0 && shown[i + 1] ? shown[i + 1].productId : null;
 }
-async function _fqRun(pid, work, advance) {
-    const next = advance ? _fqNextAfter(pid) : null;
-    _fqBusy.add(pid); _fqRender();
+// ⚠️ SAVED IN THE BACKGROUND (Ethan, 2026-12-01: "it currently loads in front of
+// the user as it makes the change, can it go away after clicking
+// confirm/approve and load in the background"). A one-click fix (`kind` = the
+// line's kind) no longer holds the listing: that box turns into "Saving…", the
+// listing's other boxes stay usable, and once nothing on it is left to answer
+// the next listing opens straight away — before Shopify has answered, not after.
+// Only a whole-listing action (kind '*': I Fixed It, It Sold, Got It, Undo) still
+// disables the listing's buttons while it runs. A failure still says so, naming
+// the listing, since by then the person may be looking at a different one.
+const _fqSaving = new Map();   // productId → Set of line kinds being saved ('*' = the whole listing)
+const _fqSavingHas = (pid, kind) => { const s = _fqSaving.get(pid); return !!s && (s.has('*') || s.has(kind)); };
+async function _fqRun(pid, work, advance, kind) {
+    kind = kind || '*';
+    const c0 = _fqCard(pid), title = (c0 && c0.title) || '';
+    const set = _fqSaving.get(pid) || new Set(); set.add(kind); _fqSaving.set(pid, set);
+    if (kind === '*') _fqBusy.add(pid);
+    // Move on now when asked to, or when every box left on it is saving.
+    const left = c0 ? (c0.lines || []).filter(l => !_fqSavingHas(pid, l.kind)) : [];
+    if (_fqSel === pid && (advance || !left.length)) {
+        const next = _fqNextAfter(pid);
+        if (next) { _fqSel = next; _fqRender(); _lrScrollTop(); } else _fqRender();
+    } else _fqRender();
     let res;
     try { res = await work(); } catch (e) { res = { ok: false, body: { detail: String(e && e.message || e) } }; }
+    set.delete(kind); if (!set.size) _fqSaving.delete(pid);
     _fqBusy.delete(pid);
-    if (!res.ok) await _ltTell('That Was Not Saved', (res.body && (res.body.detail || res.body.error)) || 'The request failed.');
-    else if (advance && next) _fqSel = next;
+    const named = title ? ` — ${title}` : '';
+    // ⚠️ THERE IS NO CHECK AGAIN ON THIS LIST (2026-11-27). The photo tool's
+    // "photos changed" answer says to press it, and stores who had just fixed
+    // the photos themselves read that as their fix being wrong. Here the next
+    // step is I Fixed It, which has the new photos checked again.
+    const changed = !res.ok && res.body && res.body.code === 'photos-changed';
+    // Redraw first, so the list is current behind any message.
     await _fqReload();
-    // I Fixed It opens the next listing — at the top, like a click on it would.
-    if (advance && res.ok) _lrScrollTop();
+    if (changed) await _ltTell('The Photos Were Changed',
+        `The photos were changed in Shopify after they were checked, so this fix no longer fits them${named}. If you have fixed the photos, press I Fixed It — they are checked again within about 15 minutes.`,
+        'warn', 'Listing Fixes');
+    else if (!res.ok) await _ltTell('That Was Not Saved', `${title || 'This listing'}: ${(res.body && (res.body.detail || res.body.error)) || 'The request failed.'}`, null, 'Listing Fixes');
     if (_lrMaySpot()) _spLoad().then(ecRender);
     return res.ok;
 }
@@ -70509,6 +70752,19 @@ async function fqMarkFixed(store, pid) {
     if (!said) return;
     await _fqRun(pid, () => _lrPost({ action: 'mark-fixed', store, productId: pid }), true);
 }
+// ⚠️ IT SOLD (Ethan, 2026-11-27). Off the list, still a flag on the lister. The
+// server refuses while Shopify shows stock. If it comes back (a return), the
+// picture check grades it again by itself — and never flags it a second time.
+const _LR_SOLD_SAY = 'It comes off the list. It still counts as a flag for whoever listed it. If it is ever back in stock (a return), the photos are checked again — without a new flag.';
+async function fqMarkSold(store, pid) {
+    const c = _fqCard(pid);
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'Listing Fixes', title: 'Mark This Listing Sold?',
+        body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p><p class="lt-ask-say">${_LR_SOLD_SAY}</p>`,
+        go: 'It Sold', cancel: 'Cancel' });
+    if (!said) return;
+    await _fqRun(pid, () => _lrPost({ action: 'mark-sold', store, productId: pid }), !_fqWaitView);
+}
+window.fqMarkSold = fqMarkSold;
 async function fqNotesSeen(store, pid) {
     await _fqRun(pid, () => _lrPost({ action: 'notes-seen', store, productId: pid }), true);
 }
@@ -70524,7 +70780,7 @@ async function fqApproveOrder(store, pid) {
                <p class="lt-ask-say">The photos are rearranged in Shopify — nothing is added or removed.</p>`,
         go: 'Save The Order', cancel: 'Cancel' });
     if (!said) return;
-    await _fqRun(pid, () => _pqPost({ action: 'reorder', store, productId: pid }));
+    await _fqRun(pid, () => _pqPost({ action: 'reorder', store, productId: pid }), false, 'photos');
 }
 async function fqApproveDeletion(store, pid) {
     const c = _fqCard(pid), l = _fqLine(pid, ['photos']);
@@ -70535,7 +70791,7 @@ async function fqApproveDeletion(store, pid) {
                <p class="lt-ask-say">Removes photo${del.photos.length > 1 ? 's' : ''} ${_ecEsc(del.photos.join(', '))} from Shopify.</p>`,
         go: 'Delete It', cancel: 'Cancel' });
     if (!said) return;
-    await _fqRun(pid, () => _pqPost({ action: 'delete-photos', store, productId: pid }));
+    await _fqRun(pid, () => _pqPost({ action: 'delete-photos', store, productId: pid }), false, 'photos');
 }
 async function fqDismissPhotos(store, pid, isReorder) {
     const c = _fqCard(pid);
@@ -70547,7 +70803,7 @@ async function fqDismissPhotos(store, pid, isReorder) {
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
-    await _fqRun(pid, () => _pqPost({ action: isReorder ? 'deny-reorder' : 'dismiss', store, productId: pid, reason: said.note }));
+    await _fqRun(pid, () => _pqPost({ action: isReorder ? 'deny-reorder' : 'dismiss', store, productId: pid, reason: said.note }), false, 'photos');
 }
 async function fqApproveTitle(store, pid) {
     const l = _fqLine(pid, ['title', 'label']);
@@ -70559,8 +70815,23 @@ async function fqApproveTitle(store, pid) {
     _ltAskFill(_ltAskPair(l.current, l.suggested) + (pre.ok && pre.body ? _ltAskEchoes(pre.body) : '')
         + '<p class="lt-ask-say">This updates the Shopify product, so it changes <b>the online store</b> and <b>eBay</b>.</p>', 'Change The Title');
     if (!(await asking)) return;
-    await _fqRun(pid, () => _ltPost({ action: 'approve', store, productId: pid, title: l.suggested }));
+    await _fqRun(pid, () => _ltPost({ action: 'approve', store, productId: pid, title: l.suggested }), false, l.kind);
 }
+// The title was fixed by hand in Shopify: run the title check on the live title.
+// In the background like every other box (see _fqRun); it only speaks up if the
+// new title is still flagged, or if nothing changed in Shopify yet.
+async function fqRecheckTitle(store, pid) {
+    const l = _fqLine(pid, ['title', 'label']);
+    if (!l) return;
+    let out = null;
+    await _fqRun(pid, async () => { const r = await _ltPost({ action: 'recheck', store, productId: pid }); out = r.body; return r; }, false, l.kind);
+    if (!out || !out.ok) return;
+    if (!out.changed && !out.passed) await _ltTell('The Title Has Not Changed Yet',
+        `Shopify still says “${out.title || l.current || ''}”. Change the title there first, then press I Fixed It — Recheck It again.`, 'warn', 'Listing Fixes');
+    else if (!out.passed) await _ltTell('Still Flagged',
+        `“${out.title}” — ${(out.findings || []).map(f => f.says).filter(Boolean).join(' ') || 'the title check still has something to change.'}`, 'warn', 'Listing Fixes');
+}
+window.fqRecheckTitle = fqRecheckTitle;
 async function fqDismissTitle(store, pid) {
     const l = _fqLine(pid, ['title', 'label']);
     if (!l) return;
@@ -70571,7 +70842,7 @@ async function fqDismissTitle(store, pid) {
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
-    await _fqRun(pid, () => _ltPost({ action: 'deny', store, productId: pid, reason: said.note, as: kind.as }));
+    await _fqRun(pid, () => _ltPost({ action: 'deny', store, productId: pid, reason: said.note, as: kind.as }), false, l.kind);
 }
 // The category picked for a listing sitting in Other, by product — held here,
 // not read off the <select>, because every redraw rebuilds it.
@@ -70589,7 +70860,7 @@ async function fqApproveCategory(store, pid, mode) {
                <p class="lt-ask-say">Leaves <b>${_ecEsc((l.from || []).join(', ') || 'Other')}</b>, joins <b>${_ecEsc(toTitle)}</b> on the online store.</p>`,
         go: 'Move It', cancel: 'Cancel' });
     if (!said) return;
-    const ok = await _fqRun(pid, () => _rcPost({ action: 'apply', store, mode, items: [chosen ? { productId: pid, to: chosen } : { productId: pid }] }));
+    const ok = await _fqRun(pid, () => _rcPost({ action: 'apply', store, mode, items: [chosen ? { productId: pid, to: chosen } : { productId: pid }] }), false, 'category');
     if (ok) _fqShelf.delete(pid);
 }
 async function fqDismissCategory(store, pid) {
@@ -70600,7 +70871,7 @@ async function fqDismissCategory(store, pid) {
                 hint: 'Required — kept with the skip, so the rule that raised it can be fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
-    await _fqRun(pid, () => _rcPost({ action: 'skip', store, productId: pid, reason: said.note }));
+    await _fqRun(pid, () => _rcPost({ action: 'skip', store, productId: pid, reason: said.note }), false, 'category');
 }
 Object.assign(window, { fqPick, fqFilter, fqWaiting, fqMarkFixed, fqNotesSeen, fqUndoFixed, fqApproveOrder, fqApproveDeletion,
     fqDismissPhotos, fqApproveTitle, fqDismissTitle, fqApproveCategory, fqDismissCategory });
@@ -70675,13 +70946,16 @@ function _tdHtml() {
     const spotN = t.spotNotes || 0;
     return `<div class="lr-today">
       <div class="lr-today-h"><h2>Today</h2><span>${_ecEsc(day)}</span></div>
-      <!-- ⚠️ TWO JOBS, NOT THREE (Ethan, 2026-11-30). The Spot Check is gone:
+      <!-- ⚠️ THE SPOT CHECK IS BACK (2026-12-01), mixed: ten passes a day in all,
+           from every check — see _spScreenHtml. What follows is the 11-30 note.
+           TWO JOBS, NOT THREE (Ethan, 2026-11-30). The Spot Check is gone:
            he went back to full reviews of every store's daily ten (0202), which
            covered the same high-priced listings twice. Its audit of the photo
            check rides on the full review now. The card leads with how many
            reviews are waiting ("I will want to know how many listing reviews
            are ready for me at a given time"). -->
       <div class="lr-jobs">
+        ${_lrMaySpot() ? _tdSpotJob(t) : ''}
         ${_lrMayFull() ? _tdFullJob(t) : ''}
         <div class="lr-job${t.confirm ? '' : ' lr-job-off'}"><div class="lr-job-t"><span class="lr-k">Confirm Fixes</span>
             <b>${t.confirm} Fix${t.confirm === 1 ? '' : 'es'} To Confirm</b>
@@ -70866,8 +71140,95 @@ function _flHtml(o = {}) {
             : `<div class="lh-clear">No listings tracked for this week${wk < '2026-11-16' ? ' — lister tracking started Nov 18, 2026' : ''}.</div>`);
 }
 
+// ---- the DM: the Spot Check, mixed (0221) ---------------------------------------------
+// ⚠️ BACK, AND MIXED (Ethan, 2026-12-01: "turn spot check back on for DM and have
+// to be a spot check of maybe 10 total passed listings every day but mix and
+// match the passes (title passes, details passes, photos, etc.)"). Retired the
+// day before as ten photo passes per store; now ten a day IN ALL, each one a
+// listing that ONE check passed, saying which check and what it said. Agree, or
+// Should Have Flagged with a note — the listing goes back to its store with the
+// note, counts against the lister and as a miss for that check, and the note
+// waits in Spot Check Notes for Claude. Both answers save in the background.
+let _spData = null, _spListErr = null, _spListBusy = false;
+const _SP_KIND = { photos: ['Photos', 'lr-c-ph', 'The Photo Check'], title: ['Title', 'lr-c-ti', 'The Title Check'],
+    details: ['Details', 'lr-c-de', 'The Details Check'], category: ['Category', 'lr-c-ca', 'The Category Check'] };
+async function _spListLoad() {
+    if (_spListBusy) return;
+    _spListBusy = true;
+    try { _spData = await _lrFetch('?view=spot'); _spListErr = null; }
+    catch (e) { _spData = null; _spListErr = e.message || String(e); }
+    _spListBusy = false;
+    ecRender();
+}
+function _tdSpotJob(t) {
+    const total = t.spotTotal || 0, left = t.spotLeft || 0;
+    const kinds = Object.entries(t.spotKinds || {}).map(([k, n]) => `${n} ${(_SP_KIND[k] || [k])[0]}`).join(' · ');
+    return `<div class="lr-job${left ? '' : ' lr-job-off'}"><div class="lr-job-t"><span class="lr-k">Spot Check</span>
+        <b>${total ? (left ? `${left} Of ${total} Left` : `All ${total} Done`) : 'None Picked Yet'}</b>
+        <span>${total ? `Passes from every check, mixed — ${_ecEsc(kinds)}. Agree, or say what the check missed.` : 'Ten passes, mixed across the checks and the stores, arrive at 6am.'}</span></div>
+      <button type="button" class="lr-btn ${left ? 'lr-btn-go' : 'lr-btn-ghost'} lr-btn-lg" ${total ? '' : 'disabled'} onclick="lrSetMode('spot')">${left ? 'Start' : 'Open'}</button></div>`;
+}
+function _spCardHtml(it) {
+    const k = _SP_KIND[it.kind] || _SP_KIND.photos;
+    const done = it.result && it.result !== 'pending';
+    const shop = (_spData && _spData.shops && _spData.shops[it.store]) || '';
+    return `<section class="lr-sp${done ? ' lr-sp-done' : ''}">
+      <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(it.title || 'Untitled Listing')}</h3>
+          <span class="lr-meta"><span class="lr-chip ${k[1]}">${k[0]}</span> ${_ecEsc(it.store)} · ${_ecEsc(it.sku || '—')}${it.lister ? ` · ${_ecEsc(it.lister)}` : ''}</span></div>
+        <div class="lr-head-r"><span class="lr-price">${_fqMoney(it.price)}</span>${_lrLinks(shop, it.productId, it.handle, it.store)}</div></div>
+      ${it.gone ? '<div class="lr-off">No longer in Shopify — it may have sold.</div>' : _lrPhotos(it.photos, [])}
+      ${it.kind === 'photos' && (it.guide || []).length ? `<span class="lr-k">The Guide${it.sheet ? ` — ${_ecEsc(it.sheet)}` : ''}</span>${_lrGuideStrip(it.guide, null, null)}` : ''}
+      <div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip ${k[1]}">${k[2]}</span><b>Passed It</b></div>
+        <p class="lr-say">${_ecEsc(it.said || 'Nothing to change.')}</p></div>
+      ${done ? `<div class="lr-sp-said ${it.result === 'graded' ? 'lr-sp-miss' : 'lr-sp-ok'}"><b>${it.result === 'graded' ? 'You Said It Should Have Flagged' : 'You Agreed It Passes'}</b>${it.note ? `<span>“${_ecEsc(it.note)}”</span>` : ''}</div>`
+        : `<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" onclick="spAgree(${Number(it.id)})">Agree — It Passes</button>
+            <button type="button" class="lr-btn lr-btn-ghost" onclick="spMiss(${Number(it.id)})">Should Have Flagged…</button></div>`}
+    </section>`;
+}
+function _spScreenHtml() {
+    const head = `<div class="lr-screen-h">${_LR_BACK}<h2>Spot Check</h2></div>`;
+    if (_spListErr) return head + `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load The Spot Check</span><span class="lh-why">${_ecEsc(_spListErr)}</span></div>`;
+    if (!_spData) { _spListLoad(); return head + '<div class="status-message">Loading…</div>'; }
+    const items = (_spData.items || []).slice().sort((a, b) => (a.result === 'pending' ? 0 : 1) - (b.result === 'pending' ? 0 : 1) || a.rank - b.rank);
+    if (!items.length) return head + '<div class="lh-clear">Nothing picked yet — ten passes, mixed across the checks and the stores, arrive at 6am.</div>';
+    const left = items.filter(i => i.result === 'pending').length;
+    const day = _spData.day ? new Date(_spData.day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+    return head + `<p class="lr-sp-intro">${_ecEsc(day)} · ${left ? `${left} of ${items.length} left` : `All ${items.length} done`}. Each listing here PASSED one check. Agree, or say what it missed — that goes back to the store and to Claude.</p>
+      <div class="lr-sp-list">${items.map(_spCardHtml).join('')}</div>`;
+}
+// Both answers land on screen at once and save behind it; a failure says so
+// and puts the row back.
+async function _spAnswer(id, payload, local) {
+    const it = (_spData?.items || []).find(i => Number(i.id) === Number(id));
+    if (!it) return;
+    const was = { result: it.result, note: it.note };
+    Object.assign(it, local); ecRender();
+    const res = await _lrPost(payload);
+    if (!res.ok) {
+        Object.assign(it, was); ecRender();
+        await _ltTell('Not Saved', `${it.title || 'This listing'}: ${(res.body && (res.body.detail || res.body.error)) || 'The request failed.'}`, null, 'Spot Check');
+    }
+    _tdData = null;   // Today's counts redraw from the server next time
+}
+async function spAgree(id) { await _spAnswer(id, { action: 'spot-agree', id }, { result: 'agree', note: null }); }
+async function spMiss(id) {
+    const it = (_spData?.items || []).find(i => Number(i.id) === Number(id));
+    if (!it) return;
+    const k = _SP_KIND[it.kind] || _SP_KIND.photos;
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Spot Check', title: 'What Should It Have Flagged?',
+        body: `<p class="lt-ask-say">${_ecEsc(it.title || '')}</p><p class="lt-ask-say">${_ecEsc(k[2])} passed it: ${_ecEsc(it.said || '')}</p>
+               <p class="lt-ask-say">It goes back to <b>${_ecEsc(it.store)}</b> with your note, counts against whoever listed it, and waits in Spot Check Notes for Claude.</p>`,
+        note: { label: 'What Is Wrong?', required: true, placeholder: it.kind === 'title' ? 'e.g. it says 128GB, the photo shows 64GB' : it.kind === 'category' ? 'e.g. a dashcam belongs in Car Electronics' : it.kind === 'details' ? 'e.g. Color says Black, it is Silver' : 'e.g. no photo of the ports',
+                hint: 'Required — the store reads it, and so does Claude.' },
+        go: 'Send It Back', cancel: 'Cancel' });
+    if (!said || !said.note) return;
+    await _spAnswer(id, { action: 'spot-miss', id, note: said.note }, { result: 'graded', note: said.note });
+}
+Object.assign(window, { spAgree, spMiss });
+
 // The DM's page: Today, or whichever job Today opened.
 function _dmHtml() {
+    if (_lrMode === 'spot') return _lrMaySpot() ? _spScreenHtml() : _tdHtml();
 
     if (_lrMode === 'confirm') return _cfScreenHtml();
     if (_lrMode === 'listers') return _flHtml();
@@ -70876,7 +71237,7 @@ function _dmHtml() {
     return _tdHtml();
 }
 
-function lrSetMode(m) { _lrMode = m; if (m === 'today') _spLoad().then(ecRender); ecRender(); _ecSyncChrome(); window.scrollTo({ top: 0 }); }
+function lrSetMode(m) { _lrMode = m; if (m === 'today') _spLoad().then(ecRender); if (m === 'spot') { _spData = null; _spListErr = null; } ecRender(); _ecSyncChrome(); window.scrollTo({ top: 0 }); }
 async function lrOpenStore(st) {
     _ecStore = st; _fqSel = null; _fqFilter = 'all'; _fqWaitView = false; _lrMode = 'store';
     _fqData = null; ecRender();
@@ -71232,10 +71593,80 @@ const _lrMayFull = () => typeof _jumpFeatureVisible === 'function' && _jumpFeatu
 // for pictures).
 const _lrMayMine = () => typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('ec-view-my-fixes');
 const _lrMineOnly = () => _lrMayMine() && !_lrMayFix() && !_lrMaySpot() && !_lrMayFull();
-let _mfData = null, _mfErr = null, _mfSel = null;
+let _mfData = null, _mfErr = null, _mfSel = null, _mfWaitView = false;
 const _mfBusy = new Set();
+// ⚠️ SAMPLE LISTINGS FOR TEST ACCOUNTS (Ethan, 2026-11-27: "show me some dummy
+// data on test employee so I can see the changes"). The server never gives a
+// test account photo flags (test accounts list nothing), so a test session gets
+// these three, drawn here and never written anywhere: a photo flag with missing
+// shots, a wrong-order one, and one already in Being Rechecked. Their buttons
+// act on this page only (_mfSampleAct) — a real mark-sold from a test PIN is
+// refused by the server anyway. Real test cards still show beside them.
+const _MF_PG = 'https://ejzaqmyxxrkmxvzbjeuo.supabase.co/storage/v1/object/public/picture-guide/';
+const _mfPg = (label, path) => ({ label, cond: null, img: _MF_PG + encodeURIComponent(path) });
+const _MF_IPHONE = [_mfPg('Lock Screen', '1795638342717_752421_IMG_9546.jpeg'), _mfPg('Settings About Page', '1795638366105_108495_IMG_9553.jpeg'),
+    _mfPg('Battery Health', '1795638372718_343883_IMG_9552.jpeg'), _mfPg('Screen Off', '1795638382316_526300_IMG_9554.jpeg'),
+    _mfPg('Back of Phone', '1795638386550_373633_IMG_9547.jpeg'), _mfPg('Top Side of Phone', '1795638389775_563937_IMG_9550.jpeg'),
+    _mfPg('Bottom Side of Phone', '1795638392269_468853_IMG_9551.jpeg'), _mfPg('Side of Phone', '1795638395166_343291_IMG_9548.jpeg'),
+    _mfPg('Opposite Side of Phone', '1795638398557_167888_IMG_9549.jpeg')];
+const _MF_CONSOLE = [_mfPg('Front of Console (Console Only)', '1795627832327_380574_IMG_9501.jpeg'), _mfPg('Back of Console', '1795627835458_158902_IMG_9503.jpeg'),
+    _mfPg('Side of Console', 'game-console-05-side-of-console.jpg'), _mfPg('Opposite Side of Console', 'game-console-06-opposite-side-of-console.jpg'),
+    _mfPg('Top of Console', '1795627839090_328042_IMG_9502.jpeg'), _mfPg('Bottom of Console', '1795627842549_780426_IMG_9504.jpeg')];
+const _mfPh = g => g.map(x => ({ thumb: x.img, url: x.img }));
+function _mfSamples() {
+    const iphonePhotos = _mfPh(_MF_IPHONE.filter(g => g.label !== 'Settings About Page' && g.label !== 'Battery Health'));
+    // The console shot back first: the order the guide wants puts the front first.
+    const con = _mfPh(_MF_CONSOLE), conPhotos = [con[1], con[0], con[2], con[3], con[4], con[5]];
+    return {
+        photoItems: [
+            { productId: 'sample-iphone', sample: true, title: 'Apple iPhone 14 Pro 128GB Unlocked Deep Purple (Sample)', sku: 'OVL-SAMPLE-1',
+              price: 549.99, createdAt: new Date(Date.now() - 3 * 3600000).toISOString(), photos: iphonePhotos,
+              lines: [{ kind: 'photos', verdict: 'fix', sheet: 'Apple iPhones', guide: _MF_IPHONE, reorder: null,
+                findings: [{ code: 'missing_shot', shot: 'Settings About Page', text: 'Missing: Settings About Page.' },
+                           { code: 'missing_shot', shot: 'Battery Health', text: 'Missing: Battery Health.' }] }] },
+            { productId: 'sample-console', sample: true, title: 'Sony PlayStation 5 Slim Disc 1TB Console (Sample)', sku: 'OVL-SAMPLE-2',
+              price: 379.99, createdAt: new Date(Date.now() - 26 * 3600000).toISOString(), photos: conPhotos,
+              lines: [{ kind: 'photos', verdict: 'reorder', sheet: 'Game Console', guide: _MF_CONSOLE,
+                reorder: { suggested: [2, 1, 3, 4, 5, 6], current: [1, 2, 3, 4, 5, 6] },
+                findings: [{ code: 'order', text: 'The back of the console is first — the guide starts with the front.' }] }] },
+        ],
+        waiting: [{ productId: 'sample-android', sample: true, title: 'Samsung Galaxy S23 128GB Unlocked Phantom Black (Sample)',
+            photos: [{ thumb: _MF_PG + '1795641360088_372836_IMG_9577.jpeg' }], status: 'fixed',
+            fixedBy: sessionStorage.getItem('speeksUserName') || 'Test Employee', fixedAt: new Date(Date.now() - 20 * 60000).toISOString() }],
+    };
+}
+let _mfSampleState = null;   // the samples as this page has moved them
+function _mfAddSamples() {
+    if (!window._speeksTestSession || !_mfData) return;
+    if (!_mfSampleState) _mfSampleState = _mfSamples();
+    _mfData.photoItems = [...(_mfData.photoItems || []).filter(x => !x.sample), ..._mfSampleState.photoItems];
+    _mfData.waiting = [...(_mfData.waiting || []).filter(x => !x.sample), ..._mfSampleState.waiting];
+}
+// What the real buttons would do, on the samples only.
+async function _mfSampleAct(pid, act) {
+    const st = _mfSampleState; if (!st) return;
+    const i = st.photoItems.findIndex(x => x.productId === pid), w = st.waiting.findIndex(x => x.productId === pid);
+    if (act === 'fixed' && i >= 0) {
+        const it = st.photoItems.splice(i, 1)[0];
+        st.waiting.unshift({ productId: it.productId, sample: true, title: it.title, photos: (it.photos || []).slice(0, 1), status: 'fixed',
+            fixedBy: sessionStorage.getItem('speeksUserName') || 'Test Employee', fixedAt: new Date().toISOString() });
+    } else if ((act === 'sold' || act === 'dismiss') && i >= 0) st.photoItems.splice(i, 1);
+    else if (act === 'undo' && w >= 0) {
+        const it = st.waiting.splice(w, 1)[0];
+        const fresh = _mfSamples().photoItems.find(x => x.productId === pid)
+            || { productId: it.productId, sample: true, title: it.title, sku: 'OVL-SAMPLE-3', price: 429.99, photos: it.photos,
+                 lines: [{ kind: 'photos', verdict: 'fix', guide: [], findings: [{ code: 'missing_shot', shot: 'Storage Information', text: 'Missing: Storage Information.' }] }] };
+        st.photoItems.push(fresh);
+    }
+    _mfSel = null;
+    _mfAddSamples(); ecRender();
+    await _ltTell('Sample Listing', act === 'dismiss' ? 'On a real listing this takes it off your list, and your note goes to Ethan’s rule notes.'
+        : act === 'sold' ? 'On a real listing this takes it off your list and your manager’s. It still counts as a flag.'
+        : act === 'fixed' ? 'On a real listing this moves it to Being Rechecked until the photo check grades the new photos.'
+        : 'On a real listing this puts it back on your list.', null, 'My Listing Corrections');
+}
 async function _mfLoad() {
-    try { _mfData = await _lrFetch('?view=mine'); _mfErr = null; }
+    try { _mfData = await _lrFetch('?view=mine'); _mfErr = null; _mfAddSamples(); }
     catch (e) { _mfErr = e.message || String(e); }
     // Their own flag rate (2026-11-24) — the server returns only their rows.
     // Best-effort: a failure leaves the strip off, never the list.
@@ -71279,7 +71710,7 @@ function _mfChrome() {
     const host = document.getElementById('ecStoreFilter')?.closest('.dd-host'); if (host) host.style.display = 'none';
     const sb = document.getElementById('ecStandbyHost'); if (sb) sb.innerHTML = '';
     const sub = document.getElementById('ecSubtitle');
-    const n = (_mfData?.items || []).length;
+    const n = (_mfData?.items || []).length + (_mfData?.photoItems || []).length;
     if (sub) sub.textContent = `My Listing Corrections · ${n ? n + ' To Fix' : 'All Clear'}`;
 }
 function _mfHtml() {
@@ -71308,7 +71739,11 @@ function _mfHtml() {
             ${(pl.guide || []).length ? `<span class="lr-k">The Guide — Shoot It Like This</span>${_lrGuideStrip(pl.guide, null,
                 new Set(_fqMissingList(pl).map(x => x.toLowerCase())))}` : ''}
             <div class="lr-fixes">${_fqFixHtml(c, pl, _mfData.store, true)}</div>
-            <div class="lr-done"><span class="lr-hint lr-hint-solo">Fix the photos in Shopify. They are checked again by themselves within about 15 minutes of your last change — when they pass, this comes off your list and your manager’s.</span></div>
+            <div class="lr-done">
+              <button type="button" class="lr-btn lr-btn-main" ${busy} onclick="mfMarkFixed('${_ecEsc(c.productId)}')">I Fixed It — Recheck It</button>
+              <button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${busy} onclick="mfMarkSold('${_ecEsc(c.productId)}')">It Sold</button>
+              <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="mfNotWrong('${_ecEsc(c.productId)}')">Not Wrong…</button>
+              <span class="lr-hint">Fix the photos in Shopify first. I Fixed It moves it to Being Rechecked — the photos are checked again within about 15 minutes of your last change.</span></div>
           </div>`
         : `<div class="lr-detail-in">
             ${window._speeksTestSession ? _LR_TEST_NOTE : ''}
@@ -71321,16 +71756,31 @@ function _mfHtml() {
             ${(c.photos || []).length ? _lrPhotos(c.photos, []) : ''}
             <div class="lr-done">
               <button type="button" class="lr-btn lr-btn-main" ${busy} onclick="mfMarkFixed('${_ecEsc(c.productId)}')">I Fixed It — Send For A Final Check</button>
+              <button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${busy} onclick="mfMarkSold('${_ecEsc(c.productId)}')">It Sold</button>
               <span class="lr-hint">Fix it in Shopify first. It gets one final check, and your manager sees it is done.</span></div>
           </div>`;
+    // BEING RECHECKED (2026-11-27): what was marked fixed and waits on the photo
+    // check — off the list above, here until the new grade lands.
+    const waiting = _mfData.waiting || [];
+    const waitHtml = `<div class="lr-detail-in">
+      <div class="lr-head"><div class="lr-head-t"><h3>Being Rechecked</h3>
+        <span class="lr-meta">Marked fixed. The photo check grades them again within about 15 minutes of the last change; anything still wrong comes back to your list.</span></div></div>
+      ${waiting.length ? waiting.map(w => `<div class="lr-wait">
+          <span class="lr-thumb">${w.photos && w.photos[0] ? `<img src="${_ecEsc(w.photos[0].thumb)}" alt="" loading="lazy">` : ''}</span>
+          <span class="lr-row-mid"><span class="lr-row-t">${_ecEsc(w.title || '')}</span>
+            <span class="lr-meta">Being Rechecked${w.fixedBy ? ` · ${_ecEsc(w.fixedBy)}` : ''}</span></span>
+          ${w.status === 'fixed' ? `<button type="button" class="lr-btn lr-btn-ghost" ${_mfBusy.has(w.productId) ? 'disabled' : ''} onclick="mfUndoFixed('${_ecEsc(w.productId)}')">Undo</button>` : ''}
+        </div>`).join('') : '<div class="lr-empty">Nothing Waiting.</div>'}
+    </div>`;
     return `<div class="lr-split">
       <section class="lr-list">
         <div class="lr-list-h"><div class="lr-list-title"><h2>${items.length} Listing Correction${items.length === 1 ? '' : 's'} Requested</h2></div></div>
         ${_mfRateHtml()}
         ${_pqPopBarHtml()}
         <div class="lr-rows">${rows || '<div class="lh-clear">Nothing To Fix.</div>'}</div>
+        <div class="lr-list-f"><div class="lr-list-f-btns"><button type="button" class="lr-btn lr-btn-ghost lr-btn-sm lr-wait-btn${_mfWaitView ? ' lr-wait-on' : ''}" onclick="mfWaiting()">Being Rechecked${waiting.length ? ` ${waiting.length}` : ''}</button></div></div>
       </section>
-      <section class="lr-detail">${detail}</section>
+      <section class="lr-detail">${_mfWaitView ? waitHtml : detail}</section>
     </div>`;
 }
 // ============================================================================
@@ -71483,23 +71933,63 @@ function _mfSeen(pid) {
     c.card.assigneeSeenAt = new Date().toISOString();
     _lrPost({ action: 'mine-seen', productId: pid }).catch(() => {});
 }
-function mfPick(pid) { _mfSel = pid; _mfSeen(pid); ecRender(); _lrScrollTop(); }
-async function mfMarkFixed(pid) {
-    const c = (_mfData?.items || []).find(x => x.productId === pid);
-    const said = await _ltAsk({ kind: 'ok', eyebrow: 'My Listing Corrections', title: 'Mark This Listing Fixed?',
-        body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p>
-               <p class="lt-ask-say">It gets one final check. If something is still wrong, it comes back here with a note.</p>`,
-        go: 'I Fixed It', cancel: 'Not Yet' });
-    if (!said) return;
+function mfPick(pid) { _mfSel = pid; _mfWaitView = false; _mfSeen(pid); ecRender(); _lrScrollTop(); }
+function mfWaiting() { _mfWaitView = !_mfWaitView; ecRender(); _lrScrollTop(); }
+const _mfItem = pid => [...(_mfData?.items || []), ...(_mfData?.photoItems || [])].find(x => x.productId === pid);
+async function _mfRun(pid, payload) {
     _mfBusy.add(pid); ecRender();
-    const res = await _lrPost({ action: 'mark-fixed', store: _mfData.store, productId: pid }).catch(e => ({ ok: false, body: { detail: String(e) } }));
+    const res = await _lrPost({ ...payload, store: _mfData.store, productId: pid }).catch(e => ({ ok: false, body: { detail: String(e) } }));
     _mfBusy.delete(pid);
     if (!res.ok) await _ltTell('That Was Not Saved', (res.body && (res.body.detail || res.body.error)) || 'The request failed.');
     _mfSel = null;
     await _mfLoad(); ecRender();
     if (typeof checkMyFixReminders === 'function') checkMyFixReminders();
 }
-Object.assign(window, { mfPick, mfMarkFixed });
+async function mfMarkFixed(pid) {
+    const c = _mfItem(pid);
+    const photo = c && !c.card;
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'My Listing Corrections', title: 'Mark This Listing Fixed?',
+        body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p>
+               <p class="lt-ask-say">${photo ? 'It moves to Being Rechecked. The photos are checked again within about 15 minutes of your last change; if something is still wrong, it comes back here.'
+                 : 'It gets one final check. If something is still wrong, it comes back here with a note.'}</p>`,
+        go: 'I Fixed It', cancel: 'Not Yet' });
+    if (!said) return;
+    if (c && c.sample) return _mfSampleAct(pid, 'fixed');
+    await _mfRun(pid, { action: 'mark-fixed' });
+}
+async function mfMarkSold(pid) {
+    const c = _mfItem(pid);
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'My Listing Corrections', title: 'Mark This Listing Sold?',
+        body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p><p class="lt-ask-say">${_LR_SOLD_SAY}</p>`,
+        go: 'It Sold', cancel: 'Cancel' });
+    if (!said) return;
+    if (c && c.sample) return _mfSampleAct(pid, 'sold');
+    await _mfRun(pid, { action: 'mark-sold' });
+}
+// NOT WRONG on the lister's own photo flag (Ethan, 2026-11-27) — the same ask,
+// the same required note, as the Fix Queue's fqDismissPhotos. It goes through
+// listing-review (mine-dismiss), since a lister cannot reach picture-quality,
+// and lands in Listing Health Notes beside the managers' notes.
+async function mfNotWrong(pid) {
+    const c = _mfItem(pid);
+    const l = c && c.lines && c.lines[0];
+    const isReorder = !!(l && l.verdict === 'reorder');
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'My Listing Corrections',
+        title: isReorder ? 'Keep The Current Photo Order?' : 'Are These Photos Fine As They Are?',
+        body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p>`,
+        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true,
+                placeholder: 'e.g. the serial is under the battery cover',
+                hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
+        go: 'Not Wrong', cancel: 'Cancel' });
+    if (!said || !said.note) return;
+    if (c && c.sample) return _mfSampleAct(pid, 'dismiss');
+    await _mfRun(pid, { action: 'mine-dismiss', reason: said.note });
+}
+async function mfUndoFixed(pid) {
+    if (String(pid).startsWith('sample-')) return _mfSampleAct(pid, 'undo');
+    await _mfRun(pid, { action: 'undo-fixed' });
+}
+Object.assign(window, { mfPick, mfMarkFixed, mfMarkSold, mfNotWrong, mfUndoFixed, mfWaiting });
 
 async function _frLoadList() {
     _frList = null; _frListErr = null;
@@ -72022,6 +72512,70 @@ function _lhToolFindings(r) {
         i === 0 && photos[0] ? { photo: photos[0] } : {}));
 }
 
+// ⚠️ WHO READS THE PHOTO NOTES (Ethan, 2026-12-01: "I don't believe photo Not
+// Wrong dismissals are going to listing health notes with the rest"). They
+// were — picture_quality_reviews kept every one — but the notes tool only READ
+// them for someone holding ec-view-picture-quality, and that tool is parked
+// (v3.9.3), so nobody did. The Not Wrong buttons that write them live on the
+// Fix Queue and My Listing Corrections now, and picture-quality's own scopeFor
+// already lets a Fix Queue holder in. So: any of the three.
+const _lhMayPq = () => typeof _jumpFeatureVisible !== 'function'
+    || ['ec-view-picture-quality', 'ec-view-fix-queue', 'ec-view-spot-check'].some(k => _jumpFeatureVisible(k));
+// Categories (shopify-recat): its Not Wrong is a skip with a reason. Same reach.
+const _lhMayCat = () => typeof _jumpFeatureVisible !== 'function'
+    || ['ec-view-categories', 'ec-view-fix-queue', 'ec-view-spot-check'].some(k => _jumpFeatureVisible(k));
+
+// --- Listing Health Notes: Categories' Not Wrong notes (2026-12-01) ---------------
+// "All not wrong dismissals for all the tools on SPEEKS Connect." A category
+// Not Wrong was kept with the skip (collection_skips.reason) and read by nobody.
+let _lhToolCat = null;  // shopify-recat?view=feedback, or { error }
+function _lhToolCatHtml() {
+    const fb = _lhToolCat;
+    if (!fb) return '';
+    if (fb.error) return `<div class="lh-tool-pq"><div class="lh-tool-h">Categories</div><div class="lh-tool-err"><b>Could not read the category notes.</b><span>${_ecEsc(fb.error)}</span></div></div>`;
+    const n = fb.total || 0;
+    if (!n) return `<div class="lh-tool-pq"><div class="lh-tool-h">Categories</div><div class="lh-tool-clear"><div class="lh-tool-clear-h"><span class="lh-tool-tick">✓</span>
+        <b>No Category Notes Waiting.</b></div><span>When a store says a listing's category is right and writes why, it lands here.</span></div></div>`;
+    const groups = (fb.groups || []).map(g => `<div class="lh-tool-grp"><div class="lh-tool-grp-h"><span class="lh-tool-grp-n">${g.n}</span><span>${_ecEsc(g.label)}</span></div>
+      ${(g.rows || []).map(r => `<div class="lh-tool-row"><div class="lh-tool-note">“${_ecEsc(r.note || '')}”</div>
+        <div class="lh-tool-meta"><span class="lh-sku">${_ecEsc(r.sku || '—')}</span><span>${_ecEsc(r.store || '')}</span><span>${_ecEsc(r.by || '')}${r.at ? ` · ${_ecEsc(_lhWhen(r.at))}` : ''}</span></div>
+        <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
+        ${(r.in || []).length ? `<div class="lh-tool-ttl"><span class="lt-lab">Sits In</span><span>${_ecEsc(r.in.join(', '))}</span></div>` : ''}
+        ${r.said ? `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(r.said)}</span></div>` : ''}</div>`).join('')}</div>`).join('');
+    return `<div class="lh-tool-pq"><div class="lh-tool-h">Categories</div>
+      <div class="lt-ask-bar"><span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Category Check Was Wrong</span>
+        <button class="lt-ask-btn" onclick="lhToolCatCopy(this)">Copy The Ask For Claude</button></div>
+      ${groups}
+      <div class="lh-tool-finish"><span>Once Claude has been through them:</span>
+        <button class="lh-tool-done-btn" onclick="lhToolCatDone()">Clear ${n} Note${n === 1 ? '' : 's'}</button></div></div>`;
+}
+function lhToolCatCopy(button) {
+    if (!_lhToolCat || !_lhToolCat.ask) return;
+    navigator.clipboard.writeText(_lhToolCat.ask).then(() => _copyFlash(button))
+        .catch(() => _ltTell('Could Not Reach The Clipboard', 'Your browser refused the copy. Select the notes and copy them by hand.', null, 'Listing Health'));
+}
+async function lhToolCatDone() {
+    const fb = _lhToolCat;
+    if (!fb || !fb.total) return;
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: `Clear ${fb.total} Category Note${fb.total === 1 ? '' : 's'}?`,
+        body: '<p class="lt-ask-say">Do this once Claude has been through them. Nothing on any listing changes.</p>', go: 'Clear Them', cancel: 'Not Yet' });
+    if (!said) return;
+    await _rcPost({ action: 'triaged', keys: fb.keys || [] });
+    try { _lhToolCat = await _rcFetchFeedback(); } catch (_) { _lhToolCat = { total: 0, groups: [] }; }
+    renderListingHealthTool();
+}
+async function _rcFetchFeedback() {
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    const r = await fetch(`${RECAT_URL}?view=feedback&days=30&v=${Date.now()}`, { headers: { 'x-user-pin': pin } });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || body.error || `Request failed (${r.status})`);
+    // An older shopify-recat has no feedback view and answers with a dry run —
+    // that is "could not read", never "nothing waiting".
+    if (typeof body.total !== 'number') throw new Error('The category notes are not switched on yet (shopify-recat needs deploying).');
+    return body;
+}
+Object.assign(window, { lhToolCatCopy, lhToolCatDone });
+
 let _lhToolFb = null;
 let _lhToolPq = null;   // picture-quality?view=feedback, or { error }
 
@@ -72127,6 +72681,12 @@ async function openListingHealthTool() {
     _lhToolFb = null;
     _lhToolPq = null;
     _lhToolDt = null;
+    _lhToolCat = null;
+    if (_lhMayCat()) {
+        _rcFetchFeedback()
+            .then(fb => { _lhToolCat = fb; if (_lhToolFb) renderListingHealthTool(); })
+            .catch(e => { _lhToolCat = { error: e.message || String(e) }; if (_lhToolFb) renderListingHealthTool(); });
+    }
     // The Details Check's notes — the DM's (the server answers only DM / CEO).
     if (/district manager|ceo|mocd/i.test(sessionStorage.getItem('speeksUserRole') || '')) {
         _ldFetch('?view=feedback&days=30')
@@ -72135,7 +72695,7 @@ async function openListingHealthTool() {
     }
     // Picture Quality's notes, alongside — only for a reader who holds that
     // tool, and a failure there must not take the title notes down with it.
-    if (typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('ec-view-picture-quality')) {
+    if (_lhMayPq()) {
         _pqFetch('?view=feedback&days=30')
             .then(fb => { _lhToolPq = fb; if (_lhToolFb) renderListingHealthTool(); })
             .catch(e => { _lhToolPq = { error: e.message || String(e) }; if (_lhToolFb) renderListingHealthTool(); });
@@ -72199,7 +72759,7 @@ function renderListingHealthTool() {
             <b>No Title Notes Waiting.</b></div>
           <span>When somebody dismisses a title suggestion and writes why the rule
            was wrong, it lands here.</span>
-        </div>${doneHtml}${_lhToolPqHtml()}${_lhToolDtHtml()}`;
+        </div>${doneHtml}${_lhToolPqHtml()}${_lhToolDtHtml()}${_lhToolCatHtml()}`;
         return;
     }
     // Grouped by the rule that fired, the same way the ask is — one dismissal is
@@ -72281,7 +72841,7 @@ function renderListingHealthTool() {
              things. The count carries its own noun and pluralises with it. -->
         <button class="lh-tool-done-btn" onclick="lhToolDone()">Clear ${n} Note${n === 1 ? '' : 's'}</button>
       </div>
-      ${doneHtml}${_lhToolPqHtml()}${_lhToolDtHtml()}`;
+      ${doneHtml}${_lhToolPqHtml()}${_lhToolDtHtml()}${_lhToolCatHtml()}`;
 }
 
 // Copies, then marks these notes read so the next ask carries only new ones.
@@ -72760,8 +73320,8 @@ function _ltDenyKind(r) {
         ? { as: 'ebay-stale', label: 'Ours Is Fine',
             hint: 'Our Shopify title is right as it is — it is the eBay copy that needs correcting, and Marketplace Connect owns that. Clears the row without recording this as a bad rule.',
             ask: 'Confirm our Shopify title here is the right one?\n\nThis clears the row and records that the EBAY listing is the copy that needs correcting. Nothing is changed on either listing.' }
-        // "Dismiss", the word all three tools use (2026-09-30). It was Deny.
-        : { as: 'not-a-problem', label: 'Dismiss',
+        // "Not Wrong", the word all three tools use (Ethan, 2026-11-27: "I like Not Wrong better than Dismiss"). It was Dismiss, and before that Deny.
+        : { as: 'not-a-problem', label: 'Not Wrong',
             hint: 'This title is fine as it is — the finding was wrong.',
             ask: 'Why is this title fine as it is?' };
 }
@@ -72920,8 +73480,8 @@ function _ltAskFill(bodyHtml, goLabel) {
 
 // Something went wrong, or something landed half-done. One button, and it is
 // never called for anything the person can act on inside the dialog.
-function _ltTell(title, say, kind) {
-    return _ltAsk({ kind: kind || 'bad', eyebrow: 'Listing Titles', title,
+function _ltTell(title, say, kind, eyebrow) {
+    return _ltAsk({ kind: kind || 'bad', eyebrow: eyebrow || 'Listing Titles', title,
                     body: `<p class="lt-ask-say">${_ecEsc(say)}</p>`,
                     cancel: null, go: 'Got It' });
 }
@@ -73080,7 +73640,7 @@ async function ltDeny(pid) {
                     against the rule that raised it.</p>`,
             go: 'Ours Is Fine', cancel: 'Cancel' })
         : await _ltAsk({
-            kind: 'warn', eyebrow: 'Dismiss This Finding',
+            kind: 'warn', eyebrow: 'Not Wrong',
             title: 'Is This Title Fine As It Is?',
             body: `<div class="lt-ask-pair"><div class="lt-now">
                      <span class="lt-lab">Title</span>
@@ -73088,8 +73648,8 @@ async function ltDeny(pid) {
             note: { label: 'Why Is It Fine?', required: true,
                     placeholder: 'e.g. the model name really does repeat on the box',
                     hint: 'Required — shown in Confirmed Correct on this tab, and it is how we find'
-                        + ' out a rule is wrong. Four dismissals of one rule is a rule to go and fix.' },
-            go: 'Dismiss It', cancel: 'Cancel' });
+                        + ' out a rule is wrong. Four of these on one rule is a rule to go and fix.' },
+            go: 'Not Wrong', cancel: 'Cancel' });
     if (!said) return;
     const reason = said.note || '';
     _ltBusy.add(pid); ecRender();
@@ -73370,7 +73930,7 @@ function _rcHtml() {
                     onclick="rcFileOne(this.dataset.id, this)">Submit</button>
             <button class="ec-btn ec-btn-sm ec-btn-off" data-id="${id}"
                     title="${_rcMode === 'misfiled' ? 'Leave it on the shelf it is on and stop offering it' : 'Leave it in Other and stop offering it'}"
-                    onclick="rcSkip(this.dataset.id, this)">Dismiss</button>
+                    onclick="rcSkip(this.dataset.id, this)">Not Wrong</button>
           </td>
         </tr>`;
     }).join('');
@@ -73572,10 +74132,10 @@ async function rcFileSelected() {
 window.rcFileSelected = rcFileSelected;
 
 async function rcSkip(id, btn) {
-    if (btn) { btn.disabled = true; btn.textContent = 'Dismissing…'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     const res = await _rcPost({ action: 'skip', store: _ecStore, productId: id });
     if (!res.ok) {
-        if (btn) { btn.disabled = false; btn.textContent = 'Dismiss'; }
+        if (btn) { btn.disabled = false; btn.textContent = 'Not Wrong'; }
         alert(res.body?.detail || res.body?.error || 'Could not skip that.');
         return;
     }
@@ -76452,4 +77012,803 @@ function arcLauncherFill(root) {
         + '<span class="arc-l-body"><span class="arc-l-t">SPEEKSNET ARCADE</span><span class="arc-l-s">Score ' + _arcFmt(s.score) + ' · ' + _arcFmt(s.tickets) + ' tickets</span></span>'
         + '<span class="arc-l-go">Play</span>';
     el.setAttribute('aria-label', 'Enter the SPEEKSNET Arcade');
+}
+
+
+// ============================================================================
+// 24c. MODULE: STAFF SCHEDULE   (Operations → Schedule, operations.html#schedule)
+// ----------------------------------------------------------------------------
+// Replaces Gusto's schedule builder (Ethan, 2026-11-30). NOT connected to
+// Gusto — "We don't need this to talk to Gusto." Gusto keeps payroll and
+// clock-in; this is where a manager builds the week and the team reads it.
+//
+// FIRST CUT, NO STAFFING RULES. "Just build a schedule tool where the manager
+// can build a schedule and then after we can add in rules." The rules he has
+// given (40h / managers 45, closed Sunday, 30-min unpaid break, two openers at
+// 9:30 + two closers to 7:15, Manager/ASM open and close, one weekday off) are
+// in docs/plans/staff-scheduling.md. The presets in the shift editor use his
+// times so building is quick, but nothing checks a week yet.
+//
+// What it does, from his complaints about Gusto:
+//   • COPY LAST WEEK in one click, and SAVED TEMPLATES ("4 Person Week",
+//     "3 Person Week"). A template is rows ("slots"), not people, so it fits a
+//     store after someone new starts: applying it asks who goes in each slot,
+//     pre-filled by the person it was saved from, then by role, then in order.
+//   • DRAG a shift to another cell to move it; drop it on someone else's shift
+//     and the two SWAP, so nobody's shift is lost or doubled; hold Ctrl (⌘ on a
+//     Mac) to copy instead. Ethan deferred the final drag behaviour until the
+//     rules exist ("once we have the rules in place") — swap is the safe
+//     default meanwhile.
+//   • AUTOSAVE. Every change saves the whole week a moment later; a second tab
+//     that loaded an older copy is refused (409) rather than wiping changes.
+//   • PUBLISH: the team gets a "New Schedule Posted" card in their SPEEKSNET
+//     feed, and the manager gets PRINT for the wall / a picture to text.
+//     Changes are made by text or in person (Ethan) — staff only read it.
+//
+// Server: the `schedule` edge function (migration 0217). Names and ids come
+// from the PIN there; Feature Access keys nav-schedule / schedule-edit are
+// re-checked there with the same defaults as FEATURE_CATALOG. Times are
+// minutes after midnight, Central; days are plain dates; one entry per person
+// per day (a shift, Off or PTO).
+// ============================================================================
+
+const SCHEDULE_URL = `${_BASE}/schedule`;
+
+// Mon–Sat. The stores are closed Sunday (Ethan, 2026-11-30); when a rule for
+// Sunday lands, this is the one place to open it up.
+const SCH_DAYS = [0, 1, 2, 3, 4, 5];   // offsets from the Monday
+const SCH_DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+// Shortcuts in the shift editor, from Ethan's times: openers 9:30 (a manager
+// 9:15), closers until 7:15 (4:15 Saturday), 30-minute unpaid break. Only
+// shortcuts — the manager can type any time.
+const SCH_PRESETS = {
+    weekday: [
+        { label: 'Open',          s: 570, e: 1080 },   // 9:30–6:00
+        { label: 'Manager Open',  s: 555, e: 1125 },   // 9:15–6:45
+        { label: 'Mid',           s: 600, e: 1110 },   // 10:00–6:30
+        { label: 'Close',         s: 645, e: 1155 },   // 10:45–7:15
+        { label: 'Manager Close', s: 585, e: 1155 },   // 9:45–7:15
+    ],
+    saturday: [
+        { label: 'Open',          s: 570, e: 975 },    // 9:30–4:15
+        { label: 'Manager Open',  s: 555, e: 975 },    // 9:15–4:15
+        { label: 'Late',          s: 600, e: 975 },    // 10:00–4:15
+    ],
+};
+
+let _sch = null;            // last GET: { me, can, stores, store, week_start, week, people, others, templates, prev_week_shifts }
+let _schCells = {};         // 'uid|YYYY-MM-DD' → { user_id, day, kind, start_min, end_min, break_min, note }
+let _schExtra = [];         // people from another store added to this week before they have a shift
+let _schStore = null;       // chosen store (corp roles pick; everyone else = their own)
+let _schWeek = null;        // Monday YYYY-MM-DD
+let _schLoading = false;
+let _schSaveTimer = null;
+let _schSaving = false;
+let _schSaveAgain = false;
+let _schSaveState = '';     // '', 'saving', 'saved', 'error', 'conflict'
+let _schSaveErr = '';
+let _schBase = null;        // updated_at the open copy was loaded at (conflict check)
+let _schEdit = null;        // { uid, day } the shift editor is open on
+let _schDrag = null;        // { uid, day } being dragged
+let _schDialog = null;      // { kind, ... } what the dialog's OK does
+
+// ---- small helpers ----------------------------------------------------------
+function _schPin() { return sessionStorage.getItem('speeksUserPin') || ''; }
+function _schAddDays(d, n) { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+function _schMonday(d) { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return _schAddDays(d, w === 0 ? -6 : 1 - w); }
+function _schToday() { return _kpiCentralToday(); }
+function _schDates() { return SCH_DAYS.map(i => _schAddDays(_schWeek, i)); }
+function _schKey(uid, day) { return uid + '|' + day; }
+function _schCanEdit() { return !!(_sch && _sch.can && _sch.can.editStore); }
+// 9:30, 6:00 — no am/pm, the way a schedule on the wall reads. Hours run 6a–11p,
+// so the tooltip carries am/pm for anyone who wants it.
+function _schT(m) {
+    if (m == null) return '';
+    let h = Math.floor(m / 60) % 24; const mm = m % 60;
+    h = h % 12 || 12;
+    return h + ':' + String(mm).padStart(2, '0');
+}
+function _schTAmPm(m) {
+    if (m == null) return '';
+    const h24 = Math.floor(m / 60) % 24;
+    return _schT(m) + (h24 < 12 ? ' am' : ' pm');
+}
+function _schToInput(m) { return m == null ? '' : String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+function _schFromInput(v) { const m = /^(\d{1,2}):(\d{2})/.exec(v || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+function _schPaid(c) { return (c && c.kind === 'shift') ? Math.max(0, c.end_min - c.start_min - (c.break_min || 0)) : 0; }
+function _schH(min) { const h = min / 60; return (Math.round(h * 100) / 100).toString().replace(/\.0+$/, '') + 'h'; }
+function _schDayLabel(d, withYear) {
+    const x = new Date(d + 'T12:00:00Z');
+    return x.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: withYear ? 'numeric' : undefined });
+}
+function _schWeekLabel(withYear) {
+    const ds = _schDates();
+    return _schDayLabel(ds[0]) + ' – ' + _schDayLabel(ds[ds.length - 1], withYear);
+}
+function _schRoleShort(role) {
+    const r = String(role || '').toLowerCase();
+    if (r.includes('assistant')) return 'ASM';
+    if (r.includes('manager')) return 'Manager';
+    if (r === 'former') return 'Former';
+    return 'Team Member';
+}
+function _schPeople() {
+    const base = (_sch && _sch.people) || [];
+    const ids = new Set(base.map(p => p.id));
+    return base.concat(_schExtra.filter(p => !ids.has(p.id)));
+}
+function _schPerson(uid) { return _schPeople().find(p => p.id === uid) || null; }
+function _schMeId() { return (_sch && _sch.me && _sch.me.id) || null; }
+
+// ---- load ---------------------------------------------------------------------
+async function schLoad(quiet) {
+    const body = document.getElementById('schBody');
+    if (!body || _schLoading) return;
+    const pin = _schPin();
+    if (!pin) { body.innerHTML = '<div class="status-message">The schedule needs a PIN sign-in. Sign out and back in with your PIN.</div>'; return; }
+    // The feed card hands over the week it was about.
+    if (!_schWeek) { try { const w = sessionStorage.getItem('speeksSchWeek'); if (w) { _schWeek = _schMonday(w); sessionStorage.removeItem('speeksSchWeek'); } } catch (e) {} }
+    if (!_schWeek) _schWeek = _schMonday(_schToday());
+    // Leaving with a save still queued would lose it — send it now.
+    if (_schSaveTimer) { clearTimeout(_schSaveTimer); _schSaveTimer = null; await _schSaveNow(); }
+    _schLoading = true;
+    if (!quiet) body.innerHTML = '<div class="status-message">Loading the schedule…</div>';
+    try {
+        const q = '?week=' + _schWeek + (_schStore ? '&store=' + encodeURIComponent(_schStore) : '') + '&v=' + Date.now();
+        const res = await fetch(SCHEDULE_URL + q, { headers: { 'x-user-pin': pin } });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.success === false) throw new Error(json.error || ('HTTP ' + res.status));
+        _sch = json;
+        _schStore = json.store || _schStore;
+        _schWeek = json.week_start || _schWeek;
+        _schBase = json.week ? json.week.updated_at : null;
+        _schCells = {};
+        (json.shifts || []).forEach(s => { _schCells[_schKey(String(s.user_id), s.day)] = Object.assign({}, s, { user_id: String(s.user_id) }); });
+        // Keep any floater added this session if they're still not on the roster list.
+        const ids = new Set((json.people || []).map(p => p.id));
+        _schExtra = _schExtra.filter(p => !ids.has(p.id) && p._store === _schStore && p._week === _schWeek);
+        if (_schSaveState !== 'error' && _schSaveState !== 'conflict') _schSaveState = '';
+        schRender();
+        // Opening the tab is reading the schedule: the feed card can go.
+        _schMarkSeen((json.week && json.week.published_at) || null);
+    } catch (err) {
+        body.innerHTML = '<div class="status-message">Couldn\'t load the schedule — ' + escapeHtml(err.message || 'network error') + '. <button class="prj-link" onclick="schLoad()">Try Again</button></div>';
+    } finally {
+        _schLoading = false;
+    }
+}
+function schSetStore(v) { _schStore = v || null; _schExtra = []; schLoad(); }
+function schShiftWeek(n) { _schWeek = _schAddDays(_schWeek || _schMonday(_schToday()), 7 * n); _schExtra = []; schLoad(); }
+function schThisWeek() { _schWeek = _schMonday(_schToday()); _schExtra = []; schLoad(); }
+
+// Realtime ping (_RT_TOOL_CHECKS.schedule): a publish or an edit elsewhere.
+// Never reload under someone mid-edit — their own autosave carries the base.
+function schRealtimeRefresh() {
+    if (typeof checkSchedulePosted === 'function') checkSchedulePosted();
+    const pane = document.getElementById('ops-pane-schedule');
+    if (!pane || !pane.classList.contains('active')) return;
+    if (_schCanEdit()) return;
+    schLoad(true);
+}
+
+// ---- render ---------------------------------------------------------------------
+function schRender() {
+    const body = document.getElementById('schBody');
+    if (!body || !_sch) return;
+    const sel = document.getElementById('schStoreSelect');
+    if (sel) {
+        const stores = _sch.stores || [];
+        if (stores.length > 1) {
+            sel.innerHTML = stores.map(s => '<option value="' + s + '"' + (s === _schStore ? ' selected' : '') + '>' + s + '</option>').join('');
+            sel.style.display = '';
+        } else sel.style.display = 'none';
+    }
+    const sub = document.getElementById('schSubtitle');
+    if (!_sch.store) {
+        if (sub) sub.textContent = '';
+        body.innerHTML = '<div class="status-message">Pick a store to see its schedule.</div>';
+        return;
+    }
+    const edit = _schCanEdit();
+    const w = _sch.week;
+    if (sub) sub.textContent = _sch.store + ' · Week of ' + _schWeekLabel(true);
+
+    // ---- toolbar ----
+    let status;
+    if (!w || w.status !== 'published') status = edit ? '<span class="sch-pill sch-pill-draft">Draft — Not Posted</span>' : '';
+    else if (w.changed_since_publish && edit) status = '<span class="sch-pill sch-pill-warn" title="The team already sees these changes; posting again sends them a new notice.">Changed Since Posted</span>';
+    else status = '<span class="sch-pill sch-pill-live" title="Posted ' + escapeHtml(_prjDate(w.published_at)) + (w.published_by ? ' by ' + escapeHtml(w.published_by) : '') + '">Posted ' + escapeHtml(_prjDate(w.published_at)) + '</span>';
+    const saveTxt = { saving: 'Saving…', saved: 'Saved', error: 'Not saved — ' + _schSaveErr, conflict: _schSaveErr }[_schSaveState] || '';
+    const saveHtml = saveTxt ? '<span class="sch-save sch-save-' + _schSaveState + '" id="schSaveState">' + escapeHtml(saveTxt)
+        + (_schSaveState === 'error' ? ' <button class="prj-link" onclick="_schSaveNow()">Retry</button>' : '')
+        + (_schSaveState === 'conflict' ? ' <button class="prj-link" onclick="_schSaveState=\'\';schLoad()">Reload</button>' : '') + '</span>'
+        : '<span class="sch-save" id="schSaveState"></span>';
+    const thisWeek = _schMonday(_schToday());
+    const nav = '<div class="sch-weeknav">'
+        + '<button class="sch-iconbtn" onclick="schShiftWeek(-1)" aria-label="Previous week" title="Previous week"><svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg></button>'
+        + '<span class="sch-weeklabel">' + escapeHtml(_schWeekLabel()) + '</span>'
+        + '<button class="sch-iconbtn" onclick="schShiftWeek(1)" aria-label="Next week" title="Next week"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg></button>'
+        + (_schWeek !== thisWeek ? '<button class="sch-btn sch-btn-ghost" onclick="schThisWeek()">This Week</button>' : '')
+        + '</div>';
+    let actions = '';
+    if (edit) {
+        const hasAny = Object.keys(_schCells).length > 0;
+        const published = w && w.status === 'published';
+        actions = '<div class="sch-actions">'
+            + '<button class="sch-btn" onclick="schCopyLastWeek()"' + (_sch.prev_week_shifts ? '' : ' disabled title="Last week has nothing on it"') + '>Copy Last Week</button>'
+            + '<button class="sch-btn" onclick="schTemplates()">Templates</button>'
+            + '<button class="sch-btn" onclick="schPrint()"' + (hasAny ? '' : ' disabled') + '>Print</button>'
+            + (published
+                ? (w.changed_since_publish ? '<button class="sch-btn sch-btn-go" onclick="schPublish()">Post Changes</button>' : '')
+                  + '<button class="sch-btn sch-btn-ghost" onclick="schUnpublish()">Back to Draft</button>'
+                : '<button class="sch-btn sch-btn-go" onclick="schPublish()"' + (hasAny ? '' : ' disabled') + '>Publish</button>')
+            + (!published && hasAny ? '<button class="sch-btn sch-btn-ghost" onclick="schClearWeek()">Clear Week</button>' : '')
+            + '</div>';
+    } else if (w && w.status === 'published') {
+        actions = '<div class="sch-actions"><button class="sch-btn" onclick="schPrint()">Print</button></div>';
+    }
+    const toolbar = '<div class="sch-toolbar">' + nav + '<div class="sch-status">' + status + saveHtml + '</div>' + actions + '</div>';
+
+    // ---- staff, week not posted ----
+    if (!edit && (!w || w.status !== 'published')) {
+        body.innerHTML = toolbar + '<div class="sch-empty">' + (_schWeek < thisWeek
+            ? 'No schedule was posted for this week.'
+            : 'The schedule for the week of ' + escapeHtml(_schWeekLabel()) + ' hasn\'t been posted yet.') + '</div>';
+        return;
+    }
+    body.innerHTML = toolbar + _schGridHtml(edit) + (edit ? _schFootHtml() : '');
+}
+
+function _schGridHtml(edit) {
+    const dates = _schDates();
+    const today = _schToday();
+    const people = _schPeople();
+    const me = _schMeId();
+    let h = '<div class="sch-gridwrap"><table class="sch-grid' + (edit ? ' sch-grid-edit' : '') + '"><thead><tr><th class="sch-who">Team Member</th>';
+    dates.forEach((d, i) => {
+        h += '<th class="' + (d === today ? 'sch-today' : '') + '"><span class="sch-dow">' + SCH_DOW[SCH_DAYS[i]] + '</span><span class="sch-date">' + escapeHtml(_schDayLabel(d)) + '</span></th>';
+    });
+    h += '<th class="sch-tot">Hours</th></tr></thead><tbody>';
+    if (!people.length) h += '<tr><td colspan="' + (dates.length + 2) + '" class="sch-none">Nobody is on this store\'s roster yet.</td></tr>';
+    people.forEach(p => {
+        let weekMin = 0;
+        let row = '<tr class="' + (p.id === me ? 'sch-me' : '') + '"><th class="sch-who"><span class="sch-name">' + escapeHtml(p.name) + '</span><span class="sch-role">'
+            + escapeHtml(_schRoleShort(p.role) + (p.store && p.store !== _schStore ? ' · ' + p.store : '')) + '</span></th>';
+        dates.forEach(d => {
+            const c = _schCells[_schKey(p.id, d)];
+            weekMin += _schPaid(c);
+            const tdAttrs = edit
+                ? ' data-uid="' + escapeHtml(p.id) + '" data-day="' + d + '" onclick="schOpenCell(this)" ondragover="schDragOver(event)" ondragleave="schDragLeave(event)" ondrop="schDrop(event)"'
+                : '';
+            row += '<td class="sch-cell' + (d === today ? ' sch-today' : '') + '"' + tdAttrs + '>' + _schChip(c, edit, p.id, d) + '</td>';
+        });
+        row += '<td class="sch-tot"><b>' + (weekMin ? _schH(weekMin) : '—') + '</b></td></tr>';
+        h += row;
+    });
+    h += '</tbody><tfoot><tr><th class="sch-who">On Shift</th>';
+    let all = 0;
+    dates.forEach(d => {
+        let n = 0, mins = 0;
+        people.forEach(p => { const c = _schCells[_schKey(p.id, d)]; if (c && c.kind === 'shift') { n++; mins += _schPaid(c); } });
+        all += mins;
+        h += '<td class="sch-daytot' + (d === today ? ' sch-today' : '') + '">' + (n ? '<b>' + n + '</b> <span>' + (n === 1 ? 'person' : 'people') + ' · ' + _schH(mins) + '</span>' : '<span>—</span>') + '</td>';
+    });
+    h += '<td class="sch-tot"><b>' + (all ? _schH(all) : '—') + '</b></td></tr></tfoot></table></div>';
+    return h;
+}
+
+function _schChip(c, edit, uid, day) {
+    if (!c) return edit ? '<span class="sch-add" aria-hidden="true">+</span>' : '';
+    const drag = edit ? ' draggable="true" ondragstart="schDragStart(event)" ondragend="schDragEnd(event)" data-uid="' + escapeHtml(uid) + '" data-day="' + day + '"' : '';
+    const note = c.note ? '<span class="sch-note" title="' + escapeHtml(c.note) + '">' + escapeHtml(c.note) + '</span>' : '';
+    if (c.kind === 'off') return '<div class="sch-chip sch-chip-off"' + drag + '><b>Off</b>' + note + '</div>';
+    if (c.kind === 'pto') return '<div class="sch-chip sch-chip-pto"' + drag + '><b>PTO</b>' + note + '</div>';
+    const tip = _schTAmPm(c.start_min) + ' – ' + _schTAmPm(c.end_min) + (c.break_min ? ' · ' + c.break_min + '-min unpaid break' : ' · no break');
+    return '<div class="sch-chip"' + drag + ' title="' + escapeHtml(tip) + '"><b>' + _schT(c.start_min) + '–' + _schT(c.end_min) + '</b><span>' + _schH(_schPaid(c)) + '</span>' + note + '</div>';
+}
+
+// Add someone from another store (a floater covering a shift).
+function _schFootHtml() {
+    const others = ((_sch && _sch.others) || []).filter(o => !_schPeople().some(p => p.id === o.id));
+    if (!others.length) return '';
+    return '<div class="sch-foot"><label class="sch-foot-lbl" for="schAddOther">Covering from another store:</label>'
+        + '<select id="schAddOther" class="kpi-select" onchange="schAddOther(this)"><option value="">Add someone…</option>'
+        + others.map(o => '<option value="' + escapeHtml(o.id) + '">' + escapeHtml(o.name + ' (' + o.store + ')') + '</option>').join('')
+        + '</select></div>';
+}
+function schAddOther(sel) {
+    const o = ((_sch && _sch.others) || []).find(x => x.id === sel.value);
+    if (o) _schExtra.push(Object.assign({}, o, { _store: _schStore, _week: _schWeek }));
+    schRender();
+}
+
+// ---- the shift editor ------------------------------------------------------------
+function schOpenCell(td) {
+    if (!_schCanEdit() || !td) return;
+    const uid = td.getAttribute('data-uid'), day = td.getAttribute('data-day');
+    const p = _schPerson(uid);
+    if (!p) return;
+    _schEdit = { uid, day };
+    const c = _schCells[_schKey(uid, day)] || null;
+    const isSat = new Date(day + 'T12:00:00Z').getUTCDay() === 6;
+    const presets = isSat ? SCH_PRESETS.saturday : SCH_PRESETS.weekday;
+    const dates = _schDates();
+    document.getElementById('schShiftTitle').textContent = p.name;
+    document.getElementById('schShiftSub').textContent = new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'short', day: 'numeric' });
+    document.getElementById('schShiftMsg').textContent = '';
+    const kind = c ? c.kind : 'shift';
+    const s = c && c.kind === 'shift' ? c.start_min : presets[0].s;
+    const e = c && c.kind === 'shift' ? c.end_min : presets[0].e;
+    const brk = c && c.kind === 'shift' ? c.break_min : 30;
+    const brks = [0, 15, 30, 45, 60];
+    let h = '<div class="sch-kind" role="radiogroup" aria-label="Type">'
+        + ['shift', 'off', 'pto'].map(k => '<button type="button" class="sch-kind-btn' + (k === kind ? ' active' : '') + '" data-kind="' + k + '" onclick="schPickKind(\'' + k + '\')">' + ({ shift: 'Shift', off: 'Day Off', pto: 'PTO' })[k] + '</button>').join('')
+        + '</div>'
+        + '<div class="sch-shift-times" id="schShiftTimes"' + (kind === 'shift' ? '' : ' hidden') + '>'
+        + '<div class="sch-presets">' + presets.map(pr => '<button type="button" class="sch-preset" onclick="schPreset(' + pr.s + ',' + pr.e + ')">' + escapeHtml(pr.label) + '<span>' + _schT(pr.s) + '–' + _schT(pr.e) + '</span></button>').join('') + '</div>'
+        + '<div class="sch-time-row">'
+        + '<label><span class="form-label-caps">Start</span><input type="time" step="900" id="schStart" class="form-input-lg" value="' + _schToInput(s) + '" oninput="_schShiftPreview()"></label>'
+        + '<label><span class="form-label-caps">End</span><input type="time" step="900" id="schEnd" class="form-input-lg" value="' + _schToInput(e) + '" oninput="_schShiftPreview()"></label>'
+        + '<label><span class="form-label-caps">Unpaid Break</span><select id="schBreak" class="form-input-lg" onchange="_schShiftPreview()">'
+        + brks.concat(brks.includes(brk) ? [] : [brk]).map(b => '<option value="' + b + '"' + (b === brk ? ' selected' : '') + '>' + (b ? b + ' min' : 'None') + '</option>').join('')
+        + '</select></label></div>'
+        + '<div class="sch-paid" id="schPaid"></div>'
+        + '</div>'
+        + '<label class="form-label-caps" for="schNote">Note <span class="sch-opt">(optional, shows on the schedule)</span></label>'
+        + '<input id="schNote" class="form-input-lg" maxlength="200" placeholder="e.g. Training, Doctor 2pm" value="' + escapeHtml((c && c.note) || '') + '">'
+        + '<div class="form-label-caps sch-also-lbl">Same for these days too</div>'
+        + '<div class="sch-also">' + dates.map((d, i) => d === day ? '' : '<label class="sch-also-day"><input type="checkbox" value="' + d + '"><span>' + SCH_DOW[SCH_DAYS[i]] + '</span></label>').join('') + '</div>';
+    document.getElementById('schShiftBody').innerHTML = h;
+    _schShiftPreview();
+    toggleModal('schShiftModal');
+    setTimeout(() => { const el = document.getElementById(kind === 'shift' ? 'schStart' : 'schNote'); if (el) el.focus(); }, 60);
+}
+function _schShiftKind() { const b = document.querySelector('#schShiftBody .sch-kind-btn.active'); return b ? b.getAttribute('data-kind') : 'shift'; }
+function schPickKind(k) {
+    document.querySelectorAll('#schShiftBody .sch-kind-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-kind') === k));
+    const t = document.getElementById('schShiftTimes');
+    if (t) t.hidden = k !== 'shift';
+}
+function schPreset(s, e) {
+    document.getElementById('schStart').value = _schToInput(s);
+    document.getElementById('schEnd').value = _schToInput(e);
+    _schShiftPreview();
+}
+function _schShiftPreview() {
+    const out = document.getElementById('schPaid');
+    if (!out) return;
+    const s = _schFromInput(document.getElementById('schStart').value);
+    const e = _schFromInput(document.getElementById('schEnd').value);
+    const b = +document.getElementById('schBreak').value || 0;
+    if (s == null || e == null) { out.textContent = ''; return; }
+    if (e <= s) { out.textContent = 'The shift has to end after it starts.'; out.classList.add('bad'); return; }
+    out.classList.remove('bad');
+    out.textContent = _schH(e - s - b) + ' paid · ' + _schH(e - s) + ' in the store';
+}
+function schShiftSave() {
+    if (!_schEdit) return;
+    const kind = _schShiftKind();
+    const note = (document.getElementById('schNote').value || '').trim() || null;
+    const entry = { kind, note, start_min: null, end_min: null, break_min: 0 };
+    if (kind === 'shift') {
+        const s = _schFromInput(document.getElementById('schStart').value);
+        const e = _schFromInput(document.getElementById('schEnd').value);
+        if (s == null || e == null || e <= s) { document.getElementById('schShiftMsg').textContent = 'Set a start and an end — the end after the start.'; return; }
+        entry.start_min = s; entry.end_min = e; entry.break_min = Math.min(+document.getElementById('schBreak').value || 0, e - s);
+    }
+    const days = [_schEdit.day].concat(Array.from(document.querySelectorAll('#schShiftBody .sch-also input:checked')).map(i => i.value));
+    days.forEach(d => { _schCells[_schKey(_schEdit.uid, d)] = Object.assign({ user_id: _schEdit.uid, day: d }, entry); });
+    closeAllModals();
+    _schChanged();
+}
+function schShiftClear() {
+    if (!_schEdit) return;
+    const days = [_schEdit.day].concat(Array.from(document.querySelectorAll('#schShiftBody .sch-also input:checked')).map(i => i.value));
+    days.forEach(d => { delete _schCells[_schKey(_schEdit.uid, d)]; });
+    closeAllModals();
+    _schChanged();
+}
+
+// ---- drag and drop -----------------------------------------------------------------
+// Drop on an empty cell moves the shift; drop on another shift swaps the two;
+// Ctrl/⌘ copies. Ethan will decide the final behaviour once the rules exist.
+function schDragStart(ev) {
+    const el = ev.currentTarget;
+    _schDrag = { uid: el.getAttribute('data-uid'), day: el.getAttribute('data-day') };
+    try { ev.dataTransfer.effectAllowed = 'copyMove'; ev.dataTransfer.setData('text/plain', _schDrag.uid + '|' + _schDrag.day); } catch (e) {}
+    el.classList.add('sch-dragging');
+    ev.stopPropagation();
+}
+function schDragEnd(ev) {
+    ev.currentTarget.classList.remove('sch-dragging');
+    document.querySelectorAll('.sch-cell.sch-over').forEach(td => td.classList.remove('sch-over'));
+    _schDrag = null;
+}
+function schDragOver(ev) {
+    if (!_schDrag) return;
+    ev.preventDefault();
+    try { ev.dataTransfer.dropEffect = (ev.ctrlKey || ev.metaKey) ? 'copy' : 'move'; } catch (e) {}
+    ev.currentTarget.classList.add('sch-over');
+}
+function schDragLeave(ev) { ev.currentTarget.classList.remove('sch-over'); }
+function schDrop(ev) {
+    ev.preventDefault();
+    const td = ev.currentTarget;
+    td.classList.remove('sch-over');
+    if (!_schDrag) return;
+    const from = _schDrag; _schDrag = null;
+    const to = { uid: td.getAttribute('data-uid'), day: td.getAttribute('data-day') };
+    if (_schMoveShift(from, to, ev.ctrlKey || ev.metaKey)) _schChanged();
+}
+// Pure: move / swap / copy one entry between two cells. Returns true if anything changed.
+function _schMoveShift(from, to, copy) {
+    if (!from || !to || (from.uid === to.uid && from.day === to.day)) return false;
+    const kf = _schKey(from.uid, from.day), kt = _schKey(to.uid, to.day);
+    const a = _schCells[kf];
+    if (!a) return false;
+    const b = _schCells[kt];
+    const strip = c => ({ kind: c.kind, start_min: c.start_min, end_min: c.end_min, break_min: c.break_min, note: c.note || null });
+    _schCells[kt] = Object.assign({ user_id: to.uid, day: to.day }, strip(a));
+    if (!copy) {
+        if (b) _schCells[kf] = Object.assign({ user_id: from.uid, day: from.day }, strip(b));
+        else delete _schCells[kf];
+    }
+    return true;
+}
+
+// ---- saving ------------------------------------------------------------------------
+function _schShiftList() {
+    return Object.values(_schCells).map(c => ({
+        user_id: c.user_id, day: c.day, kind: c.kind,
+        start_min: c.kind === 'shift' ? c.start_min : null,
+        end_min: c.kind === 'shift' ? c.end_min : null,
+        break_min: c.kind === 'shift' ? (c.break_min || 0) : 0,
+        note: c.note || null,
+    }));
+}
+function _schChanged() {
+    _schSaveState = 'saving';
+    schRender();
+    if (_schSaveTimer) clearTimeout(_schSaveTimer);
+    _schSaveTimer = setTimeout(() => { _schSaveTimer = null; _schSaveNow(); }, 700);
+}
+async function _schPost(payload) {
+    const res = await fetch(SCHEDULE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user-pin': _schPin() },
+        body: JSON.stringify(Object.assign({ store: _schStore, week: _schWeek }, payload)),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.success === false) {
+        const err = new Error(json.error || ('HTTP ' + res.status));
+        err.conflict = !!json.conflict;
+        throw err;
+    }
+    return json;
+}
+async function _schSaveNow() {
+    if (!_sch || !_schCanEdit()) return;
+    if (_schSaving) { _schSaveAgain = true; return; }
+    _schSaving = true;
+    try {
+        const r = await _schPost({ action: 'save', shifts: _schShiftList(), base_updated_at: _schBase });
+        if (r.week) {
+            _schBase = r.week.updated_at;
+            if (_sch.week) Object.assign(_sch.week, r.week);
+            else _sch.week = Object.assign({ status: 'draft' }, r.week);
+        }
+        _schSaveState = 'saved';
+    } catch (err) {
+        _schSaveState = err.conflict ? 'conflict' : 'error';
+        _schSaveErr = err.message || 'network error';
+    } finally {
+        _schSaving = false;
+    }
+    if (_schSaveAgain && _schSaveState === 'saved') { _schSaveAgain = false; return _schSaveNow(); }
+    _schSaveAgain = false;
+    schRender();
+}
+// Never lose a queued save to a closed tab.
+window.addEventListener('beforeunload', function (e) {
+    if (_schSaveTimer || _schSaving) { _schSaveNow(); e.preventDefault(); e.returnValue = ''; }
+});
+
+// ---- dialogs: publish, copy, clear, templates ---------------------------------------
+function _schOpenDialog(kind, title, sub, html, goLabel, extra) {
+    _schDialog = Object.assign({ kind }, extra || {});
+    document.getElementById('schDialogTitle').textContent = title;
+    document.getElementById('schDialogSub').textContent = sub || '';
+    document.getElementById('schDialogBody').innerHTML = html;
+    document.getElementById('schDialogMsg').textContent = '';
+    const go = document.getElementById('schDialogGo');
+    go.textContent = goLabel; go.disabled = false; go.style.display = goLabel ? '' : 'none';
+    toggleModal('schDialog');
+}
+function schPublish() {
+    const w = _sch && _sch.week;
+    const again = w && w.status === 'published';
+    const n = _schPeople().filter(p => _schDates().some(d => _schCells[_schKey(p.id, d)])).length;
+    _schOpenDialog('publish', again ? 'Post the Changes' : 'Publish This Week', _sch.store + ' · Week of ' + _schWeekLabel(true),
+        '<p class="sch-dlg-p">' + (again
+            ? 'Everyone at ' + escapeHtml(_sch.store) + ' gets a new <b>Schedule Updated</b> notice in their SPEEKSNET feed.'
+            : 'Everyone at ' + escapeHtml(_sch.store) + ' can see this week once it\'s posted, and gets a <b>New Schedule Posted</b> notice in their SPEEKSNET feed.')
+        + '</p><p class="sch-dlg-p sch-dlg-muted">' + n + (n === 1 ? ' person is' : ' people are') + ' on it. After posting, use <b>Print</b> for the store copy or a picture to text.</p>'
+        + '<label class="form-label-caps" for="schPubNote">Note to the team <span class="sch-opt">(optional)</span></label>'
+        + '<input id="schPubNote" class="form-input-lg" maxlength="300" placeholder="e.g. Holiday hours on Thursday">',
+        again ? 'Post Changes' : 'Publish');
+}
+function schUnpublish() {
+    _schOpenDialog('unpublish', 'Move Back to Draft', _sch.store + ' · Week of ' + _schWeekLabel(true),
+        '<p class="sch-dlg-p">The team stops seeing this week until you publish it again. Nothing on it is deleted.</p>', 'Back to Draft');
+}
+function schClearWeek() {
+    _schOpenDialog('clear', 'Clear This Week', _sch.store + ' · Week of ' + _schWeekLabel(true),
+        '<p class="sch-dlg-p">Removes every shift, day off and PTO on this week. It can\'t be undone.</p>', 'Clear Week');
+}
+function schCopyLastWeek() {
+    const has = Object.keys(_schCells).length > 0;
+    _schOpenDialog('copy', 'Copy Last Week', 'Week of ' + _schDayLabel(_schAddDays(_schWeek, -7)) + ' → ' + _schWeekLabel(),
+        '<p class="sch-dlg-p">Fills this week with last week\'s shifts and days off for everyone still at the store. Last week\'s PTO and notes don\'t come across.</p>'
+        + (has ? '<p class="sch-dlg-p sch-dlg-warn">This week already has entries — they\'ll be replaced.</p>' : ''),
+        'Copy Last Week');
+}
+
+// TEMPLATES. Saved as slots so a template outlives the people it was made from.
+function schTemplates() {
+    const list = (_sch && _sch.templates) || [];
+    const has = Object.keys(_schCells).length > 0;
+    let h = '';
+    if (list.length) {
+        h += '<div class="form-label-caps">Fill this week from a template</div><div class="sch-tpl-list">'
+            + list.map(t => {
+                const slots = new Set((t.shifts || []).map(s => s.slot)).size;
+                return '<div class="sch-tpl-row"><button type="button" class="sch-tpl-pick" onclick="schTemplatePick(' + t.id + ')"><b>' + escapeHtml(t.name) + '</b><span>'
+                    + slots + (slots === 1 ? ' person' : ' people') + (t.store === 'ALL' ? ' · All Stores' : '') + '</span></button>'
+                    + (t.store === 'ALL' && !(_sch.can && _sch.can.allStores) ? '' : '<button type="button" class="sch-tpl-del" onclick="schTemplateDelete(' + t.id + ')" title="Delete template" aria-label="Delete ' + escapeHtml(t.name) + '">✕</button>')
+                    + '</div>';
+            }).join('') + '</div>';
+    } else {
+        h += '<p class="sch-dlg-p sch-dlg-muted">No templates yet. Build a week the way it normally goes, then save it here as one.</p>';
+    }
+    if (has) {
+        h += '<div class="sch-tpl-save"><div class="form-label-caps">Save this week as a template</div>'
+            + '<div class="sch-tpl-save-row"><input id="schTplName" class="form-input-lg" maxlength="60" placeholder="e.g. 4 Person Week">'
+            + '<button type="button" class="sch-btn sch-btn-go" onclick="schTemplateSave(this)">Save</button></div>'
+            + (_sch.can && _sch.can.allStores ? '<label class="sch-check"><input type="checkbox" id="schTplAll"> Offer it to every store</label>' : '')
+            + '<p class="sch-dlg-p sch-dlg-muted">Saves each person\'s row as a slot (times, days off, breaks). Same name replaces the old one.</p></div>';
+    }
+    _schOpenDialog('templates', 'Templates', _sch.store, h, '');
+}
+// Pick a template → map its slots onto people → apply.
+function schTemplatePick(id) {
+    const t = ((_sch && _sch.templates) || []).find(x => x.id === id);
+    if (!t) return;
+    const slots = _schTemplateSlots(t);
+    const map = _schTemplateDefaultMap(slots);
+    const people = _schPeople();
+    const has = Object.keys(_schCells).length > 0;
+    const opts = sel => '<option value="">— Nobody —</option>' + people.map(p => '<option value="' + escapeHtml(p.id) + '"' + (p.id === sel ? ' selected' : '') + '>' + escapeHtml(p.name) + ' (' + _schRoleShort(p.role) + ')</option>').join('');
+    let h = '<p class="sch-dlg-p">Who goes in each row of <b>' + escapeHtml(t.name) + '</b>?</p><div class="sch-map">';
+    slots.forEach(s => {
+        h += '<div class="sch-map-row"><div class="sch-map-slot"><b>' + escapeHtml(s.label) + '</b><span>' + escapeHtml(s.summary) + '</span></div>'
+            + '<select class="kpi-select" data-slot="' + s.slot + '">' + opts(map[s.slot] || '') + '</select></div>';
+    });
+    h += '</div>' + (has ? '<p class="sch-dlg-p sch-dlg-warn">This week already has entries — they\'ll be replaced.</p>' : '');
+    _schOpenDialog('apply', 'Use ' + t.name, _sch.store + ' · Week of ' + _schWeekLabel(), h, 'Fill the Week', { tplId: id });
+}
+function _schTemplateSlots(t) {
+    const by = {};
+    (t.shifts || []).forEach(s => { (by[s.slot] = by[s.slot] || []).push(s); });
+    return Object.keys(by).map(Number).sort((a, b) => a - b).map(slot => {
+        const rows = by[slot].sort((a, b) => a.weekday - b.weekday);
+        const label = (rows.find(r => r.label) || {}).label || ('Row ' + (slot + 1));
+        const offs = rows.filter(r => r.kind !== 'shift').map(r => SCH_DOW[r.weekday - 1]);
+        const work = rows.filter(r => r.kind === 'shift').length;
+        return { slot, label, user_id: (rows.find(r => r.user_id) || {}).user_id || null, rows,
+                 summary: work + (work === 1 ? ' shift' : ' shifts') + (offs.length ? ' · off ' + offs.join(', ') : '') };
+    });
+}
+// Default mapping: the person the slot was saved from, then same role, then in order.
+function _schTemplateDefaultMap(slots) {
+    const people = _schPeople();
+    const used = new Set(), map = {};
+    slots.forEach(s => { if (s.user_id && people.some(p => p.id === s.user_id)) { map[s.slot] = s.user_id; used.add(s.user_id); } });
+    slots.forEach(s => {
+        if (map[s.slot]) return;
+        const want = String(s.label || '').toLowerCase();
+        const role = want.startsWith('asm') ? 'ASM' : want.startsWith('manager') ? 'Manager' : null;
+        if (!role) return;
+        const p = people.find(x => !used.has(x.id) && _schRoleShort(x.role) === role);
+        if (p) { map[s.slot] = p.id; used.add(p.id); }
+    });
+    slots.forEach(s => {
+        if (map[s.slot]) return;
+        const p = people.find(x => !used.has(x.id) && _schRoleShort(x.role) !== 'Former');
+        if (p) { map[s.slot] = p.id; used.add(p.id); }
+    });
+    return map;
+}
+// Pure: template + {slot → user_id} → cells for this week.
+function _schCellsFromTemplate(t, map, week) {
+    const out = {};
+    (t.shifts || []).forEach(s => {
+        const uid = map[s.slot];
+        if (!uid || s.weekday < 1 || s.weekday > 7) return;
+        const day = _schAddDays(week, s.weekday - 1);
+        if (!SCH_DAYS.includes(s.weekday - 1)) return;
+        out[_schKey(uid, day)] = { user_id: uid, day, kind: s.kind || 'shift',
+            start_min: s.kind === 'shift' ? s.start_min : null, end_min: s.kind === 'shift' ? s.end_min : null,
+            break_min: s.kind === 'shift' ? (s.break_min == null ? 30 : s.break_min) : 0, note: null };
+    });
+    return out;
+}
+// Pure: this week's cells → template rows (one slot per person who has anything).
+function _schTemplateFromCells(cells, people, week) {
+    const rows = [];
+    let slot = 0;
+    people.forEach(p => {
+        const mine = Object.values(cells).filter(c => c.user_id === p.id);
+        if (!mine.length) return;
+        const label = _schRoleShort(p.role) === 'Team Member' ? 'Team Member ' + (slot + 1) : _schRoleShort(p.role);
+        mine.forEach(c => {
+            const wd = Math.round((Date.parse(c.day) - Date.parse(week)) / 86400000) + 1;
+            const r = { slot, weekday: wd, kind: c.kind, user_id: p.id, label };
+            if (c.kind === 'shift') { r.start_min = c.start_min; r.end_min = c.end_min; r.break_min = c.break_min || 0; }
+            rows.push(r);
+        });
+        slot++;
+    });
+    return rows;
+}
+async function schTemplateSave(btn) {
+    const name = (document.getElementById('schTplName').value || '').trim();
+    const msg = document.getElementById('schDialogMsg');
+    if (!name) { msg.textContent = 'Give it a name.'; return; }
+    btn.disabled = true; msg.textContent = 'Saving…';
+    try {
+        await _schPost({ action: 'template_save', name, shifts: _schTemplateFromCells(_schCells, _schPeople(), _schWeek),
+            all_stores: !!(document.getElementById('schTplAll') && document.getElementById('schTplAll').checked) });
+        closeAllModals();
+        await schLoad(true);
+    } catch (err) { msg.textContent = err.message; btn.disabled = false; }
+}
+function schTemplateDelete(id) {
+    const t = ((_sch && _sch.templates) || []).find(x => x.id === id);
+    if (!t) return;
+    _schOpenDialog('tplDelete', 'Delete Template', t.name, '<p class="sch-dlg-p">Delete <b>' + escapeHtml(t.name) + '</b>? Weeks already built from it stay as they are.</p>', 'Delete', { tplId: id });
+}
+
+async function schDialogGo(btn) {
+    const d = _schDialog;
+    if (!d) return;
+    const msg = document.getElementById('schDialogMsg');
+    btn.disabled = true; msg.textContent = 'Working…';
+    try {
+        if (d.kind === 'apply') {
+            const t = ((_sch && _sch.templates) || []).find(x => x.id === d.tplId);
+            const map = {};
+            document.querySelectorAll('#schDialogBody .sch-map select').forEach(s => { if (s.value) map[s.getAttribute('data-slot')] = s.value; });
+            const picked = Object.values(map);
+            if (new Set(picked).size !== picked.length) { msg.textContent = 'Someone is in two rows — pick a different person for one.'; btn.disabled = false; return; }
+            _schCells = _schCellsFromTemplate(t, map, _schWeek);
+            closeAllModals();
+            _schChanged();
+            return;
+        }
+        // Everything below talks to the server first; finish any pending save.
+        if (_schSaveTimer) { clearTimeout(_schSaveTimer); _schSaveTimer = null; await _schSaveNow(); }
+        if (d.kind === 'publish') {
+            await _schPost({ action: 'publish', note: (document.getElementById('schPubNote').value || '').trim() || null });
+        } else if (d.kind === 'unpublish') {
+            await _schPost({ action: 'unpublish' });
+        } else if (d.kind === 'clear') {
+            await _schPost({ action: 'clear' });
+        } else if (d.kind === 'copy') {
+            await _schPost({ action: 'copy_week', from_week: _schAddDays(_schWeek, -7) });
+        } else if (d.kind === 'tplDelete') {
+            await _schPost({ action: 'template_delete', id: d.tplId });
+        }
+        closeAllModals();
+        _schSaveState = '';
+        await schLoad(true);
+    } catch (err) {
+        msg.textContent = err.message || 'Something went wrong.';
+        btn.disabled = false;
+    }
+}
+
+// ---- print -----------------------------------------------------------------------
+// One store's week on one landscape page — for the wall, or a picture to text.
+function schPrint() {
+    if (!_sch || !_sch.store) return;
+    let sheet = document.getElementById('schPrintSheet');
+    if (!sheet) { sheet = document.createElement('div'); sheet.id = 'schPrintSheet'; document.body.appendChild(sheet); }
+    const w = _sch.week;
+    const posted = w && w.status === 'published'
+        ? 'Posted ' + _prjDate(w.published_at) + (w.published_by ? ' by ' + w.published_by : '')
+        : 'DRAFT — not posted yet';
+    sheet.innerHTML = '<div class="sch-print-head"><div><b>' + escapeHtml(_sch.store) + ' Schedule</b><span>Week of ' + escapeHtml(_schWeekLabel(true)) + '</span></div><div class="sch-print-meta">' + escapeHtml(posted) + '</div></div>'
+        + _schGridHtml(false);
+    document.body.classList.add('sch-printing');
+    const done = () => { document.body.classList.remove('sch-printing'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 1500);
+}
+
+// ---- the feed card: "New Schedule Posted" --------------------------------------------
+// News, not a task: no due badge, a Mark Read. Shows when a week this person's
+// store posted (this week or next) is newer than the last one they've seen —
+// "seen" = they opened the Schedule tab or pressed Mark Read. The manager who
+// posted it doesn't get it. Per person, in localStorage: losing it only means
+// the card shows once more.
+function _schSeenKey() { return 'speeksSchSeen_' + (sessionStorage.getItem('speeksUserName') || '').toLowerCase(); }
+function _schGetSeen() { try { return localStorage.getItem(_schSeenKey()) || ''; } catch (e) { return ''; } }
+function _schMarkSeen(ts) {
+    if (!ts) return;
+    try { if (String(ts) > _schGetSeen()) localStorage.setItem(_schSeenKey(), String(ts)); } catch (e) {}
+    const b = document.getElementById('schedulePostedAlertBubble');
+    if (b && b.dataset.ts && String(b.dataset.ts) <= String(ts)) b.style.display = 'none';
+}
+function _schBubbleEl() {
+    let b = document.getElementById('schedulePostedAlertBubble');
+    if (b) return b;
+    const anchor = document.getElementById('claimAlertBubble');
+    if (!anchor || !anchor.parentElement) return null;
+    b = document.createElement('div');
+    b.id = 'schedulePostedAlertBubble';
+    b.style.cssText = 'display:none; position:fixed; top:116px; right:24px; align-items:flex-start; gap:8px; z-index:998;';
+    b.innerHTML = '<span id="schedulePostedAlertBubbleText"></span>';
+    anchor.parentElement.appendChild(b);
+    return b;
+}
+let _schCheckStarted = false;
+let _schFeedWeek = null;
+async function checkSchedulePosted() {
+    const pin = _schPin();
+    const hide = () => { const b = document.getElementById('schedulePostedAlertBubble'); if (b) b.style.display = 'none'; };
+    if (!pin || !_jumpFeatureVisible('nav-schedule')) { hide(); return; }
+    if (!_schCheckStarted) { _schCheckStarted = true; setInterval(checkSchedulePosted, 30 * 60 * 1000); }
+    try {
+        const res = await fetch(SCHEDULE_URL + '?mode=mine&v=' + Date.now(), { headers: { 'x-user-pin': pin } });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.success === false) { hide(); return; }
+        const me = String((json.me && json.me.name) || '').toLowerCase();
+        const seen = _schGetSeen();
+        const fresh = (json.weeks || [])
+            .filter(w => w.published_at && String(w.published_at) > seen && String(w.published_by || '').toLowerCase() !== me)
+            .sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)))[0];
+        if (!fresh) { hide(); return; }
+        const b = _schBubbleEl();
+        if (!b) return;
+        _schFeedWeek = fresh.week_start;
+        const mine = (json.shifts || []).filter(s => s.week_id === fresh.id && s.kind === 'shift');
+        const first = mine.length ? mine[0] : null;
+        const firstTxt = first ? ' Your first shift: ' + new Date(first.day + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + _schT(first.start_min) + '–' + _schT(first.end_min) + '.' : '';
+        const updated = (fresh.publish_count || 0) > 1;
+        const t = document.getElementById('schedulePostedAlertBubbleText');
+        if (t) {
+            t.dataset.summary = (updated ? 'Your schedule for the week of ' : 'The schedule for the week of ') + _schDayLabel(fresh.week_start) + (updated ? ' changed.' : ' is posted.') + firstTxt;
+            t.dataset.sig = 'sch|' + fresh.published_at;
+            if (updated) t.dataset.updated = '1'; else delete t.dataset.updated;
+        }
+        b.dataset.ts = fresh.published_at;
+        b.style.display = 'flex';
+    } catch (e) { /* the card just doesn't show */ }
+}
+function schFeedRead(ev) {
+    if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+    const b = document.getElementById('schedulePostedAlertBubble');
+    _schMarkSeen(b && b.dataset.ts);
+    if (typeof renderActionFeed === 'function') { try { renderActionFeed(); } catch (e) {} }
+}
+function schFeedOpen() {
+    const b = document.getElementById('schedulePostedAlertBubble');
+    _schMarkSeen(b && b.dataset.ts);
+    if (_schFeedWeek) { try { sessionStorage.setItem('speeksSchWeek', _schFeedWeek); } catch (e) {} }
+    if (document.getElementById('ops-pane-schedule')) {
+        if (_schFeedWeek) _schWeek = _schFeedWeek;
+        switchOperationsTab('schedule');
+    } else window.location.href = 'operations.html#schedule';
 }

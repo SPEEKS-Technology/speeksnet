@@ -13,6 +13,7 @@
 //     POST {action:"fields"|"fields-preview", store, productId, fields}
 //          the same corrections alone, on a reviewed listing (title untouched)
 //     POST {action:"deny",    store, productId, reason}
+//     POST {action:"recheck", store, productId}   the store fixed it in Shopify — rules on the live title (free)
 //
 //   THE SWEEP, ?secret= :
 //     ?sweep=1&store=OVL                    DRY RUN: what it would queue
@@ -3685,8 +3686,10 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
 }
 
 async function sweep(store: string, limit: number, wantMarket: boolean, save: boolean,
-                     wantNames = false, wantLlm = false) {
-  const cands = await candidatesFor(store, limit, wantMarket, wantLlm);
+                     wantNames = false, wantLlm = false, only: Row[] | null = null) {
+  // `only`: exactly these rows (the store's Recheck It, 2026-12-01) instead of
+  // the oldest-first walk.
+  const cands = only || await candidatesFor(store, limit, wantMarket, wantLlm);
   if (!cands.length) return { store, examined: 0, queued: 0, rows: [] as any[] };
   // ONE stamp for the whole run. Stamping per row made the findings batch land a
   // few milliseconds before the clean batch, so the next run's "least recently
@@ -5755,6 +5758,44 @@ async function handlePost(req: Request, scope: Scope) {
   }
   const productId = String(body.productId || "");
   if (!productId) return json({ error: "productId required" }, 400);
+
+  // --- RECHECK IT: the store fixed the title in Shopify by hand ---------------
+  // Ethan, 2026-12-01: "When fixing titles via Shopify (SPEEKS Connect says to)
+  // we should have those go back through the recheck like photos do." Before
+  // this, a hand fix never met the check: listing_title_queue only shows a row
+  // while ebay_catalog's title still equals the one we reviewed, so the hourly
+  // catalog refresh quietly took the row OFF the list — right or wrong — and
+  // nothing looked at the new title until the twice-daily sweep came round.
+  // Now the store presses Recheck It: the LIVE Shopify title is read, the
+  // catalogue row is brought up to date (so the queue and the next sweep agree
+  // with what we just saw), and the RULES are run on it — the free half, never
+  // the paid name check, which asks about the new title on its own nightly
+  // pass. Still wrong: it stays on the list with what is wrong now.
+  if (action === "recheck") {
+    const was = (await rows(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
+      + `&select=current_title,status,severity&limit=1`))[0];
+    if (!was) return json({ error: "not reviewed", detail: "The title check has not looked at this listing yet." }, 409);
+    const { shop, token } = await shopFor(store);
+    const d = await shopifyGql(shop, token, `query($id: ID!) { product(id: $id) { id title handle totalInventory
+        variants(first: 1) { nodes { sku price } } } }`, { id: productId });
+    const p = d?.product;
+    if (!p) return json({ error: "gone", detail: "This listing is no longer in Shopify." }, 409);
+    const v = p.variants?.nodes?.[0] || {};
+    const title = String(p.title || "");
+    await sb(`ebay_catalog?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`, {
+      method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ title }) });
+    await sweep(store, 1, false, true, false, false, [{
+      store_code: store, product_id: productId, sku: String(v.sku || ""), title,
+      product_handle: p.handle || null, price: v.price == null ? null : Number(v.price),
+      quantity: Number(p.totalInventory || 0) }]);
+    const now = (await rows(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
+      + `&select=current_title,status,severity,findings,suggested_title&limit=1`))[0] || {};
+    // Any open row is a line on the store's list (Could Be Better included).
+    const flagged = now.status === "open";
+    return json({ ok: true, changed: was.current_title !== title, title, passed: !flagged,
+      status: now.status, severity: now.severity,
+      findings: flagged ? (now.findings || []).map((f: any) => ({ code: f?.code, says: f?.says || "" })) : [] });
+  }
 
   // ⚠️ ONLY EVER ACT ON WHAT THE QUEUE SAYS. A product id posted by a browser is
   // a request to act on a queued row, not a licence to retitle anything in the

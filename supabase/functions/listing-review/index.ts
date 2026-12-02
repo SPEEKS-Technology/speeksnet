@@ -14,22 +14,31 @@
 // This function only READS those lines, to draw the card and to decide whether
 // a fixed card is really fixed.
 //
-// ⚠️ THE SPOT CHECK IS RETIRED (Ethan, 2026-11-30: "remove spot check entirely
-// and keep it as full listing review"). No more 6am picks. A Full Listing Review
-// of a listing the photo check passed writes its listing_spot_checks row itself
-// (see "full-review"), so checker accuracy and Spot Check Notes carry on.
-// ?view=spot and spot-agree / spot-grade are left in only so an older front end
-// still loaded somewhere does not break; nothing new calls them.
+// ⚠️ THE SPOT CHECK IS BACK, MIXED (Ethan, 2026-12-01: "turn spot check back on
+// for DM and have to be a spot check of maybe 10 total passed listings every day
+// but mix and match the passes (title passes, details passes, photos, etc.)").
+// It retired 2026-11-30 as ten PHOTO passes PER STORE. Now: ten a day IN ALL,
+// picked at 6am by pickSpotMixed, taking turns between the checks that passed
+// something (photos, title, details, category) and spreading across stores. Each
+// row (0221) says which check passed it (kind) and what that check said (said).
+// The DM answers each one Agree, or Should Have Flagged with a note (spot-miss):
+// the listing goes back to its store with the note, it counts against the lister
+// and as a miss for that check, and the note waits in Spot Check Notes for Claude.
+// A Full Listing Review of a photo-check pass still writes its own row (rank 0).
+// SPOT_OFF=1 stops the 6am picks.
 //
 // TWO WAYS IN, the house posture (see shopify-recat):
 //   PANEL, x-user-pin:
 //     GET  ?view=queue&store=OVL        one store's cards
 //     GET  ?view=counts                 open cards per store (the pill / card)
-//     GET  ?view=spot[&store=OVL]       Ethan's daily ten, per store   (spot key)
+//     GET  ?view=spot                   the DM's daily ten, mixed (0221)  (spot key)
 //     GET  ?view=confirm                re-graded and passed           (spot key)
 //     GET  ?view=flags&weeks=8          lister flag rate                (spot key)
 //     POST {action:"mark-fixed"|"undo-fixed", store, productId}
+//     POST {action:"mark-sold", store, productId}   it sold before it was fixed (0213)
+//     POST {action:"mine-dismiss", store, productId, reason}   a lister's Not Wrong on their photo flag
 //     POST {action:"spot-agree"|"spot-grade", id, ticks?, note?}       (spot key)
+//     POST {action:"spot-miss", id, note}   a mixed pick the check should have flagged (spot key)
 //     POST {action:"confirm"|"send-back", store, productId, note?}     (spot key)
 //   SCHEDULE, ?secret= :
 //     ?daily=1     6am CT — listers, flags, the Full Listing Review's daily ten. Free.
@@ -637,27 +646,31 @@ async function fixedTodayFor(stores: string[], test = false): Promise<Record<str
 // per store, the two jobs (Spot Check, Confirm Fixes) with their counts, the
 // most-flagged listers this week and how the checks are doing. One request.
 async function todayView(scope: Scope) {
-  // ⚠️ NO SPOT CHECK (2026-11-30): the job is the Full Listing Review now, and
-  // Today says how many of those are waiting — in all and per store.
-  const [counts, fixed, cards, ready, confirm, flags] = await Promise.all([
+  // The Full Listing Review's waiting count, per store, and (2026-12-01) the
+  // mixed Spot Check's ten — left and total, for the latest day picked.
+  const [counts, fixed, cards, ready, confirm, flags, spot] = await Promise.all([
     countsView(scope), fixedTodayFor(scope.stores, scope.test),
     rows(`${CARDS(scope.test)}?store_code=in.(${scope.stores.join(",")})&status=eq.open&returned_kind=not.is.null&select=store_code`),
     scope.mayFull ? fullReady(scope.stores, scope.test) : Promise.resolve({} as Record<string, any>),
     rows(`${CARDS(scope.test)}?store_code=in.(${scope.stores.join(",")})&status=eq.confirm&select=store_code`),
     flagsView(scope, 1),
+    scope.maySpot ? spotLatest(scope.stores) : Promise.resolve([] as any[]),
   ]);
   const stores = scope.stores.map(st => ({
     store: st, toFix: counts.counts[st] || 0, fixedToday: fixed[st] || 0,
     sentBack: cards.filter((c: any) => c.store_code === st).length,
     fullLeft: ready[st]?.ready || 0, fullMissed: ready[st]?.missed || 0, fullPassed: ready[st]?.passed || 0,
-    // An older front end (main, before this merges) still prints these.
-    spotLeft: 0, spotTotal: 0,
+    spotLeft: spot.filter((p: any) => p.store_code === st && p.result === "pending").length,
+    spotTotal: spot.filter((p: any) => p.store_code === st).length,
   }));
   const listers = flags.rows.filter((r: any) => r.listed >= 5 && r.lister !== "Unknown")
     .sort((a: any, b: any) => (b.rate ?? 0) - (a.rate ?? 0)).slice(0, 8);
   return { scope: { name: scope.name, stores: scope.stores }, day: ctDay(), stores,
            fullLeft: stores.reduce((n, s) => n + s.fullLeft, 0), fullMissed: stores.reduce((n, s) => n + s.fullMissed, 0),
-           fullPassed: stores.reduce((n, s) => n + s.fullPassed, 0), spotLeft: 0, confirm: confirm.length,
+           fullPassed: stores.reduce((n, s) => n + s.fullPassed, 0),
+           spotLeft: spot.filter((p: any) => p.result === "pending").length, spotTotal: spot.length,
+           spotKinds: spot.reduce((o: any, p: any) => { o[p.kind] = (o[p.kind] || 0) + 1; return o; }, {}),
+           confirm: confirm.length,
            listers, checkers: flags.checkers,
            spotNotes: (await spotNotesWaiting(scope.stores)).length };
 }
@@ -692,13 +705,17 @@ async function spotNotesView(scope: Scope) {
     return { id: w.id, store: w.store_code, productId: w.product_id, sku: w.sku, title: w.title, price: w.price,
              lister: w.lister_tag, ticks: w.ticks, note: w.note, by: w.decided_by, at: w.decided_at,
              missed: missedBy(w.ticks), sheet: r?.sheet_name || null, recipe: String(r?.stamp || "").split(":")[0] || null,
-             checkerSaid: (r?.findings || []).map((f: any) => f?.text).filter(Boolean) };
+             kind: w.kind || "photos",
+             checkerSaid: (w.kind && w.kind !== "photos") ? [w.said].filter(Boolean)
+               : (r?.findings || []).map((f: any) => f?.text).filter(Boolean) };
   });
   // Grouped by which check missed it — three photo misses on one sheet is a
   // rule to go and write; one is an anecdote.
   const groups: Record<string, any[]> = { photos: [] };
   for (const it of items) for (const m of it.missed) (groups[m] ||= []).push(it);
-  const label: Record<string, string> = { photos: "Photo check (picture-quality, rules.ts)" };
+  const label: Record<string, string> = { photos: "Photo check (picture-quality, rules.ts)",
+    title: "Title check (listing-titles)", details: "Details check (listing-details)",
+    category: "Category check (collection_rules, shopify-recat)" };
   const ask = !items.length ? "" : [
     "These listings PASSED SPEEKSNET's automatic listing checks, and on my daily spot check I disagreed: each one should have been flagged.",
     "For each group, work out WHY the check passed it — read the listing in Shopify (link given) and the rule that should have caught it — and say what rule change would catch it without flagging good listings.",
@@ -714,7 +731,7 @@ async function spotNotesView(scope: Scope) {
         // Each tagged photo's own picture, so Claude looks at what Ethan looked at.
         ...((it.ticks?.photos || []).filter((ph: any) => ph.thumb).map((ph: any) => `  Photo ${ph.n} image: ${ph.thumb}`)),
         it.note ? `  My note: "${it.note}"` : "",
-        it.checkerSaid.length ? `  The photo check said: ${it.checkerSaid.join(" ")}` : "  The photo check said nothing was wrong.",
+        it.checkerSaid.length ? `  The ${SPOT_KIND_SAY[it.kind] || "photo check"} said: ${it.checkerSaid.join(" ")}` : `  The ${SPOT_KIND_SAY[it.kind] || "photo check"} said nothing was wrong.`,
       ].filter(Boolean).join("\n")),
       "",
     ]),
@@ -754,37 +771,123 @@ async function sheetGuides(): Promise<Map<string, { label: string; img: string |
   return out;
 }
 
-async function spotView(scope: Scope, asked: string) {
-  const stores = scope.stores.includes(asked) ? [asked] : scope.stores;
-  // The latest pick per store — today's once 6am has run, yesterday's before.
-  const picks = await rows(`listing_spot_checks?store_code=in.(${stores.join(",")})&day=gte.${ctDay(new Date(Date.now() - 6 * 86400000))}`
-    + `&select=*&order=day.desc,rank.asc&limit=500`);
-  const latest: Record<string, string> = {};
-  for (const p of picks) if (!latest[p.store_code]) latest[p.store_code] = p.day;
-  const [shots, guides] = await Promise.all([sheetShots(), sheetGuides()]);
-  const pqRows = picks.length ? await rows(`picture_quality_reviews?product_id=in.${inList(picks.map((p: any) => p.product_id))}`
-    + `&select=product_id,sheet_slug,sheet_name,verdict`) : [];
-  const sheetOf = new Map<string, any>(pqRows.map((r: any) => [r.product_id, r]));
-  const out: Record<string, any> = {};
-  for (const st of stores) {
-    const mine = picks.filter((p: any) => p.store_code === st && p.day === latest[st]);
-    const shop = await minis(st, mine.map((p: any) => p.product_id)).catch(() => new Map<string, Mini>());
-    out[st] = {
-      day: latest[st] || null,
-      items: mine.map((p: any) => {
-        const m = shop.get(p.product_id), pr = sheetOf.get(p.product_id);
-        return {
-          id: p.id, productId: p.product_id, sku: m?.sku || p.sku, title: m?.title || p.title, price: p.price,
-          handle: m?.handle || "", lister: p.lister_tag, rank: p.rank, result: p.result, ticks: p.ticks, note: p.note,
-          decidedBy: p.decided_by, decidedAt: p.decided_at, photos: m?.photos || [],
-          sheet: pr?.sheet_name || null, shots: shots.get(pr?.sheet_slug) || shots.get(pr?.sheet_name) || [],
-          guide: guides.get(pr?.sheet_slug) || guides.get(pr?.sheet_name) || [],
-          gone: !m,
-        };
-      }),
-    };
+// ---- THE MIXED SPOT CHECK (0221, Ethan 2026-12-01) ---------------------------------
+// Ten passes a day IN ALL, not ten per store, and not only photos: "mix and
+// match the passes (title passes, details passes, photos, etc.)". Picked at 6am
+// (pickSpotMixed), answered by the DM on the Spot Check screen.
+const SPOT_N = 10;
+const SPOT_DAYS = 7;   // a listing made this recently can be picked
+const SPOT_KIND_SAY: Record<string, string> = {
+  photos: "photo check", title: "title check", details: "details check", category: "category check" };
+
+// The latest mixed day's picks (rank > 0 — a full review's own row is rank 0).
+async function spotLatest(stores: string[]): Promise<any[]> {
+  const recent = await rows(`listing_spot_checks?store_code=in.(${stores.join(",")})&rank=gt.0`
+    + `&day=gte.${ctDay(new Date(Date.now() - 6 * 86400000))}&select=*&order=day.desc,rank.asc&limit=200`);
+  const day = recent[0]?.day;
+  return day ? recent.filter((p: any) => p.day === day) : [];
+}
+
+async function spotView(scope: Scope, _asked: string) {
+  const picks = await spotLatest(scope.stores);
+  const [guides, pqRows] = picks.length ? await Promise.all([sheetGuides(),
+    rows(`picture_quality_reviews?product_id=in.${inList(picks.map((p: any) => p.product_id))}&select=product_id,sheet_slug,sheet_name`)])
+    : [new Map<string, any>(), []];
+  const sheetOf = new Map<string, any>(pqRows.map((r: any) => [String(r.product_id), r]));
+  const shopOf = new Map<string, Map<string, Mini>>();
+  for (const st of [...new Set(picks.map((p: any) => p.store_code))] as string[]) {
+    shopOf.set(st, await minis(st, picks.filter((p: any) => p.store_code === st).map((p: any) => p.product_id)).catch(() => new Map<string, Mini>()));
   }
-  return { scope: { name: scope.name, stores: scope.stores }, stores: out, shops: SHOP_BY_STORE };
+  const items = picks.map((p: any) => {
+    const m = shopOf.get(p.store_code)?.get(p.product_id), pr = sheetOf.get(String(p.product_id));
+    return {
+      id: p.id, store: p.store_code, productId: p.product_id, kind: p.kind || "photos", said: p.said || null,
+      sku: m?.sku || p.sku, title: m?.title || p.title, price: p.price, handle: m?.handle || "",
+      lister: p.lister_tag, rank: p.rank, result: p.result, note: p.note, decidedBy: p.decided_by, decidedAt: p.decided_at,
+      photos: m?.photos || [], gone: !m,
+      sheet: pr?.sheet_name || null, guide: (p.kind || "photos") === "photos" ? (guides.get(pr?.sheet_slug) || guides.get(pr?.sheet_name) || []) : [],
+    };
+  });
+  return { scope: { name: scope.name, stores: scope.stores }, day: picks[0]?.day || null, items, shops: SHOP_BY_STORE };
+}
+
+// 6am: today's ten. Takes turns between the checks with a pass to offer, highest
+// price first within each, and spreads across stores (the store with the fewest
+// picks so far goes first). Never a listing that has had a spot check before, of
+// any kind (one row per listing — the table's unique key). Free: reads only.
+async function pickSpotMixed(day: string): Promise<Record<string, unknown>> {
+  if (Deno.env.get("SPOT_OFF") === "1") return { off: true };
+  const have = await rows(`listing_spot_checks?day=eq.${day}&rank=gt.0&select=id&limit=1`);
+  if (have.length) return { kept: true };
+  const since = new Date(Date.now() - SPOT_DAYS * 86400000).toISOString();
+  const cat = await allRows(`ebay_catalog?quantity=gt.0&product_created_at=gte.${since}`
+    + `&select=store_code,product_id,sku,title,price,collections,online_published&order=product_id`);
+  const seen = new Set((await allRows(`listing_spot_checks?select=store_code,product_id&order=id`)).map((r: any) => `${r.store_code}|${r.product_id}`));
+  const live = new Map<string, any>();
+  for (const c of cat) {
+    const k = `${c.store_code}|${c.product_id}`;
+    if (STORES.includes(c.store_code) && !seen.has(k) && !live.has(k)) live.set(k, c);
+  }
+  const byStore = new Map<string, string[]>();
+  for (const c of live.values()) (byStore.get(c.store_code) || byStore.set(c.store_code, []).get(c.store_code)!).push(c.product_id);
+  const cand: Record<string, { k: string; said: string }[]> = { photos: [], title: [], details: [], category: [] };
+  // Photos: an open pass on the current recipe — what the photo check said yes to.
+  for (const r of await allRows(`picture_quality_reviews?status=eq.open&verdict=eq.pass&stamp=like.${PQ_RECIPE}:*&select=store_code,product_id,sheet_name&order=product_id`)) {
+    const k = `${r.store_code}|${r.product_id}`;
+    if (live.has(k)) cand.photos.push({ k, said: `Passed against the ${r.sheet_name || "picture"} guide — nothing missing, nothing out of order` });
+  }
+  // Titles and details: a clean row. Categories: on a real shelf (not Other),
+  // live on the online store, and not on the misfiled list.
+  const shelves = new Map<string, string>((await rows(`shopify_collections?select=handle,title`)).map((c: any) => [c.handle, c.title]));
+  for (const [st, ids] of byStore) {
+    for (let i = 0; i < ids.length; i += 150) {
+      const chunk = inList(ids.slice(i, i + 150));
+      for (const t of await rows(`listing_title_reviews?store_code=eq.${st}&product_id=in.${chunk}&status=eq.clean&select=product_id`)) {
+        cand.title.push({ k: `${st}|${t.product_id}`, said: "The title check found nothing to change in this title" });
+      }
+      for (const d of await rows(`listing_details?store_code=eq.${st}&product_id=in.${chunk}&status=eq.clean&test=is.false&select=product_id`)) {
+        cand.details.push({ k: `${st}|${d.product_id}`, said: "The details check found every field matching the photos" });
+      }
+      const mis = new Set((await rows(`collection_misfiled?store_code=eq.${st}&product_id=in.${chunk}&select=product_id`)).map((m: any) => m.product_id));
+      for (const pid of ids.slice(i, i + 150)) {
+        const c = live.get(`${st}|${pid}`);
+        const real = (c.collections || []).filter((h: string) => h !== "newly-listed-devices");
+        if (!c.online_published || !real.length || real.includes("other") || mis.has(pid)) continue;
+        cand.category.push({ k: `${st}|${pid}`, said: `Filed under ${real.map((h: string) => shelves.get(h) || h).join(", ")} — the category check raised nothing` });
+      }
+    }
+  }
+  const price = (k: string) => Number(live.get(k)?.price || 0);
+  for (const list of Object.values(cand)) list.sort((a, b) => price(b.k) - price(a.k));
+  const picked: { k: string; kind: string; said: string }[] = [];
+  const taken = new Set<string>(), perStore: Record<string, number> = {};
+  const kinds = Object.keys(cand).filter(kd => cand[kd].length);
+  for (let turn = 0; picked.length < SPOT_N && kinds.length; turn++) {
+    const kind = kinds[turn % kinds.length];
+    const open = cand[kind].filter(c => !taken.has(c.k));
+    if (!open.length) { kinds.splice(kinds.indexOf(kind), 1); continue; }
+    // The store with the fewest picks so far; highest price within it.
+    const low = Math.min(...open.map(c => perStore[c.k.split("|")[0]] || 0));
+    const c = open.find(x => (perStore[x.k.split("|")[0]] || 0) === low)!;
+    taken.add(c.k); perStore[c.k.split("|")[0]] = (perStore[c.k.split("|")[0]] || 0) + 1;
+    picked.push({ k: c.k, kind, said: c.said });
+  }
+  if (!picked.length) return { picked: 0, candidates: Object.fromEntries(Object.entries(cand).map(([k, v]) => [k, v.length])) };
+  const who = new Map<string, any>();
+  for (const st of [...new Set(picked.map(p => p.k.split("|")[0]))]) {
+    const ids = picked.filter(p => p.k.startsWith(st + "|")).map(p => p.k.split("|")[1]);
+    for (const l of await rows(`listing_listers?store_code=eq.${st}&product_id=in.${inList(ids)}&select=product_id,lister_tag,lister_name`)) who.set(`${st}|${l.product_id}`, l);
+  }
+  await sb("listing_spot_checks?on_conflict=store_code,product_id", {
+    method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify(picked.map((p, i) => {
+      const c = live.get(p.k), w = who.get(p.k);
+      return { day, store_code: c.store_code, product_id: c.product_id, sku: c.sku || null, title: c.title || null,
+        price: c.price ?? null, lister_tag: w?.lister_name || w?.lister_tag || null, rank: i + 1, result: "pending",
+        kind: p.kind, said: p.said, checker_passed: [p.kind] };
+    })) });
+  return { picked: picked.length, kinds: picked.reduce((o: any, p) => { o[p.kind] = (o[p.kind] || 0) + 1; return o; }, {}),
+           candidates: Object.fromEntries(Object.entries(cand).map(([k, v]) => [k, v.length])) };
 }
 
 async function confirmView(scope: Scope) {
@@ -820,7 +923,7 @@ async function flagsView(scope: Scope, weeks: number) {
   const [listedAll, flags, spots] = await Promise.all([
     allRows(`listing_listers?${sIn}&created_at=gte.${since}&select=store_code,product_id,lister_tag,lister_name,created_at&order=product_id`),
     allRows(`listing_flags?${sIn}&week=gte.${since}&select=week,store_code,product_id,lister_tag,source,checker_miss,missed_by,dismissed&order=id`),
-    allRows(`listing_spot_checks?${sIn}&day=gte.${since}&result=neq.pending&select=day,store_code,result,checker_passed,ticks&order=id`),
+    allRows(`listing_spot_checks?${sIn}&day=gte.${since}&result=neq.pending&result=neq.cleared&select=day,store_code,result,checker_passed,ticks,kind&order=id`),
   ]);
   // THROUGH YESTERDAY (Ethan, 2026-11-18: "show the current week and the through
   // date (yesterday)"): today's listings have not been through tonight's checks,
@@ -857,11 +960,13 @@ async function flagsView(scope: Scope, weeks: number) {
   }).sort((a, b) => b.week.localeCompare(a.week) || a.store.localeCompare(b.store) || (b.rate ?? -1) - (a.rate ?? -1));
   // Checker accuracy from the spot checks: a graded pass is a miss for every
   // checker Ethan's ticks say got it wrong.
+  // Per check (0221): a spot row audits the one check that passed it (kind).
   const checkers: Record<string, { checked: number; misses: number }> = {
     photos: { checked: 0, misses: 0 } };
   for (const s of spots) {
-    for (const c of Object.keys(checkers)) checkers[c].checked++;
-    if (s.result === "graded") for (const c of missedBy(s.ticks)) if (checkers[c]) checkers[c].misses++;
+    const k = String(s.kind || "photos");
+    (checkers[k] ||= { checked: 0, misses: 0 }).checked++;
+    if (s.result === "graded" && missedBy(s.ticks).includes(k)) checkers[k].misses++;
   }
   return { scope: { stores: scope.stores }, since, weeks, through: ctDay(new Date(until - 12 * 3600000)), rows: out, checkers };
 }
@@ -874,6 +979,8 @@ async function flagsView(scope: Scope, weeks: number) {
 // checked); it still counts against the lister and goes to Claude as an idea.
 function missedBy(ticks: any): string[] {
   if (!ticks) return [];
+  // A mixed spot check's miss (0221) names the check that passed it.
+  if (ticks.kind) return [String(ticks.kind)];
   return (ticks.missing || []).length || ticks.order ? ["photos"] : [];
 }
 const EYE_OK = new Set(["Angle", "Framing", "Dirty Table"]);
@@ -889,6 +996,7 @@ function ticksSay(ticks: any): string {
   if (ticks.title) out.push("Title wrong");
   if ((ticks.fields || []).length) out.push(`Wrong field: ${ticks.fields.join(", ")}`);
   if (ticks.category) out.push("Wrong category");
+  if (ticks.kind) out.push(`The ${SPOT_KIND_SAY[ticks.kind] || ticks.kind} passed it, and should have flagged it`);
   // A full review's parts (0197): the part, then Ethan's note on it.
   for (const pt of (ticks.parts || [])) out.push(`${pt.part}: "${pt.note || ""}"`);
   // Per photo (Ethan, 2026-11-19): what is wrong with EACH photo, and a note
@@ -975,20 +1083,38 @@ async function mineCards(scope: Scope) {
   const all = await rows(`${CARDS(scope.test)}?store_code=eq.${scope.stores[0]}&status=eq.open&assigned_to=not.is.null&select=*&order=returned_at.desc&limit=200`);
   return all.filter((c: any) => sameName(c.assigned_to, scope.name) && c.returned_kind !== "notes");
 }
+// May this person mark this listing fixed or sold as its lister? (2026-11-27)
+async function ownPhotoRow(scope: Scope, store: string, pid: string): Promise<boolean> {
+  if (scope.test || store !== scope.stores[0]) return false;
+  const r = (await rows(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.open`
+    + `&verdict=in.(retake,fix,reorder)&select=lister_name&limit=1`))?.[0];
+  return !!r && sameName(r.lister_name, scope.name);
+}
+// MY FIXES — the open list, plus what is waiting on the recheck. A photo fix the
+// lister (or the manager) marked fixed leaves the open list at once and waits
+// under Being Rechecked until the picture check grades the new photos (Ethan,
+// 2026-11-27). Both readers below share this split, so the count matches.
+async function mineSplit(scope: Scope) {
+  const [cards, photos, waitingAll] = await Promise.all([mineCards(scope), minePhotos(scope),
+    rows(`${CARDS(scope.test)}?store_code=eq.${scope.stores[0]}&status=in.(fixed,regrading)&select=*&order=fixed_at.desc&limit=200`)]);
+  const myPhoto = new Set(photos.map((r: any) => String(r.product_id)));
+  const waiting = waitingAll.filter((c: any) => sameName(c.assigned_to, scope.name) || myPhoto.has(String(c.product_id)));
+  const skip = new Set([...cards, ...waiting].map((c: any) => String(c.product_id)));
+  return { cards, waiting, photoOnly: photos.filter((r: any) => !skip.has(String(r.product_id))) };
+}
 // MY FIXES: the send-backs on listings this person made, with the photos.
 async function mineView(scope: Scope) {
   const store = scope.stores[0];
-  const [cards, photos] = await Promise.all([mineCards(scope), minePhotos(scope)]);
-  const carded = new Set(cards.map((c: any) => String(c.product_id)));
-  const photoOnly = photos.filter((r: any) => !carded.has(String(r.product_id)));
-  const shop = await minis(store, [...cards.map((c: any) => c.product_id), ...photoOnly.map((r: any) => r.product_id)])
+  const { cards, waiting, photoOnly } = await mineSplit(scope);
+  const shop = await minis(store, [...cards, ...waiting].map((c: any) => c.product_id).concat(photoOnly.map((r: any) => r.product_id)))
     .catch(() => new Map<string, Mini>());
   const guides = photoOnly.length ? await sheetGuides() : new Map<string, any>();
   return {
     scope: { name: scope.name, stores: scope.stores }, store, shop: SHOP_BY_STORE[store],
-    // Photo fixes from the picture check: no card, nothing to press — the fix is
-    // re-shooting or reordering in Shopify, and the 5-minute check re-grades it
-    // as soon as the photos change; a pass takes it off both lists by itself.
+    // Photo fixes from the picture check. The fix is re-shooting or reordering in
+    // Shopify; I Fixed It moves it to Being Rechecked (2026-11-27), and the
+    // 5-minute check re-grades it as soon as the photos change. It Sold takes a
+    // sold one off (it still counts).
     photoItems: photoOnly.map((r: any) => {
       const m = shop.get(r.product_id);
       const line: any = linesFor(r.product_id, r, null, null, null)[0];
@@ -1004,6 +1130,11 @@ async function mineView(scope: Scope) {
                lines: [{ kind: "ethan", ticks: c.ticks }],
                card: { status: c.status, round: c.round, returnedKind: c.returned_kind, returnedNote: c.returned_note,
                        returnedBy: c.returned_by, returnedAt: c.returned_at, assignedTo: c.assigned_to, assigneeSeenAt: c.assignee_seen_at } };
+    }),
+    waiting: waiting.map((c: any) => {
+      const m = shop.get(c.product_id);
+      return { productId: c.product_id, sku: m?.sku || c.sku, title: m?.title || c.title, photos: (m?.photos || []).slice(0, 1),
+               status: c.status, fixedBy: c.fixed_by, fixedAt: c.fixed_at };
     }),
   };
 }
@@ -1055,7 +1186,11 @@ async function handlePost(req: Request, scope: Scope) {
     if (!pid) return json({ error: "productId required" }, 400);
     const card = await cardOf(store, pid, T);
     // A team member without the store's list may fix only what was sent to them.
-    if ((!scope.mayFix || fullHidden(scope, card)) && !(card && sameName(card.assigned_to, scope.name))) {
+    // A LISTER MAY FIX THEIR OWN PHOTO FLAG (Ethan, 2026-11-27: "when photos get
+    // selected as fixed it should remove from the list and put in the getting
+    // rechecked" thing) — the picture check's row names them as its lister.
+    const minePhoto = !scope.mayFix && scope.mayMine && await ownPhotoRow(scope, store, pid);
+    if ((!scope.mayFix || fullHidden(scope, card)) && !(card && sameName(card.assigned_to, scope.name)) && !minePhoto) {
       return json({ error: "forbidden", detail: "This listing was not sent to you." }, 403);
     }
     if (action === "undo-fixed") {
@@ -1094,6 +1229,116 @@ async function handlePost(req: Request, scope: Scope) {
       fixed_by: scope.name, fixed_at: now, ...(card ? {} : { round: 0 }),
       ...(eyeOnly ? { status: "confirm", regrade: { manualOnly: true }, regraded_at: now } : { status: "fixed" }) });
     return json({ ok: true, status: eyeOnly ? "confirm" : "fixed" });
+  }
+
+  // ⚠️ IT SOLD (Ethan, 2026-11-27: "give an option for users to mark sold if the
+  // pictures got flagged but the item has sold. This should still count against
+  // the lister, but should be able to be removed from the list"). A flagged
+  // listing that sells is no longer graded (the 5-minute check takes in-stock
+  // listings only), so its open row sat on the list for good with nothing anyone
+  // could fix. Mark Sold:
+  //  - takes the photo row off every list (status 'sold', 0213) and closes any
+  //    card on it (a send-back, or one waiting in Being Rechecked);
+  //  - KEEPS THE FLAG: the listing_flags row is written here if the grade never
+  //    wrote one, and the morning ledger counts a 'sold' row like an open one;
+  //  - is refused while Shopify still shows stock, so it cannot be used to skip
+  //    a fix on something still for sale.
+  // BACK IN STOCK (a return): picture-quality's 5-minute check grades a sold row
+  // again when the listing is in stock, whatever its age or stamp — and never
+  // flags it a second time (sold_at stays on the row; recordFlags skips it).
+  if (action === "mark-sold") {
+    if (!scope.mayFix && !scope.mayMine) return json({ error: "forbidden", detail: "The Fix Queue is not switched on for you." }, 403);
+    const store = String(body.store || "").toUpperCase(), pid = String(body.productId || "");
+    if (!scope.stores.includes(store) || !pid) return json({ error: "forbidden" }, 403);
+    const [card, pqRow] = await Promise.all([cardOf(store, pid),
+      rows(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&select=status,verdict,lister_name,sku,title&limit=1`).then((r: any) => r?.[0] || null)]);
+    const photoOpen = pqRow?.status === "open" && ["retake", "fix", "reorder"].includes(pqRow.verdict);
+    const cardOpen = card && ["open", "fixed", "regrading"].includes(card.status) && card.returned_kind !== "notes";
+    if (!photoOpen && !cardOpen) return json({ error: "conflict", detail: "Nothing on this listing is waiting on a fix any more." }, 409);
+    const mayThis = (scope.mayFix && !fullHidden(scope, card))
+      || (card && sameName(card.assigned_to, scope.name)) || (photoOpen && sameName(pqRow.lister_name, scope.name));
+    if (!mayThis) return json({ error: "forbidden", detail: "This listing was not sent to you." }, 403);
+    let stock: number | null = null;
+    try {
+      const { shop, token } = await shopFor(store);
+      const p = (await gql(shop, token, `query($id: ID!) { product(id: $id) { totalInventory status } }`, { id: pid }))?.product;
+      stock = p ? Number(p.totalInventory) : 0;   // gone from Shopify = sold
+    } catch (e) {
+      return json({ error: "shopify", detail: `Could not check the stock in Shopify: ${String((e as Error).message || e)}` }, 502);
+    }
+    if (stock !== null && stock > 0) {
+      return json({ error: "conflict", code: "in-stock",
+        detail: `Shopify still shows ${stock} in stock. Mark it sold once the sale has gone through — or fix the photos if it is still for sale.` }, 409);
+    }
+    if (photoOpen) {
+      await sb(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.open`, {
+        method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ status: "sold", decided_by: scope.name, decided_at: now, decided_note: "Sold before it was fixed",
+                               sold_at: now, sold_by: scope.name }) });
+      // Still a flag: the grade normally wrote it; this covers one that did not.
+      const lw = await listingWeek(store, pid);
+      await addFlag({ week: lw.week, store_code: store, product_id: pid, source: "photos", lister_tag: lw.lister || null });
+    }
+    if (cardOpen) await patchCard(store, pid, { status: "done", confirmed_by: `${scope.name} (Sold)`, confirmed_at: now });
+    return json({ ok: true, status: "sold" });
+  }
+
+  // NOT WRONG, FROM MY LISTING CORRECTIONS (Ethan, 2026-11-27: "all roles can
+  // dismiss photo stuff as well to leave a note like titles and categories, so I
+  // can take those notes and feed it to you so we can continue to improve the
+  // rules"). The Fix Queue's Not Wrong calls picture-quality, which a lister
+  // cannot reach — so the lister's own answer lands here, and writes exactly
+  // what picture-quality's dismiss writes ("dismissed: why" / "reorder denied:
+  // why"). That is the row Listing Health Notes reads, so the note reaches the
+  // same pile as a manager's. Their own photo flag only, like Mark Fixed; the
+  // note is required, as it is everywhere a rule can be called wrong.
+  // ⚠️ Like a manager's dismissal, it takes the line off the flag count (a
+  // dismissed photo row is not a flag in the morning ledger). The note is the
+  // check on that — every one reaches Ethan.
+  if (action === "mine-dismiss") {
+    if (!scope.mayFix && !scope.mayMine) return json({ error: "forbidden", detail: "The Fix Queue is not switched on for you." }, 403);
+    const store = String(body.store || "").toUpperCase(), pid = String(body.productId || "");
+    if (!scope.stores.includes(store) || !pid) return json({ error: "forbidden" }, 403);
+    const note = String(body.reason || "").trim().slice(0, 300);
+    if (!note) return json({ error: "reason required", detail: "Say why the photos are fine — that note is how a wrong rule gets fixed." }, 400);
+    const r = (await rows(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.open`
+      + `&verdict=in.(retake,fix,reorder)&select=verdict,lister_name&limit=1`))?.[0];
+    if (!r) return json({ error: "conflict", detail: "Nothing on this listing's photos is waiting on a fix any more." }, 409);
+    if (!scope.mayFix && !sameName(r.lister_name, scope.name)) return json({ error: "forbidden", detail: "This listing was not sent to you." }, 403);
+    await sb(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.open`, {
+      method: "PATCH", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ status: "dismissed", decided_by: scope.name, decided_at: now,
+        decided_note: `${r.verdict === "reorder" ? "reorder denied" : "dismissed"}: ${note}` }) });
+    return json({ ok: true, dismissed: pid });
+  }
+
+  // CLEAR MISSED (0215, Ethan 2026-11-30: "a clear button to clear old listings
+  // if I miss a couple of days"). Every older day's pick not reviewed yet — the
+  // ones the list marks Missed — gets a 'cleared' row. Not a review: no card,
+  // no flag, no photo-check verdict. The newest day's ten are never cleared.
+  if (action === "full-clear") {
+    if (!scope.mayFull) return json({ error: "forbidden", detail: "Full Listing Review is not switched on for you." }, 403);
+    const asked = (Array.isArray(body.stores) ? body.stores : [body.store]).map((x: any) => String(x || "").toUpperCase());
+    const stores = asked.filter((s: string) => scope.stores.includes(s));
+    if (!stores.length) return json({ error: "forbidden" }, 403);
+    const since = ctDay(new Date(Date.now() - 14 * 86400000));
+    let cleared = 0;
+    for (const st of stores) {
+      const picks = await rows(`listing_full_picks?store_code=eq.${st}&day=gte.${since}&select=day,product_id,sku,title,price,lister_tag&order=day.desc&limit=500`);
+      const newest = picks[0]?.day;
+      const older = picks.filter((p: any) => p.day !== newest);
+      if (!older.length) continue;
+      const done = new Set((await rows(`listing_full_reviews?store_code=eq.${st}&test=is.${T}&product_id=in.${inList(older.map((p: any) => p.product_id))}&select=product_id`))
+        .map((r: any) => String(r.product_id)));
+      const left = older.filter((p: any) => !done.has(String(p.product_id)));
+      if (!left.length) continue;
+      await sb("listing_full_reviews", { method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(left.map((p: any) => ({ store_code: st, product_id: p.product_id, sku: p.sku || null, title: p.title || null,
+          price: p.price ?? null, lister_tag: p.lister_tag || null, result: "cleared", parts: [], photos: [], note: null,
+          reviewed_by: scope.name, reviewed_at: now, test: T }))) });
+      cleared += left.length;
+    }
+    return json({ ok: true, cleared });
   }
 
   if (action === "full-review") {
@@ -1234,6 +1479,34 @@ async function handlePost(req: Request, scope: Scope) {
     return json({ ok: true });
   }
 
+  // SHOULD HAVE FLAGGED, on a mixed pick (0221). One note, whatever the check:
+  // (a) the listing goes back to its store with the note on top, (b) it counts
+  // against the lister, (c) it is a miss for the check that passed it, and (d)
+  // the note waits in Spot Check Notes for Claude. Photos included — the note
+  // says what is wrong, and the store's fix comes back to Confirm Fixes by eye.
+  if (action === "spot-miss") {
+    const id = Number(body.id || 0);
+    const s = (await rows(`listing_spot_checks?id=eq.${id}&select=*&limit=1`))?.[0];
+    if (!s) return json({ error: "not found" }, 404);
+    if (!scope.stores.includes(s.store_code)) return json({ error: "forbidden" }, 403);
+    const note = String(body.note || "").trim().slice(0, 1000);
+    if (!note) return json({ error: "note required", detail: "Say what the check missed — the store reads it, and so does Claude." }, 400);
+    const kind = String(s.kind || "photos");
+    const ticks = { kind, note };
+    await sb(`listing_spot_checks?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ result: "graded", decided_by: scope.name, decided_at: now, ticks, note }) });
+    const card = await cardOf(s.store_code, s.product_id);
+    await upsertCard({ store_code: s.store_code, product_id: s.product_id, sku: s.sku, title: s.title, price: s.price,
+      lister_tag: s.lister_tag, status: "open", round: (card?.round || 0) + (card ? 1 : 0), ticks,
+      returned_kind: "spot", returned_note: note, returned_by: scope.name, returned_at: now,
+      assigned_to: null, assignee_seen_at: null,
+      fixed_by: null, fixed_at: null, regrade: null, regrade_batch: null });
+    const lw = await listingWeek(s.store_code, s.product_id);
+    await addFlag({ week: lw.week, store_code: s.store_code, product_id: s.product_id, lister_tag: s.lister_tag || lw.lister,
+      source: "ethan", checker_miss: true, missed_by: [kind], dismissed: false, at: now }, true);
+    return json({ ok: true });
+  }
+
   // Clear: Claude has been through these. A person's assertion, never a copy's.
   if (action === "spot-notes-clear") {
     const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(n => n > 0).slice(0, 500);
@@ -1336,6 +1609,8 @@ async function daily(onlyStore?: string) {
     r.fullPicks = FULL_PAUSED() ? "paused" : await pickFull(st, ctDay(new Date(Date.now() - 86400000)));
     report[st] = r;
   }
+  // The mixed Spot Check's ten (0221) — once, across every store.
+  try { report.spot = await pickSpotMixed(ctDay()); } catch (e) { report.spot = { error: String((e as Error).message || e) }; }
   return report;
 }
 
@@ -1450,9 +1725,8 @@ Deno.serve(async (req: Request) => {
       // MY FIXES (0204) — the lister's own send-backs, and the feed card's count.
       if (view === "mine") return json(await mineView(scope));
       if (view === "mine-count") {
-        const [cards, photos] = await Promise.all([mineCards(scope), minePhotos(scope)]);
-        const carded = new Set(cards.map((c: any) => String(c.product_id)));
-        return json({ n: cards.length + photos.filter((r: any) => !carded.has(String(r.product_id))).length });
+        const { cards, photoOnly } = await mineSplit(scope);
+        return json({ n: cards.length + photoOnly.length });
       }
       // THE POP-UP FEED (Ethan, 2026-11-24): "they finish a listing, it grades,
       // they come back and there's just a notification" — every picture grade
@@ -1464,6 +1738,9 @@ Deno.serve(async (req: Request) => {
         const since = Math.max(floor, Date.parse(url.searchParams.get("since") || "") || floor);
         const got = await rows(`picture_quality_reviews?store_code=eq.${scope.stores[0]}&lister_name=ilike.${enc(scope.name)}`
           + `&reviewed_at=gt.${encodeURIComponent(new Date(since).toISOString())}&stamp=like.${PQ_RECIPE}:*`
+          // A listing that sold and came back (a return) is graded again but never
+          // re-flagged (0213) — so no pop-up for it either: nobody did anything new.
+          + `&sold_at=is.null`
           + `&select=product_id,sku,title,verdict,findings,reorder,photo_count,reviewed_at,lister_name&order=reviewed_at.asc&limit=20`);
         const mine = got.filter((r: any) => sameName(r.lister_name, scope.name));
         // WHICH LISTING, AT A GLANCE (Ethan, 2026-11-24: "give them an idea on
