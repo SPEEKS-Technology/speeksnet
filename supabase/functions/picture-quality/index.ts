@@ -66,7 +66,7 @@
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { z } from "npm:zod";
 import { zodOutputFormat } from "npm:@anthropic-ai/sdk/helpers/zod";
-import { agree, BOX_SHEETS, decide, isStandardSentence, needsSecondLook, PASS_BAR, pictureScore, verdictOf, type ListingR } from "./rules.ts";
+import { agree, BOX_SHEETS, decide, isStandardSentence, needsSecondLook, PASS_BAR, pictureScore, titleSaysNew, verdictOf, type ListingR } from "./rules.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -173,7 +173,16 @@ function secretOk(url: URL): boolean {
 
 // --- who is asking (panel) ---------------------------------------------------
 
-type Scope = { name: string; role: string; stores: string[]; corp: boolean };
+type Scope = { name: string; role: string; stores: string[]; corp: boolean; mineOnly?: boolean };
+// ⚠️ THE LISTER'S OWN ONE-CLICK FIX (Ethan, 2026-12-02: "listers should be able
+// to see the photo one-click fix too or else those continue to fall on the
+// manager"). Whoever holds My Listing Corrections (ec-view-my-fixes — employees
+// and ASMs by default; ⚠️ match MINE_ROLES in listing-review) may press Fix The
+// Order For Me on a photo row graded with THEM as the lister, and nothing else
+// here. Repeats are not graded under GUIDE_ONLY, so there is no delete to give.
+const MINE_KEY = "ec-view-my-fixes";
+const MINE_DEFAULT_ROLES = ["employee", "assistant manager"];
+const sameName = (a: unknown, b: unknown) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase() && !!String(a || "").trim();
 
 async function scopeFor(pin: string): Promise<Scope | null> {
   if (!pin) return null;
@@ -200,7 +209,14 @@ async function scopeFor(pin: string): Promise<Scope | null> {
     const fr = fx.find((r: any) => lc(r.subject_type) === "role" && lc(r.subject) === slug);
     allowed = fu ? !!fu.enabled : fr ? !!fr.enabled : FIX_DEFAULT_ROLES.includes(role);
   }
-  if (!allowed) return null;
+  if (!allowed) {
+    const mx = await rows(`feature_overrides?feature_key=eq.${MINE_KEY}&select=subject_type,subject,enabled`);
+    const mu = mx.find((r: any) => lc(r.subject_type) === "user" && lc(r.subject) === lc(name));
+    const mr = mx.find((r: any) => lc(r.subject_type) === "role" && lc(r.subject) === slug);
+    const mine = mu ? !!mu.enabled : mr ? !!mr.enabled : MINE_DEFAULT_ROLES.includes(role);
+    const st = [String(user.store || "").toUpperCase()].filter(s => STORES.includes(s));
+    return mine && st.length ? { name, role, stores: st, corp: false, mineOnly: true } : null;
+  }
   const corp = ["district manager", "ceo", "mocd"].includes(role);
   const stores = corp ? STORES
     : [String(user.store || "").toUpperCase()].filter(s => STORES.includes(s));
@@ -437,13 +453,14 @@ const PICK_SYSTEM = `You choose which Picture Guide sheet a used-electronics lis
 Rules:
 - Pick the sheet for what the item IS, from the title, collections and what is included.
 - A game whose case is NOT included (e.g. "Case" in the not-included list) uses the Video Games (No Case) sheet, slug "video-games-disk-cartridge-only". A game with its case, sealed or not, uses "video-games".
+- Racing wheels, wheel bases, pedals, shifters and cockpits are NOT game controllers — a direct-drive wheel base has no front, back and grips to shoot like a pad. Use "small-medium-misc-items" (OVL Fanatec DD1, 2026-12-01).
 - "New In Box", "New Open Box" and "Item Lots" are for items that are new-in-box, open-box, or a lot of several items — but new sealed video games use "video-games".
 - Two matching speakers sold together use "speaker-pairs". Indoor/outdoor, bookshelf, wall-mount and satellite speakers are never "subwoofers" — a subwoofer is the single bass cabinet with one large driver. When the photos or the included list show two matching speakers, it is "speaker-pairs" even if the title says "Speaker" (WSP Pyle PDWR53BTBK).
 - A data-centre / server accelerator — a bare compute module or card with no fan and no display outputs (NVIDIA Tesla, A100, H100, an SXM module) — is not a graphics card: "small-medium-misc-items" (MPL NVIDIA Tesla V100, 2026-10-14).
 - A smart ring (Oura, Elenva, Samsung Galaxy Ring, Ultrahuman, any fitness/health ring) is not a watch: "small-medium-misc-items", confidence "high" (LEE Elenva Ring Gen 2 Air, 2026-10-15: "no confident sheet match").
 - A laptop is "windows-laptops" unless the title says Chromebook or MacBook (or it is a gaming laptop) — budget specs (Celeron, 4GB, 64GB) do not make it a Chromebook (OVL HP Stream 14, 2026-10-13: twice "no confident sheet match"). Answer with confidence "high" when this rule decides it.
 - Trading cards (Pokémon, Magic, Yu-Gi-Oh, sports cards, any TCG card) use "video-games-disk-cartridge-only" — a card is shot like a game with no case.
-- A NEW item still sealed in its retail packaging (the title starts "New", or the condition says new or sealed) uses "new-in-box" — small things on a card or blister pack too (a memory card, a cable) — except video games, which keep "video-games".
+- A NEW item still sealed in its retail packaging (the condition says new or sealed, or the title starts "New" and the condition does not say a used grade) uses "new-in-box" — small things on a card or blister pack too (a memory card, a cable) — except video games, which keep "video-games". "New" can be part of a product's NAME: the New Nintendo 2DS XL and New Nintendo 3DS are used consoles when the condition says Good, Fair or the like, and use their own sheet (MPL, 2026-12-01).
 - An item with no sheet of its own uses the CLOSEST similar sheet — a mirrorless or DSLR camera uses "point-and-shoot-cameras", a tablet-like device uses a tablet sheet. Use "small-medium-misc-items" only when nothing on the list is similar.
 - If you cannot tell what the item is, return null with confidence "low".`;
 
@@ -476,6 +493,7 @@ const Report = z.object({
   units_together: z.boolean(),
   all_sides_shown: z.boolean(),
   flat_package: z.boolean(),
+  in_static_bag: z.boolean(),
   screen_never_on: z.boolean(),
   new_claim_wrong: z.boolean(),
   main_flaw: z.object({
@@ -499,7 +517,7 @@ const REVIEW_SYSTEM = `You grade the photos of one used-electronics listing agai
 
 The owner's principle: a photo problem matters only if it would stop a buyer judging the item. When a call is borderline, report no issue.
 
-sheet_fits: false only if this sheet is clearly the wrong kind of item (e.g. a camera listed on a phone sheet). On the Graphics Cards sheet, a bare server compute module (NVIDIA Tesla, A100, H100, SXM — no fan shroud, no display outputs) is the wrong sheet: better_sheet "small-medium-misc-items". On a VIDEO GAME sheet the photos decide case or no case, whatever the listing's fields say: photos of the game's own case (its front or back cover, the opened case holding the disc or cartridge) mean "video-games"; only the bare disc or cartridge means "video-games-disk-cartridge-only". When this sheet is the other one, sheet_fits is false with that better_sheet (WSP Chrono Cross and Super Mario Odyssey, 2026-10-11 — both shot in their cases, graded as cartridge-only). Then give better_sheet as a slug from OTHER SHEETS; otherwise better_sheet is null. One more case: on the New In Box sheet, if the photos show the item ITSELF out of its packaging (opened, handled, not sealed), the sheet is wrong — better_sheet "new-open-box" (WSP Yale lock, 2026-10-11).
+sheet_fits: false only if this sheet is clearly the wrong kind of item (e.g. a camera listed on a phone sheet). On the Graphics Cards sheet, a bare server compute module (NVIDIA Tesla, A100, H100, SXM — no fan shroud, no display outputs) is the wrong sheet: better_sheet "small-medium-misc-items". On a VIDEO GAME sheet the photos decide case or no case, whatever the listing's fields say: photos of the game's own case (its front or back cover, the opened case holding the disc or cartridge) mean "video-games"; only the bare disc or cartridge means "video-games-disk-cartridge-only". A plain storage case with no artwork — a blank black or clear case kept only to protect the disc — is NOT the game's case: that game is "video-games-disk-cartridge-only" (LEE GTA Episodes from Liberty City, 2026-12-01). A racing wheel base, pedals or a shifter on the Game Controllers sheet is the wrong sheet: better_sheet "small-medium-misc-items" (OVL Fanatec DD1). When this sheet is the other one, sheet_fits is false with that better_sheet (WSP Chrono Cross and Super Mario Odyssey, 2026-10-11 — both shot in their cases, graded as cartridge-only). Then give better_sheet as a slug from OTHER SHEETS; otherwise better_sheet is null. One more case: on the New In Box sheet, if the photos show the item ITSELF out of its packaging (opened, handled, not sealed), the sheet is wrong — better_sheet "new-open-box" (WSP Yale lock, 2026-10-11).
 
 For each photo (numbered from 1, in listing order), report:
 - shots: which sheet shot labels it covers. A spec, settings or system screenshot is never "Extra" — name the info shot it shows (CPU, RAM, storage, graphics, battery, About), even when it is a second page of the same info. "Everything Included" is ONE photo of the item together with everything it comes with; a photo of an accessory, a cable or the inside of the box on its own is "Extra Accessories" (or "Box"), never Everything Included (WSP Galaxy Tab A9: a box insert holding the cable was taken for it). One photo may cover two (a front view with the lens cap off is both "Front of Projector" and "Front of Projector (Lens Open)"). Use "Box" for packaging, "Extra" for anything that is not a sheet shot. "Box" is ONLY the packaging — a plain, dark, boxy DEVICE shot from its sides and top is the device, labelled with its views (WSP Loupedeck+: photos 3-7 were the console itself, called "Box", and its sides "missing"). Before you call any photo "Extra", or any view missing, hold every photo up against EACH of the sheet's view examples: a photo that shows that view at all, at another angle or distance, IS that shot. The UNDERSIDE of an item — its feet, a label plate, screws, a battery door — is its Bottom view (OVL 8BitDo keyboard: photo 4, the beige underside, was called a side and the bottom "missing"; OVL PS3 controller: the view from below the grips was called Back and the bottom "missing"). MOTHERBOARDS: a close, angled photo of one area of the board — the I/O ports, the RAM slots, the CPU socket — is that area's Closeup shot with whole_item false, not a side of the board, and its edges running out of the frame are not "cut_off" (OVL MSI Z390 photos 2-5).
@@ -509,7 +527,7 @@ For each photo (numbered from 1, in listing order), report:
   crooked — the item is rotated IN THE PICTURE: edges that should run level or upright visibly slant, as if the camera was turned. An item or box propped on the ITEM STAND to show a narrow side, top or bottom will lean or sit at an angle — that is how the stand holds it, and it is NEVER crooked (OVL Xbox 360 controller box: its side shots on the stand were called crooked, and they are to standard). A different VIEWPOINT is not crooked — a tablet stood on edge and shot from the corner, a game case shown at the same angle as the example, a deliberately angled side view. A round item shot face-on (a lens, a speaker cone) is never crooked.
   off_center — the item sits clearly to one side, or low or high, in the frame instead of centred like the example (a stray cable or the stand does not count; the item does).
   too_small — the item is much smaller in the frame than in the example, leaving a lot of empty background (e.g. a phone lying small in the middle of the photo where the example fills the frame). A tall or thin item leaving space on its short sides is not this.
-  cut_off — part of an item meant to be shown whole is outside the frame (e.g. the top of a tablet's screen cropped off). A game's "Opened Case With Disk" shot shows the WHOLE open case, like the example: shot so close that part of the open case is outside the frame is cut_off (LEE This War of Mine photo 3, LEE Payday 2 photo 3).
+  cut_off — part of an item meant to be shown whole is outside the frame (e.g. the top of a tablet's screen cropped off). A game's "Opened Case With Disk" shot shows the WHOLE open case, like the example: shot so close that part of the open case is outside the frame is cut_off (LEE This War of Mine photo 3, LEE Payday 2 photo 3). A disc shown IN a clear or slim jewel case — the case open, or the disc plainly inside it — IS the "Opened Case With Disk" shot (LEE Speed Racer PS1, 2026-12-01: photo 1, the disc in its clear slim case).
   wrong_angle — the side or part the shot is FOR cannot be seen (e.g. a "Top Side" shot taken from straight above with the phone lying flat, so the top edge is not visible). A different angle from the example that still shows that side clearly is NOT wrong_angle — the guide's photos are there to show each side of the device, not to fix one exact angle. A photo that is not a sheet shot is never wrong_angle. A photo turned upside down or sideways is not wrong_angle. EXCEPT a FLAT item's FACE — the top or bottom of a memory stick, an SSD or a board, the front or back of a CPU: the face IS the shot, and the example shows it square-on, standing on the stand. A face laid back on the stand and shot from steeply above, so it is seen squashed and edge-first instead of square-on, is wrong_angle (OVL Crucial DDR5 photo 3: the back of the stick lying back and seen from above).
   turned — the item is turned a different way from the guide's example AND the listing's other photos of the same view: stood on its end, or the long way up, where they lie lengthways (WSP TeamGroup RAM: photo 1 shows the sticks lengthways on the stand, photo 2 stood them upright on end). This applies to an Extra photo too. On the LENSES sheet, a lens lying on its barrel for a Front / Back / Side shot IS turned — the examples stand it upright (MPL Pentax 20790 photos 5 and 6). Otherwise never on a side, top, bottom or corner shot — turning the item to show that edge is the point of the shot (OVL Toshiba HDD photos 3 and 4, stood on edge on the stand, are right). Not a photo that turns the item over to show another face (an upside-down shot showing the bottom), and not the stand's normal lean. On a FLAT item whose faces are the shots (a memory stick, an SSD, a board, a CPU), "Top of …" and "Bottom of …" are its two FACES, not edges, so the side/top/bottom exception does not cover them: a face shot stood on end where the example lies lengthways is turned (OVL SK Hynix PC601 SSD photo 3), and so is a face rotated in the frame so its printing reads SIDEWAYS or upside down where the example's reads upright (OVL Ryzen 5 2600 photo 1: the CPU sat a quarter turn round, "RYZEN" reading down the photo).
   If framing is "matches" or "close", framing_problems is empty. Photos of OTHER things that come WITH the item — its box, cables, chargers, a console's controllers, a case, an everything-included spread — are staged: give them "matches". But when that thing IS the item (a controller on the Game Controllers sheet, a box on a New In Box sheet), it is the item and is judged. A photo of the item itself is always judged, even if it is not a sheet shot. A deliberate closeup of a detail (a label, ports, a lens mount, a memory stick's pins shot on its stand) is never cut_off — but a photo meant to show the whole screen or body that crops part of it off is.
@@ -537,6 +555,7 @@ units_claimed: when the listing sells MORE THAN ONE of something — a pair, a s
 screen_never_on: true ONLY when the item has its OWN built-in display (a drawing tablet with a screen, a handheld, a portable monitor, a dashcam) AND the sheet has no shot of the screen turned on AND no photo shows that display lit. False for an item with no display, or when any photo shows it on (WSP XP-PEN Artist 12: a pen display on the Misc sheet, never shown on — Ethan: "because it has a screen I would want to see it on").
 new_claim_wrong: true ONLY when the listing (title, condition or cosmetic notes) says the item is new — "brand new", "never used", "sealed", "unopened" — AND the photos plainly show a used one: opened with no seal or shrink-wrap, handled, worn, scratched (LEE Payday 2: the notes say "BRAND NEW!" and "never been used" over a cartridge with wear — "this game is brand new when it is in fact not"). False when the listing makes no such claim, or the photos agree with it.
 flat_package: NEW IN BOX / NEW OPEN BOX sheets only — true when the packaging is FLAT: a blister card, a hanging card, a sleeve or an envelope (a memory card on its card), with no real top, bottom or sides to photograph. False for a box, and on every other sheet.
+in_static_bag: true when the item itself (a motherboard, graphics card or other computer part) is shown ONLY inside its sealed or anti-static bag — never out of it — with its retail box (MPL Gigabyte Z890 AORUS boards, 2026-12-01). False when any photo shows the bare item, and for anything that does not come in such a bag.
 all_sides_shown: true when the photos, taken together, show EVERY edge of the device — top, bottom, left and right — clearly enough to judge its condition. A corner shot shows the two edges that meet there, so four corner shots can show all four sides. Angles different from the guide's are fine; the side and corner shots exist to show the sides, not to match one exact angle. False if any edge is never seen. For a boxed item, judge the item, not the box. A tablet or e-reader standing on one edge, or seen edge-on, shows that edge — four such photos of its four edges are all its sides, whatever the guide's corner examples look like (OVL Onyx Boox NoteAir 2 photos 4, 5, 9 and 10).
 
 main_flaw: the one specific defect that is the main reason this unit is not in better condition — a crack, a dent, missing keys, a broken part — taken from notes marked [unit] (source "unit") or from the title (source "title"). General wear ("scuffs, scratches and wear", "minor marks") is NOT a main flaw. Ignore every sentence marked [standard] — it is the listing program's template, not about this unit. If there is no such specific defect: stated null, source "none", shown "not_applicable". A screenshot counts as showing a defect only a screen can show (Battery Health for a bad battery, a lock or iCloud screen). Otherwise: shown "yes" if a photo shows it clearly, "partly" if it is visible but not clearly, "no" if no photo shows it. Lesser flaws never need their own photo.
@@ -585,6 +604,8 @@ ${pickLines("all_sides_shown:")}
 
 ${pickLines("flat_package:")}
 
+${pickLines("in_static_bag:")}
+
 ${pickLines("serial:")}
 
 ${pickLines("lead_ok:")}
@@ -598,6 +619,7 @@ const GuideReport = z.object({
   needed_missing: z.array(z.string()),
   all_sides_shown: z.boolean(),
   flat_package: z.boolean(),
+  in_static_bag: z.boolean(),
   serial: z.enum(["shown", "hidden_behind_cover", "not_shown"]),
   lead_ok: z.boolean(),
   suggested_order: z.array(z.number().int()),
@@ -774,7 +796,10 @@ function gameSheetFor(l: Listing, sheet: Sheet | null, sheets: Sheet[]): Sheet |
   // "should be based on new in box guide") — the pick kept sending it to Small/
   // Medium Misc. "New …" titles go to New In Box unless already on a box sheet
   // (an open-box re-sheet stands — the WSP Yale lock). Games are decided below.
-  if (sheet && /^new\b/i.test(l.title) && !isVideoGame(l) && !BOX_SHEETS.has(sheet.slug)) {
+  // ⚠️ Not when the CONDITION says used: "New Nintendo 2DS XL" is a name (MPL,
+  // 2026-12-01 — two used consoles forced onto New In Box, and every re-sheet the
+  // grader offered was vetoed here too). See titleSaysNew in rules.ts.
+  if (sheet && titleSaysNew(l) && !isVideoGame(l) && !BOX_SHEETS.has(sheet.slug)) {
     return sheets.find(s => s.slug === "new-in-box") || sheet;
   }
   if (!sheet || !BOX_SHEETS.has(sheet.slug) || !isVideoGame(l)) return sheet;
@@ -815,9 +840,16 @@ function pickParams(l: Listing, sheets: Sheet[], model: string) {
            output_config: { effort: "low", format: { type: fmt.type, schema: fmt.schema } } };
 }
 // A pick's answer → the sheet to grade on, or null (no confident match).
+// ⚠️ NO MATCH = THE MISC GUIDE (Ethan, 2026-12-02: "if the photo check can't
+// confirm an exact or similar match then it should go as misc item"). A
+// listing with no confident sheet used to be saved as no_sheet — never graded,
+// and a dead card on the store's list. Now it is graded on the misc sheet, the
+// pick prompt's own last resort. no_sheet is left only for a project with no
+// misc sheet at all.
+const MISC_SHEET = "small-medium-misc-items";
 function sheetFromPick(l: Listing, pick: z.infer<typeof SheetPick> | null, sheets: Sheet[]): Sheet | null {
   const sheet = pick?.slug && pick.confidence !== "low" ? sheets.find(s => s.slug === pick.slug) || null : null;
-  return gameSheetFor(l, sheet, sheets);
+  return gameSheetFor(l, sheet, sheets) || sheets.find(s => s.slug === MISC_SHEET) || null;
 }
 
 // The sheet and its examples go first and are cached, so a store's fifty
@@ -993,8 +1025,7 @@ async function runReviews(store: string, ids: string[], model: string, effort: s
       // terms so cost_usd stays one number.
       const pp = PRICES[pm] || price;
       tin += (u1?.input_tokens || 0) * pp[0] / price[0] + (u1?.output_tokens || 0) * pp[1] / price[0]; 
-      let sheet = pick?.slug && pick.confidence !== "low" ? sheets.find(s => s.slug === pick.slug) || null : null;
-      sheet = gameSheetFor(l, sheet, sheets);
+      let sheet = sheetFromPick(l, pick, sheets);
       if (!sheet) {
         return { ...base, verdict: "no_sheet", stamp: await stampFor(l, null), sheet_slug: null, sheet_name: null,
                  findings: [{ code: "no_sheet", text: `Not graded — no confident sheet match (${pick?.why || "no answer"}).` }] };
@@ -1306,7 +1337,28 @@ async function quickCandidates(store: string, shop: string, token: string) {
   const sold = new Set<string>((await rows(`picture_quality_reviews?store_code=eq.${store}&status=eq.sold`
     + `&sold_at=gte.${new Date(Date.now() - SOLD_WATCH_DAYS * 86400000).toISOString()}&select=product_id&order=sold_at.desc&limit=250`))
     .map((r: any) => String(r.product_id)));
-  const missing = [...sold].filter(id => !byId.has(id));
+  // ⚠️ NEVER GRADED SINCE LAUNCH (Ethan, 2026-12-02: "from when we went live with
+  // the photo check, it should have been able to check every new listing made").
+  // The two reads above only see a listing in its first 3 days (or a re-shoot in
+  // the last 6 hours), so one that went live or came back in stock on day 4 —
+  // six did between Nov 27 and Dec 2 — was never graded at all. Once an hour
+  // (the first run past the hour, to keep the reads light), every in-stock
+  // listing made since PQ_QUICK_FROM and older than the window, with no grade
+  // row, is read back by id like a restock and graded whatever its age.
+  const caughtUp = new Set<string>();
+  if (new Date().getUTCMinutes() < 5 && quickFrom() < from0) {
+    const cat = (await allRows(`ebay_catalog?store_code=eq.${store}&quantity=gt.0`
+      + `&product_created_at=gte.${encodeURIComponent(new Date(quickFrom()).toISOString())}`
+      + `&product_created_at=lt.${encodeURIComponent(new Date(from0).toISOString())}&select=product_id&order=product_id`))
+      .map((r: any) => String(r.product_id)).filter(id => id.startsWith("gid://") && !byId.has(id));
+    const graded = new Set<string>();
+    for (let i = 0; i < cat.length; i += 100) {
+      for (const r of await rows(`picture_quality_reviews?store_code=eq.${store}&product_id=in.(${quoteIds(cat.slice(i, i + 100))})&select=product_id`))
+        graded.add(String(r.product_id));
+    }
+    for (const id of cat) if (!graded.has(id)) caughtUp.add(id);
+  }
+  const missing = [...new Set([...sold, ...caughtUp])].filter(id => !byId.has(id));
   for (let i = 0; i < missing.length; i += 100) {
     const got = await gql(shop, token, `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product {
         id createdAt updatedAt totalInventory onlineStoreUrl status variants(first: 1) { nodes { sku } } } } }`, { ids: missing.slice(i, i + 100) });
@@ -1328,7 +1380,7 @@ async function quickCandidates(store: string, shop: string, token: string) {
   // ~37% of new in-stock listings were on the online store (11-25 dry run).
   const onEbay = new Set<string>((await allRows(`ebay_live?store_code=eq.${store}&select=sku&order=sku`))
     .map((r: any) => String(r.sku || "").trim()).filter(Boolean));
-  const c = { seen: nodes.length, notLive: 0, liveOnEbayOnly: 0, outOfStock: 0, stillEditing: 0, older: 0, beforeStart: 0, from: new Date(from).toISOString(),
+  const c = { seen: nodes.length, notLive: 0, liveOnEbayOnly: 0, outOfStock: 0, stillEditing: 0, older: 0, beforeStart: 0, caughtUp: caughtUp.size, from: new Date(from).toISOString(),
               ids: [] as string[], restocked: [] as string[] };
   for (const n of nodes) {
     const sku = String(n.variants?.nodes?.[0]?.sku || "").trim();
@@ -1339,7 +1391,7 @@ async function quickCandidates(store: string, shop: string, token: string) {
     if (Date.parse(n.createdAt) < from) { c.beforeStart++; continue; }
     if (Date.parse(n.updatedAt) > settled) { c.stillEditing++; continue; }
     if (sold.has(String(n.id))) { c.restocked.push(String(n.id)); c.ids.push(String(n.id)); continue; }
-    if (Date.parse(n.createdAt) < fresh && !open.has(String(n.id))) { c.older++; continue; }
+    if (Date.parse(n.createdAt) < fresh && !open.has(String(n.id)) && !caughtUp.has(String(n.id))) { c.older++; continue; }
     c.ids.push(String(n.id));
   }
   return c;
@@ -2373,7 +2425,7 @@ async function feedbackView(scope: Scope, days: number) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const all: any[] = await rows(`picture_quality_reviews?status=eq.dismissed&decided_note=not.is.null`
     + `&store_code=in.(${scope.stores.join(",")})&decided_at=gte.${since}`
-    + `&select=store_code,product_id,sku,title,sheet_name,verdict,findings,reorder,decided_by,decided_at,decided_note,feedback_triaged_at`
+    + `&select=store_code,product_id,sku,title,sheet_slug,sheet_name,verdict,findings,reorder,decided_by,decided_at,decided_note,feedback_triaged_at`
     + `&order=decided_at.desc&limit=200`);
   const withNote = all.map(r => ({ ...r, ...splitNote(r.decided_note) })).filter(r => r.note);
   const open = withNote.filter(r => !r.feedback_triaged_at);
@@ -2396,14 +2448,32 @@ async function feedbackView(scope: Scope, days: number) {
     lot_not_shown: "Said a pair, set or lot is not all shown",
   };
   // Photos for the ask, read live — the note is about what the manager saw.
+  // ⚠️ AND THE PANEL SHOWS THEM (Ethan, 2026-12-01: "I need to see more
+  // information on these notes to know if what the user said is actually
+  // correct. not showing me pictures … tells me nothing"). Each row carries the
+  // listing's photos as they are now, the guide sheet it was checked against
+  // with each slot's example, and the shots the check called missing — so the
+  // DM can judge the note by looking, the same way Claude is asked to.
   const photosFor = new Map<string, string[]>();
+  const thumbsFor = new Map<string, { thumb: string; url: string }[]>();
+  const gone = new Set<string>();
   for (const st of [...new Set(open.map(r => r.store_code))]) {
     const { shop, token } = await shopFor(st);
     const ids = open.filter(r => r.store_code === st).map(r => r.product_id);
     for (let i = 0; i < ids.length; i += 50) {
-      for (const l of await fetchListings(shop, token, ids.slice(i, i + 50))) photosFor.set(l.id, l.photos.map(p => p.src));
+      const got = await fetchListings(shop, token, ids.slice(i, i + 50));
+      for (const l of got) {
+        photosFor.set(l.id, l.photos.map(p => p.src));
+        thumbsFor.set(l.id, l.photos.map(p => ({ thumb: p.thumb, url: p.url || p.src })));
+      }
+      for (const id of ids.slice(i, i + 50)) if (!got.some(l => l.id === id)) gone.add(id);
     }
   }
+  const sheets = open.length ? await loadSheets() : [];
+  const guideOf = (slug: string | null, name: string | null) => {
+    const sh = sheets.find(x => x.slug === slug) || sheets.find(x => x.name === name);
+    return sh ? sh.shots.map(x => ({ label: x.label, cond: x.cond, img: x.img ? guideUrl(x.img) : null })) : [];
+  };
   const lines: string[] = [
     "SPEEKS Picture Quality — rule feedback from the review queue",
     `${scope.stores.join(", ")} · last ${days} days · ${open.length} dismissal${open.length === 1 ? "" : "s"} with a note`,
@@ -2436,8 +2506,15 @@ async function feedbackView(scope: Scope, days: number) {
   return {
     total: open.length,
     groups: Object.entries(groups).map(([kind, list]) => ({ code: kind, label: KIND[kind] || kind, n: list.length,
-      rows: list.map(r => ({ store: r.store_code, sku: r.sku, title: r.title, note: r.note, by: r.decided_by,
-                             findings: (r.findings || []).map((f: any) => f.text), productId: r.product_id })) })),
+      rows: list.map(r => ({ store: r.store_code, sku: r.sku, title: r.title, note: r.note, by: r.decided_by, at: r.decided_at,
+                             findings: (r.findings || []).map((f: any) => f.text), productId: r.product_id,
+                             as: r.as || "fine", verdict: r.verdict, sheet: r.sheet_name || null,
+                             photos: thumbsFor.get(r.product_id) || [], gone: gone.has(r.product_id),
+                             guide: guideOf(r.sheet_slug, r.sheet_name),
+                             missing: [...new Set((r.findings || []).filter((f: any) => f?.code === "missing_shot")
+                               .map((f: any) => String(f.shot || String(f.text || "").replace(/^Missing:\s*/i, "").split(/\s+—\s+/)[0]).replace(/\.$/, "").trim()).filter(Boolean))],
+                             order: r.reorder?.suggested ? { current: r.reorder.current || [], suggested: r.reorder.suggested, why: r.reorder.why || [] } : null,
+                           })) })),
     keys: open.map(r => ({ store: r.store_code, productId: r.product_id })),
     done, stores: scope.stores, ask: lines.join("\n"),
   };
@@ -2671,6 +2748,15 @@ async function applyDeletion(scope: Scope, store: string, productId: string) {
   return json({ ok: true, deleted: nums, via });
 }
 
+// ⚠️ A REASON IS A SENTENCE (Ethan, 2026-12-02): a Not Wrong reading "ACCURATE"
+// can't be checked, so it can't change a rule or clear a flag. The same test in
+// every tool and in the browser (_reasonOk in speeks.js).
+function reasonProblem(s: unknown): string | null {
+  const t = String(s || "").trim();
+  const words = t.split(/\s+/).filter(w => /[a-z0-9]/i.test(w));
+  return t.length < 15 || words.length < 3
+    ? "Write a real reason — a short sentence (3 words or more) saying what the photo or the item shows. One-word answers like “Accurate” can’t be checked." : null;
+}
 async function handlePost(req: Request, scope: Scope) {
   const body = await req.json().catch(() => ({}));
   const action = String(body.action || "");
@@ -2679,6 +2765,7 @@ async function handlePost(req: Request, scope: Scope) {
   // as the title tool's `triaged`, and the same rule: it marks the NOTE read,
   // never the rule fixed.
   // A training label (see trainView) — one photo graded by a person.
+  if (scope.mineOnly && action !== "reorder") return json({ error: "forbidden", detail: "Only the photo order can be fixed from My Listing Corrections." }, 403);
   if (action === "label") return await saveLabel(scope, body);
   // Confirm Shots (see confirmView): one listing's photos, labelled by a person.
   if (action === "confirm-shots") return await saveShots(scope, body);
@@ -2713,6 +2800,8 @@ async function handlePost(req: Request, scope: Scope) {
     const note = String(body.reason || "").trim().slice(0, 300);
     // Required (Ethan, 2026-09-30): a dismissal with no why gives nothing to fix.
     if (!note) return json({ error: "reason required", detail: "Say why the photos are fine — that note is how a wrong rule gets fixed." }, 400);
+    const bad = reasonProblem(note);
+    if (bad) return json({ error: "reason too short", detail: bad }, 400);
     await sb(`picture_quality_reviews?${key}&status=eq.open`, {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ status: "dismissed", decided_by: scope.name, decided_at: new Date().toISOString(),
@@ -2730,6 +2819,12 @@ async function handlePost(req: Request, scope: Scope) {
                              feedback_triaged_at: null, feedback_triaged_by: null }),
     });
     return json({ ok: true, reopened: productId });
+  }
+  if (scope.mineOnly) {
+    // See MINE_KEY: the lister's own reorder, nothing else.
+    if (action !== "reorder") return json({ error: "forbidden", detail: "Only the photo order can be fixed from My Listing Corrections." }, 403);
+    const own = (await rows(`picture_quality_reviews?${key}&select=lister_name&limit=1`))?.[0];
+    if (!own || !sameName(own.lister_name, scope.name)) return json({ error: "forbidden", detail: "This listing was not sent to you." }, 403);
   }
   if (action === "reorder") return await applyReorder(scope, store, productId);
   if (action === "delete-photos") return await applyDeletion(scope, store, productId);
@@ -2765,6 +2860,10 @@ Deno.serve(async (req: Request) => {
     if (req.method === "POST" || view === "review" || view === "counts" || view === "feedback" || view === "train" || view === "confirm") {
       const scope = await scopeFor(req.headers.get("x-user-pin") || "");
       if (!scope) return json({ error: "unauthorized", detail: "no matching user, or Picture Quality is not switched on for you" }, 401);
+      // A lister (mineOnly) may POST their own reorder and read nothing here.
+      if (scope.mineOnly && req.method !== "POST") return json({ error: "forbidden" }, 403);
+      if (scope.mineOnly && (await req.clone().json().catch(() => ({}))).action !== "reorder")
+        return json({ error: "forbidden", detail: "Only the photo order can be fixed from My Listing Corrections." }, 403);
       if (req.method === "POST") {
         // Check Again: one listing, graded now and saved — for the manager who
         // just retook the photos. Streamed, because two looks can pass 150s.

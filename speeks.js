@@ -46,7 +46,7 @@
 // 3.15.0 (2026-12-01): the Development suite (dev.html — the pipeline board,
 // Submit a Ticket intake, GitHub sync, the Claude connector). Public patch note
 // kept to one line (Nick: "nothing big needed to display for public").
-const APP_VERSION = '3.15.0';
+const APP_VERSION = '3.16.0';
 
 // Every .version-tag on the page, not the first: a page is free to grow a second
 // without needing to touch this, and one did — the shop-floor board had one in
@@ -150,7 +150,11 @@ const _SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXB
         // listing-review saves a test account's full-review loop into
         // listing_review_cards_test and never writes a flag; any other action
         // from a test PIN is still refused there.
-        { path: '/functions/v1/listing-review', actions: ['full-review', 'mark-fixed', 'undo-fixed', 'notes-seen', 'confirm', 'send-back', 'mine-seen'] },
+        { path: '/functions/v1/listing-review', actions: ['full-review', 'full-clear', 'mark-fixed', 'undo-fixed', 'notes-seen', 'confirm', 'send-back', 'mine-seen'] },
+        // ⚠️ SANDBOXED too (0218): listing-details lets a test PIN act only on TEST
+        // rows (Ethan's examples), where Save is a dry run that writes nothing to
+        // Shopify; a real listing answers a test PIN with 403.
+        { path: '/functions/v1/listing-details', actions: ['save', 'not-wrong', 'relisted'] },
     ];
     function isReadPost(url, init) {
         let action = '';
@@ -4896,113 +4900,15 @@ async function fetchVarianceData() {
     }
 }
 
-// --- 10b. VARIANCE INPUT TOOL ---
-function toggleVarianceInput() {
-    closeAllModals();
-    const modal = document.getElementById('varianceInputModal');
-    if (!modal) return;
-    modal.classList.add('show');
-    lockAndBlurScreen();
-    loadVarianceStoreEmployees();
-}
-
-async function loadVarianceStoreEmployees() {
-    const store = document.getElementById('vi-store')?.value;
-    const container = document.getElementById('vi-employees');
-    if (!container || !store) return;
-    container.innerHTML = '';
-
-    // The manager variance widget used to keep liveVarianceDataCache warm; with
-    // it gone, fetch on demand so this tool can still pre-fill the last report's
-    // %s. Best-effort — a blank pre-fill is fine if the fetch fails.
-    if (!liveVarianceDataCache || Object.keys(liveVarianceDataCache).length === 0) {
-        try {
-            const r = await fetch(`${VARIANCE_API_URL}?v=${Date.now()}`);
-            liveVarianceDataCache = await r.json();
-        } catch (_) { /* pre-fill is optional */ }
-    }
-
-    // Get users for this store from auth cache
-    let storeUsers = [];
-    try {
-        const authData = JSON.parse(localStorage.getItem('speeksAuthCache') || '{}');
-        storeUsers = (authData.users || []).filter(u => userInStore(u, store));
-    } catch (_) {}
-
-    // Build a map of existing variance % from the last report for this store
-    const lastPcts = {};
-    const cached = liveVarianceDataCache?.[store];
-    if (cached?.employees?.length > 0) {
-        cached.employees.forEach(e => { lastPcts[e.name.toLowerCase()] = e.val; });
-    }
-
-    if (storeUsers.length === 0) {
-        container.innerHTML = '<div style="color:#888; font-size:13px; text-align:center; padding:10px;">No users found for this store.</div>';
-        return;
-    }
-
-    storeUsers.forEach(u => {
-        const existingPct = lastPcts[u.name.toLowerCase()] ?? '';
-        addVarianceEmployeeRow(u.name, existingPct);
-    });
-}
-
-function addVarianceEmployeeRow(name, pct) {
-    const container = document.getElementById('vi-employees');
-    if (!container) return;
-    const row = document.createElement('div');
-    row.style.cssText = 'display: grid; grid-template-columns: 1fr 110px; gap: 8px; align-items: center;';
-    row.dataset.empName = name;
-    row.innerHTML = `
-        <span class="vi-emp-name" style="font-size: 13px; font-weight: 600; color: var(--slate-charcoal); padding: 0 4px;">${escapeHtml(String(name))}</span>
-        <input type="number" class="form-input-lg vi-emp-pct" placeholder="%" step="0.01" value="${pct !== '' ? pct : ''}" style="margin: 0; text-align: right;">`;
-    container.appendChild(row);
-}
-
-async function submitVarianceReport() {
-    const store = document.getElementById('vi-store')?.value;
-    const dateFrom = document.getElementById('vi-date-from')?.value;
-    const dateTo = document.getElementById('vi-date-to')?.value;
-    const storePct = parseFloat(document.getElementById('vi-store-pct')?.value);
-    const btn = document.getElementById('vi-submit-btn');
-
-    if (!store || !dateFrom || !dateTo || isNaN(storePct)) {
-        alert('Please fill in the store, date range, and store variance %.');
-        return;
-    }
-    if (dateFrom > dateTo) {
-        alert('Date From must be before Date To.');
-        return;
-    }
-
-    const employees = [];
-    document.querySelectorAll('#vi-employees > div[data-emp-name]').forEach(row => {
-        const name = row.dataset.empName;
-        const pct = parseFloat(row.querySelector('.vi-emp-pct')?.value);
-        if (name && !isNaN(pct)) employees.push({ name, pct });
-    });
-
-    btn.textContent = 'Submitting...';
-    btn.disabled = true;
-
-    try {
-        const res = await fetch(VARIANCE_API_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ store, dateFrom, dateTo, storePct, employees })
-        });
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
-        alert(`Variance report for ${store} submitted successfully!`);
-        closeAllModals();
-        fetchVarianceData();
-    } catch (e) {
-        alert('Failed to submit: ' + (e.message || 'Unknown error'));
-    } finally {
-        btn.textContent = 'Submit Report';
-        btn.disabled = false;
-    }
-}
+// --- 10b. VARIANCE INPUT TOOL (retired 2026-12-01) ---
+// The DM used to type each store's team variance in here by hand (Tools →
+// Submit Variance Report), then upload the same report again in Variance
+// Replies. The second upload now does both: its Summary sheet already carries
+// every buyer's weighted variance, and keeping the people still on that store's
+// SPEEKSNET roster reproduces the hand-typed numbers exactly (checked against
+// all five Nov 2026 reports). See _vrParseTeam / _vrPostTeamVariance in the
+// VARIANCE REPLIES module. The variance function and variance_entries are
+// unchanged — only who writes to them moved.
 
 // --- 11. MODULE: WEEKLY KPI GRID ---
 function formatTime(val) {
@@ -11393,6 +11299,18 @@ async function fetchRecordsData() {
 // already fetched on load, so switching just toggles which one is visible.
 // Arriving from a QuickPortal Stats & Awards card (_qpStatsOpen): open the
 // view that card was showing, once, then forget it.
+//
+// ⚠️ AWARDS ARE PAUSED (Ethan, 2026-12-01: "we don't use awards anymore right
+// now ... don't delete them because we may come back to it"). Hidden, not
+// removed — every awards function, the manage modal markup and the data stay.
+// What is switched off, all of it, to bring it back:
+//   1. AWARDS_PAUSED below → false (the Stats page view, and the QuickPortal
+//      Stats & Awards card's Awards tab via _QP_WSPEC.stats.has).
+//   2. stats.html: un-comment the #ssv-awards button.
+//   3. FEATURE_CATALOG: restore the 'tool-monthly-awards' line.
+//   4. Every page's Tools panel: un-comment the Monthly Awards link
+//      (applyRoleBasedUI never reads the catalog, so step 3 alone hides nothing).
+const AWARDS_PAUSED = true;
 function _statsOpenSaved() {
     if (!document.getElementById('pane-records')) return;
     let v = null;
@@ -11400,6 +11318,7 @@ function _statsOpenSaved() {
     if (['champions', 'awards', 'records'].indexOf(v) !== -1) showStatsView(v);
 }
 function showStatsView(name) {
+    if (AWARDS_PAUSED && name === 'awards') name = 'champions';
     ['champions', 'awards', 'records'].forEach(v => {
         const on = v === name;
         const pane = document.getElementById('stats-view-' + v);
@@ -13930,8 +13849,11 @@ function _lvNpOverlay(v, n) {
         npTrack: live ? n.track : p.track,
         npLastMonth: n.lastMonth,
         // Month to date at yesterday's close whatever tab is showing — what the Today
-        // tab's "Net Profit This Month" tile reads (Ethan 2026-11-13). Null on the 1st.
-        npMtdThru: p ? p.mtd : null,
+        // tab's "Net Profit This Month" tile reads (Ethan 2026-11-13). ZERO on the
+        // 1st (Ethan 2026-12-01): no day of the month has closed yet, so the month
+        // through yesterday is $0 -- not today's estimate, which is what the tile
+        // used to fall back to. Null only when there is no prev block at all.
+        npMtdThru: p ? p.mtd : (_lvFirstOfMonth(_lvData) ? 0 : null),
         pctOfGoal: live ? n.pctOfGoal : p.pctOfGoal,
         paceIndex: live ? n.paceIndex : p.paceIndex,
         // Finished days only (the NP tab's own days), for the Month table's eBay
@@ -14202,14 +14124,23 @@ const _LV_THRU_TAG = '<span class="lv-thru">Through Yesterday</span>';
 // "NP THIS MONTH" ON THE TODAY TAB IS THROUGH YESTERDAY TOO (Ethan 2026-11-13),
 // for the same reason as % to goal: the live month figure carries today's
 // ESTIMATED net profit, so it moved all day and sat beside a % to goal that did
-// not. Both now stop at yesterday's close and agree with each other. Null when
-// there is no in-month yesterday (the 1st) — the caller keeps the live figure.
+// not. Both now stop at yesterday's close and agree with each other.
+// On the 1st there is no in-month yesterday, so the month through yesterday is
+// $0 (Ethan 2026-12-01: "remain at 0 as if the first day hadn't finalized").
+// This used to return null there and the caller kept the live figure, which on
+// the 1st is just today's estimated NP passed off as a month.
+function _lvFirstOfMonth(d) {
+    return !!(d && d.prev && d.prev.inMonth === false);
+}
 function _lvNpMtdThruStore(m, d) {
-    if (!(d && d.prev && d.prev.inMonth) || !m || m.error) return null;
+    if (!m || m.error) return null;
+    if (_lvFirstOfMonth(d)) return _lvView(m).npKind ? 0 : null;
+    if (!(d && d.prev && d.prev.inMonth)) return null;
     const v = _lvAsPrev(() => _lvView(m));
     return v && v.npKind && v.npMtd !== undefined ? v.npMtd : null;
 }
 function _lvNpMtdThruRoll(rollup, stores, d) {
+    if (_lvFirstOfMonth(d)) return _lvNpKind() ? 0 : null;
     if (!(d && d.prev && d.prev.inMonth)) return null;
     const pv = _lvAsPrev(() => (rollup && rollup.prev)
         ? _lvView(rollup)
@@ -45837,7 +45768,8 @@ const FEATURE_CATALOG = [
     { key: 'tool-patch-notes',         label: 'Patch Notes',                   tab: 'tools', group: 'Content', def: ['district-manager'] },
     { key: 'tool-submit-scores',       label: 'Submit Scores',                 tab: 'tools', group: 'Store Ops', def: ['district-manager', 'ceo'] },
     { key: 'tool-manager-checklist',   label: 'Manager Checklist',             tab: 'tools', group: 'Store Ops', def: ['district-manager'] },
-    { key: 'tool-variance-report',     label: 'Submit Variance Report',        tab: 'tools', group: 'Store Ops', def: ['district-manager'] },
+    // Retired 2026-12-01: the Variance Replies upload now writes the team variance too.
+    // { key: 'tool-variance-report',     label: 'Submit Variance Report',        tab: 'tools', group: 'Store Ops', def: ['district-manager'] },
     { key: 'tool-store-comment',       label: 'Send Store Comment',            tab: 'tools', group: 'Store Ops', def: ['district-manager', 'ceo', 'manager', 'owner-manager'] },
     // Sits under Send Store Comment because approving a draft posts exactly that.
     // NOT paired with it in the Delegation tab: _faManagerCounterpart looks for a
@@ -45883,7 +45815,10 @@ const FEATURE_CATALOG = [
     { key: 'tool-performance-metrics', label: 'Performance Metrics',           tab: 'tools', group: 'Admin', def: ['district-manager'] },
     { key: 'tool-company-records',     label: 'Company Records',               tab: 'tools', group: 'Admin', def: ['district-manager'] },
     { key: 'tool-manage-policies',     label: 'Manage Policies',               tab: 'tools', group: 'Admin', def: ['district-manager'] },
-    { key: 'tool-monthly-awards',      label: 'Monthly Awards',                tab: 'tools', group: 'Admin', def: ['district-manager'] },
+    // Monthly Awards — PAUSED (2026-12-01), see AWARDS_PAUSED. Absent from the
+    // catalog for the same reason as Aging Inventory below: no one can switch it
+    // back on from Feature Access. Restore this line to bring it back:
+    // { key: 'tool-monthly-awards',      label: 'Monthly Awards',                tab: 'tools', group: 'Admin', def: ['district-manager'] },
     { key: 'tool-system-hotkeys',      label: 'System Hotkeys',                tab: 'tools', group: 'System', def: ['district-manager'] },
     // ---- Widgets & side panels (ASM inherits employee defaults; mirrored here) ----
     { key: 'widget-goals-panel',       label: 'Goals & Initiatives (Sidebar)', tab: 'widgets', group: 'Side Panels', def: ['manager', 'owner-manager', 'employee', 'assistant-manager'] },
@@ -46046,7 +45981,7 @@ const FEATURE_CATALOG = [
     // FIX_DEFAULT_ROLES in picture-quality, FIX_ROLES in shopify-recat; SPOT_ROLES
     // in listing-review.
     { key: 'ec-view-fix-queue',        label: 'SPEEKS Connect · Fix Queue', tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo', 'manager', 'owner-manager', 'assistant-manager'] },  // ASMs: full reviews only their own (server fullHidden, 2026-11-24)
-    { key: 'ec-view-spot-check',       label: 'SPEEKS Connect · Spot Check & Flag Rates', tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo'] },
+    { key: 'ec-view-spot-check',       label: 'SPEEKS Connect · DM Listing Review & Flag Rates', tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo'] },
     // FULL LISTING REVIEW (0197): the DM only for now (Ethan, 2026-11-21).
     // ⚠️ Must match FULL_ROLES in listing-review.
     { key: 'ec-view-full-review',      label: 'SPEEKS Connect · Full Listing Review', tab: 'widgets', group: 'Operations', def: ['district-manager'] },
@@ -47134,7 +47069,6 @@ const JUMP_KEYWORDS = {
     'tool-store-comment-drafts': 'daily messages drafts approve morning brief day end automated',
     'tool-submit-scores':        'scorecard audit score scores grading points marketing',
     'tool-manager-checklist':    'manager checklist tasks store',
-    'tool-variance-report':      'variance report upload excel markdown',
     'tool-announcements':        'announcement announcements post news broadcast',
     'tool-patch-notes':          'patch notes changelog updates release',
     'tool-user-permissions':     'users permissions pin login accounts roles add user',
@@ -48547,6 +48481,7 @@ function vrToggleUpload() {
     _vrParsed = null;
     _vrFileName = '';
     _vrRawFileB64 = '';
+    _vrTeamRows = null;
     _vrSelBuyers = new Set();
     _vrAllClear = false;
     renderVarianceReplies();
@@ -48669,6 +48604,7 @@ function _vrUploadPanelHtml() {
             preview = `<div style="margin-top:10px; font-size:12px; font-weight:600; color:#334155;">
                 ✅ Parsed <b>${_vrParsed.items.length}</b> line item${_vrParsed.items.length === 1 ? '' : 's'} at ${_VR_VARIANCE_CUTOFF}% or worse${pcts.length ? ` · variance ${_vrFmtPct(Math.max(...pcts))} to ${_vrFmtPct(Math.min(...pcts))}` : ''}${_vrParsed.skipped ? ` · <span style="color:#d97706;">${_vrParsed.skipped} row${_vrParsed.skipped > 1 ? 's' : ''} skipped (no order # / SKU)</span>` : ''}
             </div>
+            ${_vrTeamPreviewHtml(store)}
             ${_vrBuyerPickerHtml()}
             <div style="margin-top:12px;">
                 <button class="btn-primary" style="font-size:12px; padding:7px 16px;" onclick="vrConfirmUpload(this)">${cta}</button>
@@ -48684,6 +48620,7 @@ function _vrUploadPanelHtml() {
             preview = `<div style="margin-top:10px; font-size:12px; font-weight:700; color:#16a34a;">
                     Nothing negative in this file — the store is in the clear for this period.
                 </div>
+                ${_vrTeamPreviewHtml(store)}
                 <div style="margin-top:10px;">
                     <button class="btn-primary" style="font-size:12px; padding:7px 16px;" onclick="_vrAllClear=true; vrConfirmUpload(this)">Upload as all clear to ${store} →</button>
                     <span style="margin-left:10px; font-size:11.5px; color:#94a3b8; font-weight:600;">Manager is still notified to review the report.</span>
@@ -48695,7 +48632,7 @@ function _vrUploadPanelHtml() {
     return `<div style="background:#f8fafc; border:1.5px solid #e2e8f0; border-radius:12px; padding:14px 16px; margin-bottom:16px;">
         <div style="font-weight:800; font-size:13px; color:var(--slate-charcoal); margin-bottom:10px;">Upload variance report for <b>${store}</b> <span style="font-weight:600; color:#94a3b8;">(store is picked in the dropdown above)</span></div>
         <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
-            <div class="vr-up-field">${lbl('Date range')}<div class="vr-daterange"><input type="date" id="vr-up-from" class="vr-daterange-input" value="${curFrom}"><span class="vr-daterange-arrow">→</span><input type="date" id="vr-up-to" class="vr-daterange-input" value="${curTo}"></div></div>
+            <div class="vr-up-field">${lbl('Date range')}${_vrRangePickHtml(curFrom, curTo)}</div>
             <div class="vr-up-field">${lbl('Excel file (.xlsx)')}${_vrParsed && _vrFileName
                 ? `<div class="vr-file-chip"><span>📄 ${escapeHtml(_vrFileName)}</span><button type="button" title="Choose a different file" onclick="vrClearFile()">✕</button></div>`
                 : `<input type="file" id="vr-up-file" accept=".xlsx,.xls,.csv" class="vr-up-input" onchange="vrHandleFile(this)">`}</div>
@@ -48759,8 +48696,16 @@ async function vrHandleFile(input) {
             // The report often has a summary sheet before the line-item "Detail"
             // sheet, so scan every sheet and keep whichever one actually parses.
             let best = { items: [], skipped: 0, aboveCutoff: 0 };
+            _vrTeamRows = null;
             for (const name of wb.SheetNames) {
                 const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' });
+                // The Summary sheet's per-buyer totals feed the team variance (the
+                // old Submit Variance Report tool). Read raw so the money and the
+                // fractions arrive as numbers, not as "$1,234" / "9.78%" text.
+                if (!_vrTeamRows) {
+                    const team = _vrParseTeam(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }));
+                    if (team.length) _vrTeamRows = team;
+                }
                 const parsed = _vrParseRows(rows);
                 // Most importable items wins; tie-break on lines seen above the
                 // cutoff so an all-filtered sheet still beats an unparsed one.
@@ -48903,6 +48848,273 @@ function _vrParseVariance(raw) {
     return Math.round(n * 100) / 100;
 }
 
+// ---- TEAM VARIANCE: the old Submit Variance Report, folded into this upload ----
+// Until 2026-12-01 the DM uploaded each report twice: once here for the reply
+// lines, and once through Tools → Submit Variance Report, typing the store's
+// variance and each buyer's by hand (→ variance function → variance_entries,
+// which the dashboard widget and the "team variance" strip above the reply
+// lines both read). The workbook's Summary sheet already holds every buyer's
+// Total Estimated / Total Sold, so this reads it, keeps the people still on the
+// store's SPEEKSNET roster — the same list the old tool pre-filled with — and
+// posts exactly what the old tool posted. Checked against every Nov 2026 report:
+// all five stores, every person and the store total, match what was typed.
+//
+// The store total is NOT the file's STORE TOTAL row: that counts buyers who
+// have left or work elsewhere. It is the weighted variance of the roster people
+// only (their sold ÷ their estimated − 1), which is what was being entered.
+let _vrTeamRows = null;   // [{ name, est, sold, pct }] from the Summary sheet; null = file had none
+
+function _vrParseTeam(rows) {
+    const norm = s => String(s == null ? '' : s).trim().toLowerCase();
+    const num = v => {
+        if (typeof v === 'number') return v;
+        const n = parseFloat(String(v || '').replace(/[$,%\s]/g, ''));
+        return Number.isFinite(n) ? n : null;
+    };
+    let h = -1;
+    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+        const cells = (rows[i] || []).map(norm);
+        if (cells.includes('employee') && cells.some(c => c.includes('variance'))) { h = i; break; }
+    }
+    if (h === -1) return [];
+    const col = {};
+    rows[h].forEach((c, i) => {
+        const n = norm(c);
+        if (n === 'employee' && col.name === undefined) col.name = i;
+        else if (n.includes('estimat') && col.est === undefined) col.est = i;
+        else if (n.includes('sold') && col.sold === undefined) col.sold = i;
+        else if (n.includes('variance') && col.pct === undefined) col.pct = i;
+    });
+    if (col.name === undefined) return [];
+    const out = [];
+    for (let i = h + 1; i < rows.length; i++) {
+        const r = rows[i] || [];
+        const name = String(r[col.name] == null ? '' : r[col.name]).trim();
+        // The block ends at STORE TOTAL (a second "Selected Buyers" block sits
+        // under it; the roster filter below makes that one redundant).
+        if (!name) { if (out.length) break; continue; }
+        if (/total/i.test(name)) break;
+        const est = col.est === undefined ? null : num(r[col.est]);
+        const sold = col.sold === undefined ? null : num(r[col.sold]);
+        let pct = null;
+        if (est && sold != null) pct = (sold / est - 1) * 100;
+        else if (col.pct !== undefined) pct = _vrParseVariance(typeof r[col.pct] === 'number' ? String(r[col.pct]) : r[col.pct]);
+        if (pct == null || !Number.isFinite(pct)) continue;
+        out.push({ name, est, sold, pct });
+    }
+    return out;
+}
+
+// The team variance this file would post for one store: roster people found in
+// the Summary, and their weighted total. null when there is nothing to post.
+function _vrTeamFor(store) {
+    if (!_vrTeamRows || !_vrTeamRows.length || !store) return null;
+    let roster = [];
+    try {
+        const auth = JSON.parse(localStorage.getItem('speeksAuthCache') || '{}');
+        roster = (auth.users || []).filter(u => userInStore(u, store));
+    } catch (_) {}
+    const byName = {};
+    _vrTeamRows.forEach(r => { byName[r.name.toLowerCase().replace(/\s+/g, ' ')] = r; });
+    const picked = [], seen = new Set();
+    roster.forEach(u => {
+        const key = String(u.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const r = byName[key];
+        // One row per person even if the roster lists a name twice.
+        if (r && !seen.has(key)) { seen.add(key); picked.push({ name: String(u.name).trim(), row: r }); }
+    });
+    if (!picked.length) return { employees: [], storePct: null, rosterSize: roster.length };
+    const round = v => Math.round(v * 100) / 100;
+    const est = picked.reduce((a, p) => a + (p.row.est || 0), 0);
+    const sold = picked.reduce((a, p) => a + (p.row.sold || 0), 0);
+    const haveMoney = picked.every(p => p.row.est && p.row.sold != null);
+    return {
+        employees: picked.map(p => ({ name: p.name, pct: round(p.row.pct) }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        // Without est/sold there is no honest weighted total — a plain average
+        // would not be the number that was entered — so the post is skipped.
+        storePct: haveMoney && est ? round((sold / est - 1) * 100) : null,
+        rosterSize: roster.length,
+    };
+}
+
+function _vrTeamPreviewHtml(store) {
+    const box = (color, bg, border, inner) => `<div style="margin-top:10px; padding:8px 11px; border-radius:9px; font-size:11.5px; font-weight:600; line-height:1.55;
+        color:${color}; background:${bg}; border:1.5px solid ${border};">${inner}</div>`;
+    if (!_vrTeamRows) return box('#92400e', '#fffbeb', '#fde68a',
+        'No Summary sheet in this file, so the team variance on the dashboard won’t update with this upload.');
+    const t = _vrTeamFor(store);
+    if (!t || t.storePct == null) return box('#92400e', '#fffbeb', '#fde68a',
+        `None of ${escapeHtml(store)}’s SPEEKSNET people are in this file’s Summary, so the team variance won’t update. Right store picked?`);
+    const pill = (label, v) => `<span style="display:inline-block; white-space:nowrap; margin:2px 8px 2px 0;">${label} <b style="color:${v < 0 ? '#dc2626' : v > 0 ? '#16a34a' : '#475569'};">${formatVariancePct(v)}</b></span>`;
+    return box('#334155', '#fff', '#e2e8f0',
+        `<span style="font-weight:800; color:var(--slate-charcoal);">Team variance (goes to the dashboard):</span><br>`
+        + pill(`<b>${escapeHtml(store)} total</b>`, t.storePct)
+        + t.employees.map(e => pill(escapeHtml(e.name), e.pct)).join(''));
+}
+
+// Same request the old tool made. Throws on failure so the caller can say the
+// replies went up but the team variance didn't. Returns false when there was
+// nothing to post.
+async function _vrPostTeamVariance(store, from, to) {
+    const t = _vrTeamFor(store);
+    if (!t || t.storePct == null) return false;
+    const res = await fetch(VARIANCE_API_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ store, dateFrom: from, dateTo: to, storePct: t.storePct, employees: t.employees }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(data.error || 'HTTP ' + res.status);
+    liveVarianceDataCache = {};   // the dashboard widget refetches on its next open
+    return true;
+}
+
+// ---- ONE-CALENDAR DATE RANGE -------------------------------------------------
+// The upload panel used two native date pickers (From, To). One calendar now:
+// first click sets the start, second sets the end and closes. The two hidden
+// inputs keep their old ids, so everything that reads vr-up-from / vr-up-to —
+// the carry-over on re-render, the upload itself — is unchanged.
+let _vrCalMonth = null;   // first of the month showing, 'YYYY-MM-01'
+const _vrIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const _vrIsoDate = iso => { const [y, m, d] = String(iso).split('-').map(Number); return new Date(y, m - 1, d); };
+
+function _vrRangeLabel(from, to) {
+    if (!from) return 'Pick a date range';
+    const f = d => _vrIsoDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    if (!to) return `${f(from)} → pick end`;
+    return `${f(from)} → ${f(to)}`;
+}
+
+function _vrRangePickHtml(from, to) {
+    return `<div class="vr-rangepick" id="vr-rangepick">
+        <input type="hidden" id="vr-up-from" value="${escapeHtml(from || '')}">
+        <input type="hidden" id="vr-up-to" value="${escapeHtml(to || '')}">
+        <button type="button" class="vr-daterange vr-rangepick-btn" onclick="vrRangeToggle(event)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span id="vr-rangepick-label" class="${from && to ? '' : 'vr-rangepick-empty'}">${_vrRangeLabel(from, to)}</span>
+        </button>
+        <div class="vr-rangepick-pop" id="vr-rangepick-pop" style="display:none;"></div>
+    </div>`;
+}
+
+function _vrRangeVals() {
+    return {
+        from: (document.getElementById('vr-up-from') || {}).value || '',
+        to: (document.getElementById('vr-up-to') || {}).value || '',
+    };
+}
+
+function _vrRangeSet(from, to) {
+    const f = document.getElementById('vr-up-from'), t = document.getElementById('vr-up-to');
+    if (f) f.value = from || '';
+    if (t) t.value = to || '';
+    const lbl = document.getElementById('vr-rangepick-label');
+    if (lbl) { lbl.textContent = _vrRangeLabel(from, to); lbl.className = from && to ? '' : 'vr-rangepick-empty'; }
+}
+
+function _vrRangeOutside(e) {
+    const wrap = document.getElementById('vr-rangepick');
+    if (!wrap || !wrap.contains(e.target)) vrRangeClose();
+}
+
+function vrRangeClose() {
+    const pop = document.getElementById('vr-rangepick-pop');
+    if (pop) pop.style.display = 'none';
+    document.removeEventListener('mousedown', _vrRangeOutside);
+    // Half a range is no range: closing after only a start clears it rather
+    // than leaving the upload to complain about a missing To date.
+    const { from, to } = _vrRangeVals();
+    if (from && !to) _vrRangeSet('', '');
+}
+
+function vrRangeToggle(ev) {
+    if (ev) ev.stopPropagation();
+    const pop = document.getElementById('vr-rangepick-pop');
+    if (!pop) return;
+    if (pop.style.display !== 'none') { vrRangeClose(); return; }
+    const { from } = _vrRangeVals();
+    // Open on the range's month; with no range yet, on LAST month, because a
+    // report is nearly always for a period that has already ended.
+    const base = from ? _vrIsoDate(from) : (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d; })();
+    _vrCalMonth = _vrIso(new Date(base.getFullYear(), base.getMonth(), 1));
+    pop.style.display = 'block';
+    _vrRangeRender();
+    document.addEventListener('mousedown', _vrRangeOutside);
+}
+
+function vrRangeMonth(step) {
+    const d = _vrIsoDate(_vrCalMonth);
+    _vrCalMonth = _vrIso(new Date(d.getFullYear(), d.getMonth() + step, 1));
+    _vrRangeRender();
+}
+
+function vrRangePick(iso) {
+    const { from, to } = _vrRangeVals();
+    if (!from || to || iso < from) { _vrRangeSet(iso, ''); _vrRangeRender(); return; }
+    _vrRangeSet(from, iso);
+    vrRangeClose();
+}
+
+// One-click whole months — the usual report period.
+function vrRangePreset(which) {
+    const now = new Date();
+    const first = new Date(now.getFullYear(), now.getMonth() + (which === 'last' ? -1 : 0), 1);
+    const last = which === 'last' ? new Date(now.getFullYear(), now.getMonth(), 0) : now;
+    _vrRangeSet(_vrIso(first), _vrIso(last));
+    vrRangeClose();
+}
+
+// While only the start is set, the hovered day previews the end. Classes are
+// toggled in place: re-rendering the grid under the pointer would replace the
+// button between mousedown and mouseup and the click would never land.
+function _vrRangeHover(btn) {
+    const { from, to } = _vrRangeVals();
+    if (!from || to) return;
+    const h = btn.dataset.iso;
+    document.querySelectorAll('#vr-rangepick-pop .vr-cal-day').forEach(b => {
+        const d = b.dataset.iso;
+        b.classList.toggle('is-in', h > from && d > from && d < h);
+        b.classList.toggle('is-end', h >= from && d === h && d !== from);
+    });
+}
+
+function _vrRangeRender() {
+    const pop = document.getElementById('vr-rangepick-pop');
+    if (!pop || !_vrCalMonth) return;
+    const { from, to } = _vrRangeVals();
+    const end = to;
+    const m0 = _vrIsoDate(_vrCalMonth);
+    const today = _vrIso(new Date());
+    const lead = m0.getDay();
+    const days = new Date(m0.getFullYear(), m0.getMonth() + 1, 0).getDate();
+    let cells = '';
+    for (let i = 0; i < lead; i++) cells += '<span></span>';
+    for (let d = 1; d <= days; d++) {
+        const iso = _vrIso(new Date(m0.getFullYear(), m0.getMonth(), d));
+        const cls = ['vr-cal-day'];
+        if (iso === from) cls.push('is-start');
+        if (iso === end) cls.push('is-end');
+        if (from && end && iso > from && iso < end) cls.push('is-in');
+        if (iso === today) cls.push('is-today');
+        cells += `<button type="button" class="${cls.join(' ')}" data-iso="${iso}" onclick="vrRangePick('${iso}')" onmouseenter="_vrRangeHover(this)">${d}</button>`;
+    }
+    pop.innerHTML = `
+        <div class="vr-cal-head">
+            <button type="button" class="vr-cal-nav" onclick="vrRangeMonth(-1)" aria-label="Previous month">‹</button>
+            <span>${m0.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</span>
+            <button type="button" class="vr-cal-nav" onclick="vrRangeMonth(1)" aria-label="Next month">›</button>
+        </div>
+        <div class="vr-cal-grid vr-cal-dow">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => `<span>${x}</span>`).join('')}</div>
+        <div class="vr-cal-grid">${cells}</div>
+        <div class="vr-cal-foot">
+            <span>${from && !to ? 'Now pick the end date' : 'Pick the start date'}</span>
+            <span style="display:flex; gap:6px;">
+                <button type="button" class="vr-cal-chip" onclick="vrRangePreset('last')">Last month</button>
+                <button type="button" class="vr-cal-chip" onclick="vrRangePreset('this')">This month</button>
+            </span>
+        </div>`;
+}
+
 // Cancels the whole upload process: closes the panel and discards any parsed
 // file. The file <input> lives inside the panel and is removed on re-render.
 function vrCancelUpload() {
@@ -48910,6 +49122,7 @@ function vrCancelUpload() {
     _vrParsed = null;
     _vrFileName = '';
     _vrRawFileB64 = '';
+    _vrTeamRows = null;
     _vrSelBuyers = new Set();
     _vrAllClear = false;
     renderVarianceReplies();
@@ -48920,6 +49133,7 @@ function vrClearFile() {
     _vrParsed = null;
     _vrFileName = '';
     _vrRawFileB64 = '';
+    _vrTeamRows = null;
     _vrSelBuyers = new Set();
     _vrAllClear = false;
     renderVarianceReplies();
@@ -48980,6 +49194,18 @@ async function vrConfirmUpload(btn) {
     if (from > to) { alert('The From date must be before the To date.'); return; }
     const old = btn.innerText;
     btn.disabled = true; btn.innerText = 'Uploading…';
+    // The team variance (what Submit Variance Report used to take by hand) goes
+    // FIRST. If it fails, nothing has been uploaded and a retry is clean. The
+    // other order would make a retry duplicate the whole reply period; a second
+    // identical team-variance row, by contrast, is harmless — every reader takes
+    // the latest one. Posting before the reply upload also means the team strip
+    // on the period we jump to below already has it.
+    try { await _vrPostTeamVariance(store, from, to); }
+    catch (e) {
+        alert(`Nothing was uploaded — the team variance for ${store} didn’t save (${e.message}). Try again.`);
+        btn.disabled = false; btn.innerText = old;
+        return;
+    }
     try {
         const res = await fetch(VARIANCE_REPLIES_URL, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -49003,6 +49229,7 @@ async function vrConfirmUpload(btn) {
         _vrParsed = null;
         _vrFileName = '';
         _vrRawFileB64 = '';
+        _vrTeamRows = null;
         await loadVarianceReplies();
         // jump the pickers straight to the period we just uploaded
         const rSel = document.getElementById('vr-period-select');
@@ -54141,7 +54368,9 @@ function _qpWidgetCard(el, rows, id) {
     _qpWLoad(id, false);
     const st = _qpWState(id);
     const key = _qpKey(el);
-    const order = spec.tabs.map(t => t[0]);
+    // Only the tabs this person has (spec.has) — the fallback below would
+    // otherwise bring back one the layout already dropped.
+    const order = spec.tabs.map(t => t[0]).filter(p => !spec.has || spec.has(p));
     const mine = _qpCardPieces(main, rows || _qpCurrentRows(main), key)
         .sort((a, b) => order.indexOf(a) - order.indexOf(b));
     const pieces = mine.length ? mine : order;
@@ -54345,6 +54574,10 @@ const _QP_WSPEC = {
         when: () => _claimStores()[0] ? 'Company-Wide' : 'All Stores',
         ttl: 600000,
         tabs: [['champions', 'Champions', 'Champions'], ['awards', 'Awards', 'Monthly Awards'], ['records', 'Records', 'Records']],
+        // Awards paused (AWARDS_PAUSED, 2026-12-01): no Awards marker is laid
+        // down, so a saved layout's Awards tab or split-out Awards card drops
+        // out when the layout is reconciled.
+        has: t => !(AWARDS_PAUSED && t === 'awards'),
         where: () => _claimStores()[0] || 'Company',
         // ON THEIR OWN (Ethan, 2026-10-26, from the design he picked): a card
         // holding only Champions, or only Awards, draws this instead of lines.
@@ -55540,7 +55773,15 @@ function _qpReviewsOf(d, store) {
     const dim = new Date(Date.UTC(+d.today.slice(0, 4), +d.today.slice(5, 7), 0)).getUTCDate();
     const track = dom ? Math.round(mtd / dom * dim) : 0;
     const best = cur.reduce((b, r) => (Number(r.reviews_today) || 0) > (b ? Number(b.reviews_today) || 0 : 0) ? r : b, null);
-    return { mtd, prev, goal, track, stars: last ? Number(last.five_star_mtd) || 0 : 0, best,
+    // THE 1ST CARRIES LAST MONTH'S TOTAL (Ethan, 2026-12-02: "It should be
+    // showing the new month totals?" — the district card read 208 on Dec 2).
+    // PayMore's Day End report for the 1st has not rolled its five-star MTD over
+    // yet: Oct 1 and Dec 1 both came in as last month's total plus the day's own
+    // (BAL Dec 1: 34 + 2 = 36), and it resets on the 2nd. So on the 1st the
+    // month so far is just that day's five-star count. A month whose first
+    // report is the 2nd or later (Nov 1 was a Sunday) is already right.
+    const stars = !last ? 0 : last.date.slice(8) === '01' ? Number(last.five_star_today) || 0 : Number(last.five_star_mtd) || 0;
+    return { mtd, prev, goal, track, stars, best,
              days: _qpFacts(d, store).slice(-14).map(r => Number(r.reviews_today) || 0), left: dim - dom };
 }
 // CALENDAR DAYS, AS THE LIVE BOARD COUNTS THEM (Ethan, 2026-11-08: "Are these
@@ -68291,12 +68532,12 @@ function _lhTabCounts() {
     // Quality and Categories for whoever holds the queue but not the Spot Check.
     // The DM keeps the old tabs beside the new ones.
     const fqN = (_fqData?.open || []).length + ((_fqData?.noPhotos || []).length);
-    const spN = _spData ? Object.values(_spData.stores || {}).reduce((n, s) => n + (s.items || []).filter(i => i.result === 'pending').length, 0)
+    const spN = _tdData ? (_tdData.fullLeft || 0)
         + ((_cfData?.items || []).length) : null;
     const fixTabs = [
         { v: 'fix', label: 'Fix Queue', on: _lrMayFix() && !!(_fqData || _fqErr), html: () => _fqHtml(), n: fqN,
           bad: !!_fqErr || (_fqData?.noPhotos || []).length > 0 },
-        { v: 'spot', label: 'Spot Check', on: _lrMaySpot(), html: () => _dmHtml(), n: spN, bad: false },
+        { v: 'spot', label: 'Listing Review', on: _lrMaySpot(), html: () => _dmHtml(), n: spN, bad: false },
         { v: 'flags', label: 'Flag Rates', on: _lrMaySpot(), html: () => _flHtml(), n: null, bad: false },
     ];
     if (fixTabs[0].on && !_lrMaySpot()) return [fixTabs[0]];
@@ -69844,7 +70085,7 @@ async function pqDismiss(pid, isReorder) {
         kind: 'warn', eyebrow: 'Picture Quality',
         title: isReorder ? 'Keep The Current Photo Order?' : 'Are These Photos Fine As They Are?',
         body: `<p class="lt-ask-say">${_ecEsc(row.title || '')}</p>`,
-        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true,
+        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: isReorder ? 'e.g. the box shot first is deliberate here' : 'e.g. the serial is under the battery cover',
                 hint: 'Required — this note is how we find out a rule is wrong. Nothing on the listing changes.' },
         go: 'Not Wrong', cancel: 'Cancel' });
@@ -69871,7 +70112,7 @@ async function pqShouldFlag(pid) {
     const said = await _ltAsk({
         kind: 'warn', eyebrow: 'Picture Quality', title: 'Should This Have Been Flagged?',
         body: `<p class="lt-ask-say">${_ecEsc(row.title || '')}</p>`,
-        note: { label: 'What Did The Check Miss?', required: true,
+        note: { label: 'What Did The Check Miss?', required: true, sentence: true,
                 placeholder: 'e.g. photos 6 and 7 are crooked',
                 hint: 'Required — this note is how a missed rule gets fixed. Nothing on the listing changes.' },
         go: 'Send It', cancel: 'Cancel' });
@@ -69997,22 +70238,17 @@ let _fqData = null;      // listing-review ?view=queue for _ecStore
 let _fqErr = null;
 const _fqBusy = new Set();
 let _fqSel = null;       // the listing open on the right
-let _fqFilter = 'all';   // 'all' | 'photos' | 'title' | 'category'
+let _fqFilter = 'all';   // 'all' | 'photos' | 'title' | 'details' | 'category'
 let _fqWaitView = false; // the right side lists the ones waiting on tonight
 let _tdData = null;      // ?view=today
 let _tdNotes = null;     // rule notes waiting on Claude
-let _spData = null;      // ?view=spot — every store's daily ten
 let _cfData = null;      // ?view=confirm — re-graded and passed
 let _flData = null;      // ?view=flags
 let _spErr = null;
 let _spLoading = false;
-let _lrMode = 'today';   // DM: 'today' | 'spot' | 'confirm' | 'listers' | 'store' | 'tools'
-const _spSkipped = new Set();  // passed over this session, so the next one shows
+let _lrMode = 'today';   // DM: 'today' | 'full' | 'confirm' | 'listers' | 'store' | 'tools'
 const _cfSkipped = new Set();
 let _flWeek = null;
-// Send Back, held here and not read off the DOM: ecRender replaces the subtree
-// on every state change, and a half-ticked form would be lost.
-const _spForm = new Map();
 
 async function _lrFetch(path) {
     const pin = sessionStorage.getItem('speeksUserPin') || '';
@@ -70075,18 +70311,21 @@ function _spEnsure() {
 async function _spLoadNow() {
     _spLoading = true;
     try {
-        const [td, sp, cf, fl] = await Promise.all([_lrFetch('?view=today'), _lrFetch('?view=spot'),
+        // No ?view=spot: the Spot Check is retired (2026-11-30).
+        const [td, cf, fl] = await Promise.all([_lrFetch('?view=today'),
             _lrFetch('?view=confirm'), _lrFetch('?view=flags&weeks=4')]);
-        _tdData = td; _spData = sp; _cfData = cf; _flData = fl; _spErr = null;
+        _tdData = td; _cfData = cf; _flData = fl; _spErr = null;
     } catch (e) { _spErr = e.message || String(e); }
     _spLoading = false;
     // The notes count is the notes tool's own two reads, best-effort: a failure
     // here leaves the line off rather than taking Today down.
     try {
         const t = await _ltFetch('?view=feedback&days=30').catch(() => null);
-        const p = typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('ec-view-picture-quality')
+        const p = _lhMayPq()
             ? await _pqFetch('?view=feedback&days=30').catch(() => null) : null;
-        _tdNotes = (t?.total || 0) + (p?.total || 0);
+        const dn = await _ldFetch('?view=counts').catch(() => null);
+        const cn = _lhMayCat() ? await _rcFetchFeedback().catch(() => null) : null;
+        _tdNotes = (t?.total || 0) + (p?.total || 0) + (dn?.noted || 0) + (cn?.total || 0);
     } catch (_) { _tdNotes = null; }
 }
 async function _spReload() { await _spLoad(); ecRender(); }
@@ -70112,6 +70351,8 @@ function _fqTicksSaid(t) {
     if (t.title) out.push(_lrNote('Title Wrong', ''));
     if ((t.fields || []).length) out.push(_lrNote('Field Wrong', _ecEsc(t.fields.join(', '))));
     if (t.category) out.push(_lrNote('Wrong Category', ''));
+    if (t.retake) out.push(_lrNote('Retake The Photos', 'The note says what is wrong. This is not a flag against whoever listed it.'));
+    if (t.photoBack) out.push(_lrNote('The Photo Check Was Right', 'Fix what the note says, then press I Fixed It.'));
     // A full review's parts: the part, then his note on it.
     for (const pt of (t.parts || [])) out.push(_lrNote(_ecEsc(pt.part), _ecEsc(pt.note || '')));
     // Per photo, with the photo as Ethan saw it (the number can move once the
@@ -70129,6 +70370,10 @@ function _fqTicksSaid(t) {
 // No "By Ethan" (Ethan, 2026-11-24: "it's already implied that it came from me").
 const _FQ_RETURNED = { spot: 'Photo Spot Check', confirm: 'Fix Not Accepted', regrade: 'Recheck Still Found A Problem',
     full: 'Full Listing Review',
+    // Needs New Photos (2026-12-01): sent from a title note; a card, never a flag.
+    retake: 'Retake The Photos',
+    // Send Back from a photo note (2026-12-01): the store's Not Wrong overruled.
+    'photo-back': 'Photo Note Not Accepted',
     // Notes Only (0203): something to read, nothing to fix, never a flag.
     notes: 'Notes — Nothing To Fix' };
 // Test accounts (0203) send and fix on their own cards, which only test accounts see.
@@ -70146,6 +70391,20 @@ function _lrPhotos(photos, missing, big) {
 // The guide's own shot names. A finding that carries `shot`/`shots` is read
 // as-is; only an old one without them falls back to its sentence, cut at the
 // dash so "Lock/Home Screen — the first photo the guide asks for" is the shot.
+// ⚠️ NO I FIXED IT WHERE THE SYSTEM DOES THE FIX (Ethan, 2026-12-02: "any new
+// one click fixes, no need to have the I fixed it button for those since the
+// system is fixing it for them"). A photo line is one-click only when every
+// finding is something a button fixes — the order (Fix The Order For Me) or a
+// repeat (Delete The Repeat) — and nothing needs a camera. If the one-click is
+// refused because the photos changed, the refusal itself offers I Fixed It, so
+// a store that fixed it by hand is never stuck.
+function _fqOneClickPhotos(l) {
+    if (!l || l.kind !== 'photos' || l.verdict === 'retake' || _fqMissingList(l).length) return false;
+    const order = !!(l.reorder && Array.isArray(l.reorder.suggested) && l.verdict !== 'pass');
+    const del = !!(l.deletion && Array.isArray(l.deletion.photos) && l.deletion.photos.length);
+    if (!order && !del) return false;
+    return (l.findings || []).every(f => (f.code === 'order' && order) || (f.code === 'repeat' && del));
+}
 function _fqMissingList(l) {
     if (!l || l.kind !== 'photos') return [];
     const out = [];
@@ -70182,10 +70441,39 @@ function _fqItems() {
     const pinned = new Set(np.map(c => c.productId));
     return np.concat(open.filter(c => !pinned.has(c.productId)));
 }
-const _fqKinds = c => new Set(c.lines.map(l => l.kind === 'label' ? 'title' : l.kind));
+// A Needs New Photos card (its Ethan line carries ticks.retake) sits under Photos.
+const _fqKinds = c => new Set(c.lines.map(l => l.kind === 'label' ? 'title' : l.kind === 'relist' ? 'details'
+    : l.kind === 'ethan' && l.ticks && (l.ticks.retake || l.ticks.photoBack) ? 'photos' : l.kind));
 const _fqPass = (c, f) => f === 'all' || _fqKinds(c).has(f) || (f === 'photos' && _fqKinds(c).has('nophotos'));
+// ⚠️ JUST MINE (Ethan, 2026-11-30): "For Managers and ASM's can we add a sort
+// for them to view listing and photo tool flags that apply just to them since
+// by default they see their whole team." A second switch beside the kind
+// filters, not a fifth pill: it combines with them (Just Mine + Photos). Mine
+// is the card's lister — the Shopify tag the server matched to a person's name
+// — or a send-back assigned to them. A No Photos card has no lister yet, so it
+// shows on Whole Team only. Front end only: the server already sends the whole
+// store to these roles, so this is a view of that list and changes no access.
+// Only on the store's own list — the DM opening a store has no "mine" there.
+// Remembered per browser (try/catch: storage can be blocked).
+let _fqMine = (() => { try { return localStorage.getItem('fqMine') === '1'; } catch (e) { return false; } })();
+let _fqMineOn = false;   // the switch is drawn (store's own list), so it applies
+const _fqMe = () => String(sessionStorage.getItem('speeksUserName') || '').trim().toLowerCase();
+const _fqIsMine = c => {
+    const me = _fqMe();
+    if (!me) return false;
+    const is = v => String(v || '').trim().toLowerCase() === me;
+    return is(c.lister) || is(c.card && c.card.assignedTo);
+};
+const _fqShown = (f) => _fqItems().filter(c => _fqPass(c, f) && (!(_fqMineOn && _fqMine) || _fqIsMine(c)));
+function fqMine(on) {
+    _fqMine = !!on; _fqSel = null; _fqWaitView = false; _fqFlagView = false;
+    try { localStorage.setItem('fqMine', _fqMine ? '1' : '0'); } catch (e) { /* blocked storage: this visit only */ }
+    ecRender();
+}
+window.fqMine = fqMine;
 const _FQ_TAG = { photos: ['Photos', 'lr-c-ph'], nophotos: ['No Photos', 'lr-c-bad'], title: ['Title', 'lr-c-ti'],
-    label: ['Label', 'lr-c-ti'], category: ['Category', 'lr-c-ca'], ethan: ['Sent Back', 'lr-c-bad'] };
+    label: ['Label', 'lr-c-ti'], category: ['Category', 'lr-c-ca'], ethan: ['Sent Back', 'lr-c-bad'],
+    details: ['Details', 'lr-c-de'], relist: ['Re-List', 'lr-c-rl'] };
 
 function _fqRowHtml(c) {
     const sel = c.productId === _fqSel;
@@ -70196,10 +70484,312 @@ function _fqRowHtml(c) {
     return `<button type="button" class="lr-row${sel ? ' lr-row-on' : ''}${back ? ' lr-row-back' : ''}" onclick="fqPick('${_ecEsc(c.productId)}')">
       <span class="lr-thumb">${thumb}</span>
       <span class="lr-row-mid"><span class="lr-row-t">${_ecEsc(c.title || 'Untitled Listing')}</span>
-        <span class="lr-chips">${back ? (back === 'notes' ? '<span class="lr-chip lr-c-notes">Notes</span>' : '<span class="lr-chip lr-c-bad">Sent Back</span>') : ''}${tags}</span></span>
+        <span class="lr-chips">${_fqSaving.has(c.productId) ? '<span class="lr-chip lr-c-saving">Saving…</span>' : ''}${back ? (back === 'notes' ? '<span class="lr-chip lr-c-notes">Notes</span>' : '<span class="lr-chip lr-c-bad">Sent Back</span>') : ''}${tags}</span></span>
       <span class="lr-row-p">${_fqMoney(c.price)}</span>
     </button>`;
 }
+
+
+// ============ THE DETAILS CHECK — the store's Details and Re-List boxes ============
+// listing-details (migration 0218), designed with Ethan 2026-11-30 over two photo
+// tests and a clickable demo (prototypes/details-check-demo.html).
+//
+// ⚠️ ROW BY ROW, NOT ALL OR NOTHING (Ethan, 2026-11-30: "make sure the Not Wrong
+// button works properly when a flag has multiple things on it … making sure
+// some can be fixed if only a portion is wrong"). Every row of the Details box
+// carries its own Change It tick: ticked rows are written, an unticked row is a
+// Not Wrong for that row only — asked one at a time, note required, to Listing
+// Health Notes. The box's own Not Wrong… answers the whole Details box and
+// nothing else: the Photos, Title and Category boxes on the same listing keep
+// their own buttons and stay open.
+// ⚠️ THE MANAGER AND ASM ONLY. These are never assigned to the lister, so they
+// never reach My Listing Corrections.
+// ⚠️ A TEST EXAMPLE (Ethan's, before launch) is a DRY RUN: Save says exactly what
+// it would write and changes nothing on the listing.
+const LD_URL = `${_BASE}/listing-details`;
+async function _ldFetch(path) {
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    const r = await fetch(`${LD_URL}${path}${path.includes('?') ? '&' : '?'}v=${Date.now()}`, { headers: { 'x-user-pin': pin } });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || body.error || `Request failed (${r.status})`);
+    return body;
+}
+async function _ldPost(payload) {
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    const r = await fetch(LD_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-pin': pin }, body: JSON.stringify(payload) });
+    const body = await r.json().catch(() => ({}));
+    return { ok: r.ok && body.ok !== false, status: r.status, body };
+}
+// What the store has typed and unticked, per listing, held here — every redraw
+// rebuilds the box, and a value typed into it must survive that.
+const _dtOff = new Map(), _dtVal = new Map(), _dtErr = new Map();
+const _dtGet = (m, pid) => { if (!m.has(pid)) m.set(pid, {}); return m.get(pid); };
+const _DT_WHERE = { title: 'Title', spec: 'Spec Table', filter_attributes: 'Hidden Fields', title_attributes: 'Hidden Fields', other_attributes: 'Hidden Fields', items: 'Items Included', hidden: 'Hidden Fields' };
+// A pick's place in Title Case (Ethan, 2026-11-30) — cards made before the
+// server sent "Spec Table" said "spec table" / "filter list".
+const _dtPlace = p => String(p || '').replace(/_attributes$/, ' list').replace(/[a-z]/g, ch => ch.toUpperCase());
+const _dtPills = w => `<div class="dtk-where">${[...new Set((w || []).map(x => _DT_WHERE[x] || x))].map(n => `<span>${_ecEsc(n)}</span>`).join('')}</div>`;
+const _dtV = (pid, k, d) => { const v = _dtGet(_dtVal, pid)[k]; return v != null ? v : (d == null ? '' : d); };
+function _dtProof(c, n, seen) {
+    const p = (c.photos || [])[n - 1];
+    if (!p) return seen ? `<div class="dtk-proof"><span><b>Photo ${n}</b> — ${_ecEsc(seen)}</span></div>` : '';
+    const all = _ecEsc(JSON.stringify((c.photos || []).map(x => x.url || x.thumb)));
+    return `<div class="dtk-proof"><button type="button" onclick="openAuditPhotoLightbox(${_ecEsc(JSON.stringify(p.url || p.thumb))}, ${all})" aria-label="Open photo ${n}">
+      <img src="${_ecEsc(p.thumb)}" alt="" loading="lazy"><span class="dtk-pn">${n}</span></button><span><b>Photo ${n}</b> — ${_ecEsc(seen || '')}</span></div>`;
+}
+function _dtTick(pid, k, ro) {
+    if (ro) return '';
+    const off = !!_dtGet(_dtOff, pid)[k];
+    return `<label class="dtk-keep"><input type="checkbox" ${off ? '' : 'checked'} onchange="fqDtTick('${_ecEsc(pid)}','${k}', !this.checked)"> Change It</label>`;
+}
+const _dtErrCls = (pid, k) => (_dtErr.get(pid) || { keys: [] }).keys.includes(k) ? ' dtk-row-err' : '';
+function _dtTitleNow(c, f) {
+    let t = c.title || '';
+    (f.wrong || []).forEach((w, i) => { if (!_dtGet(_dtOff, c.productId)['w' + i] && (w.where || []).includes('title'))
+        (w.was || []).forEach(v => { if (v) t = t.split(v).join(_dtV(c.productId, 'w' + i, w.now)); }); });
+    return t;
+}
+function _fqDtHtml(c, l, store, ro) {
+    const f = l.findings || {}, pid = c.productId, id = _ecEsc(pid), st = _ecEsc(store);
+    // ⚠️ RE-GRADED LIKE A PHOTO FIX (Ethan, 2026-11-30, 0219): a card with a
+    // manual fix waits here after Save until the recheck sees it on the listing.
+    // A TEST RUN listing the check found nothing on (shown to the DM only).
+    if (l.clean) return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-good">Checked</span><b>Nothing Wrong Found</b><span class="dtk-test">Test Run</span></div>
+      <p class="lr-say">The Details Check read this listing’s photos, title, spec table, What’s Included and collection, and found nothing to fix${(f.auto || []).length ? ` — apart from filling ${f.auto.map(a => _ecEsc(a[0])).join(', ')} with N/A` : ''}. Look it over: if you can see something it missed, that is a checker miss.</p></div>`;
+    if (l.recheck) return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-de">Details</span><b>Being Rechecked</b>${l.test ? '<span class="dtk-test">Test Run</span>' : ''}</div>
+      <p class="lr-say">${l.fixedBy ? `Marked fixed by <b>${_ecEsc(l.fixedBy)}</b>${l.fixedAt ? ' · ' + _ecEsc(_fqDay(l.fixedAt)) : ''}. ` : ''}The listing is checked again every 15 minutes during the day: once ${_ecEsc((f.cond || []).join(' and ') || 'the fix')} shows on it, this closes by itself. If it is still missing, it comes back to the top of the list.</p></div>`;
+    const busy = _fqBusy.has(pid) ? 'disabled' : '', off = _dtGet(_dtOff, pid);
+    const n = (f.wrong || []).length + (f.blanks || []).length + (f.cond || []).length + (f.items || []).length + (f.self || []).length;
+    // Only a POS fix on it: the button is I Fixed It — Recheck It.
+    const posOnly = (f.cond || []).length && n === f.cond.length;
+    const inp = (k, v, dis, cls) => `<input class="${cls || ''}" value="${_ecEsc(v)}" ${dis ? 'disabled' : ''} ${ro ? 'readonly' : ''} oninput="fqDtVal('${id}','${k}', this.value)">`;
+    let secs = '';
+    if ((f.wrong || []).length) secs += `<span class="dtk-sec">Doesn’t Match The Photos</span><div class="dtk-rows">${f.wrong.map((w, i) => {
+        const k = 'w' + i, o = off[k];
+        return `<div class="dtk-row${o ? ' dtk-row-skip' : ''}"><div class="dtk-f">${_ecEsc(w.field)}${_dtTick(pid, k, ro)}</div>
+          <div class="dtk-cols"><div><span class="dtk-k">Listing Says</span>${(w.was || []).map(v => `<span class="dtk-was-v">${_ecEsc(v)}</span>`).join('')}${_dtPills(w.where)}</div>
+          <div class="dtk-arrow">→</div><div class="dtk-now"><span class="dtk-k">Change It To</span>${inp(k, _dtV(pid, k, w.now), o)}
+          <span class="dtk-src${o ? ' dtk-src-warn' : ''}">${o ? 'Not changing it — when you save, you’ll be asked why it’s right as it is' : 'From the photo — change it if that is wrong'}</span></div></div>
+          ${_dtProof(c, w.photo, w.seen)}</div>`; }).join('')}</div>`;
+    if ((f.self || []).length) secs += `<span class="dtk-sec">The Listing Says Two Different Things</span><div class="dtk-rows">${f.self.map((s, i) => {
+        const k = 's' + i, cur = _dtV(pid, k, null);
+        return `<div class="dtk-row${_dtErrCls(pid, k)}"><div class="dtk-f">${_ecEsc(s.field)}</div><span class="dtk-k">Which One Is On The Item?</span><div class="dtk-picks">
+          ${(s.picks || []).map(p => `<label class="dtk-pick${cur === p[1] ? ' on' : ''}"><input type="radio" name="dt${id}${k}" ${cur === p[1] ? 'checked' : ''} ${ro ? 'disabled' : ''}
+              onchange="fqDtVal('${id}','${k}', ${_ecEsc(JSON.stringify(p[1]))}, true)"> ${_ecEsc(p[1])}<small>${_ecEsc(_dtPlace(p[0]))}</small></label>`).join('')}
+          <label class="dtk-pick${cur != null && cur !== '' && !(s.picks || []).some(p => p[1] === cur) ? ' on' : ''}">None Of These —&nbsp;<input type="text" placeholder="Type It" ${ro ? 'readonly' : ''}
+              value="${_ecEsc(cur != null && !(s.picks || []).some(p => p[1] === cur) ? cur : '')}" oninput="fqDtVal('${id}','${k}', this.value)"></label></div>
+          <span class="dtk-src dtk-src-warn">The photos don’t show it — read it off the item. Whatever you pick goes everywhere the listing says it.</span></div>`; }).join('')}</div>`;
+    if ((f.blanks || []).length) secs += `<span class="dtk-sec">Empty In The Spec Table</span><div class="dtk-rows">${f.blanks.map((b, i) => {
+        const k = 'b' + i, o = off[k], must = b.mode === 'manual';
+        let ctl, src;
+        if (b.mode === 'choices') {
+            const cur = _dtV(pid, k, '');
+            ctl = `<select class="${cur ? '' : 'dtk-blank'}" ${ro ? 'disabled' : ''} onchange="fqDtVal('${id}','${k}', this.value)"><option value="">Choose…</option>${(b.choices || []).map(x => `<option${cur === x ? ' selected' : ''}>${_ecEsc(x)}</option>`).join('')}</select>`;
+            src = `<span class="dtk-src">Choices from ${_ecEsc(b.source || 'other listings')}</span>`;
+        } else if (must) {
+            ctl = inp(k, _dtV(pid, k, ''), false, 'dtk-blank').replace('<input ', '<input placeholder="Find It On The Item" ');
+            src = `<span class="dtk-src dtk-src-bad">${_ecEsc(b.note || '')} Required — it can’t be left empty or N/A.</span>`;
+        } else {
+            const from = b.mode === 'photo' ? 'Read from the photo' : b.mode === 'hidden' ? 'Suggested from ' + (b.source || 'the hidden fields') : (b.note || 'Suggested');
+            ctl = inp(k, _dtV(pid, k, b.value), o);
+            src = `<span class="dtk-src${o ? ' dtk-src-warn' : ''}">${o ? 'Not filling it — when you save, you’ll be asked why' : _ecEsc(from) + ' — change it if that is wrong'}</span>`;
+        }
+        return `<div class="dtk-row${o ? ' dtk-row-skip' : ''}${_dtErrCls(pid, k)}"><div class="dtk-f">${_ecEsc(b.field)}<span class="dtk-tag ${must ? 'dtk-tag-must">Must Be Filled' : 'dtk-tag-miss">Empty'}</span>${!must && b.mode !== 'choices' ? _dtTick(pid, k, ro) : ''}</div>
+          <div class="dtk-cols"><div><span class="dtk-k">Listing Says</span><span class="dtk-empty">Empty</span>${_dtPills(['spec'])}</div>
+          <div class="dtk-arrow">→</div><div class="dtk-now"><span class="dtk-k">Fill It In</span>${ctl}${src}</div></div>
+          ${b.photo ? _dtProof(c, b.photo, b.seen) : ''}</div>`; }).join('')}</div>`;
+    // ⚠️ FIXED IN THE POS, NEVER TYPED HERE (Ethan, 2026-11-30: "PayMore has good
+    // built in language to select from, so we should just inform it").
+    if ((f.cond || []).length) secs += `<span class="dtk-sec">Missing From The Description — Fix In The POS</span><div class="dtk-rows">${f.cond.map(name =>
+        `<div class="dtk-row"><div class="dtk-f">${_ecEsc(name)}<span class="dtk-tag dtk-tag-miss">Missing</span></div>
+          <span class="dtk-src dtk-src-warn">Open this item in PayMore’s POS and pick the ${_ecEsc(name.toLowerCase())} from its built-in wording. Then press ${posOnly ? 'I Fixed It' : 'Save'} — it is rechecked, and closes once it shows on the listing.</span></div>`).join('')}</div>`;
+    if ((f.items || []).length) secs += `<span class="dtk-sec">What’s Included</span><div class="dtk-rows">${f.items.map((it, i) => {
+        const k = 'i' + i, o = off[k], add = it.move === 'add';
+        return `<div class="dtk-row${o ? ' dtk-row-skip' : ''}"><div class="dtk-f">${_ecEsc(it.item)}${_dtTick(pid, k, ro)}</div>
+          <div class="dtk-cols"><div><span class="dtk-k">Listing Says</span><span class="dtk-plain">${add ? 'Not Included' : 'Included'}</span>${_dtPills(['items', 'hidden'])}</div>
+          <div class="dtk-arrow">→</div><div class="dtk-now"><span class="dtk-k">Change It To</span><span class="dtk-move">${add ? 'Included' : 'Not Included'}</span>
+          <span class="dtk-src${o ? ' dtk-src-warn' : ''}">${o ? 'Not changing it — when you save, you’ll be asked why it’s right as it is' : add ? 'Adds it to Items Included, takes it off Not Included' : 'Takes it off Items Included, adds it to Not Included'}</span></div></div>
+          ${_dtProof(c, it.photo, it.seen)}</div>`; }).join('')}</div>`;
+    const nt = _dtTitleNow(c, f);
+    if (nt !== c.title) secs += `<div class="dtk-title"><span class="dtk-k">The Title Changes Too</span><div class="lr-diff"><span class="lr-old">${_ecEsc(c.title || '')}</span><span class="lr-new">${_ecEsc(nt)}</span></div></div>`;
+    if ((f.auto || []).length) secs += `<div class="dtk-auto">Already filled in for you: ${f.auto.map(a => `<b>${_ecEsc(a[0])}</b> → ${_ecEsc(a[1])}`).join(' · ')}. Nothing to do.</div>`;
+    const err = _dtErr.get(pid);
+    const acts = ro ? '' : `<div class="lr-acts"><button type="button" class="lr-btn ${posOnly ? 'lr-btn-main' : 'lr-btn-go'}" ${busy} onclick="fqDtSave('${st}','${id}')">${posOnly ? 'I Fixed It — Recheck It' : 'Save These Changes'}</button>
+        <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqDtNotWrong('${st}','${id}')">Not Wrong…</button></div>`;
+    return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-de">Details</span><b>${n} ${n === 1 ? 'Detail' : 'Details'} To Fix</b>${l.test ? '<span class="dtk-test">Test Run</span>' : ''}</div>
+      ${_dtBackHtml(l)}
+      <span class="lr-from-who">For the manager and ASM. Not sent to the person who listed it.</span>
+      <p class="lr-say">Check each one and save — we make the change everywhere the listing says it, the same way Use This Title does. Nothing to edit in Shopify.${l.test ? ' <b>This is a test run: Save shows what it would write and changes nothing.</b>' : ''}</p>
+      ${secs}${err ? `<p class="dtk-err">${_ecEsc(err.msg)}</p>` : ''}${acts}</div>`;
+}
+// A Details or Re-List card that came back: from the POS recheck ("still
+// missing"), or from the DM's Send Back on a Not Wrong note (Ethan, 2026-12-02).
+function _dtBackHtml(l) {
+    if (!l.returned) return '';
+    return l.returnedBy
+        ? `<div class="lr-back"><b>⟲ Sent Back By ${_ecEsc(l.returnedBy)}</b><span>${_ecEsc(l.returned)}</span></div>`
+        : `<div class="lr-back"><b>⟲ Rechecked</b><span>${_ecEsc(l.returned)}</span></div>`;
+}
+function _fqRlHtml(c, l, store, ro) {
+    const r = l.relist || {}, id = _ecEsc(c.productId), st = _ecEsc(store), busy = _fqBusy.has(c.productId) ? 'disabled' : '';
+    const name = p => (p || []).filter(Boolean).map(_ecEsc).join(' › ');
+    if (l.waiting) return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-rl">Re-List</span><b>Waiting For The Old Listing To Come Down</b></div>
+      <p class="lr-say">Re-listed under <b>${name(r.to)}</b>. This closes by itself once the old listing is off sale (checked through the day). If it is still live tomorrow, it stays here.</p></div>`;
+    return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-rl">Re-List</span><b>Listed Under The Wrong Collection</b>${l.test ? '<span class="dtk-test">Test Run</span>' : ''}</div>
+      ${_dtBackHtml(l)}
+      <span class="lr-from-who">For the manager and ASM. Not sent to the person who listed it.</span>
+      <p class="lr-say">This can’t be fixed in place — the collection decides which spec fields PayMore builds. Re-list it in PayMore under the right collection, then end this listing.</p>
+      <div class="dtk-relist"><div class="dtk-coll"><small>Listed Under</small><span class="dtk-coll-was">${name(r.from)}</span></div><div class="dtk-arrow">→</div>
+        <div class="dtk-coll dtk-coll-to"><small>Belongs Under</small>${name(r.to)}</div></div>
+      ${r.why ? `<p class="lr-say">${_ecEsc(r.why)}</p>` : ''}
+      ${ro ? '' : `<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqRelisted('${st}','${id}')">I Re-Listed It</button>
+        <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqDtNotWrong('${st}','${id}', true)">Not Wrong…</button></div>`}</div>`;
+}
+function fqDtTick(pid, k, off) { _dtGet(_dtOff, pid)[k] = !!off; _fqRender(); }
+function fqDtVal(pid, k, v, redraw) {
+    _dtGet(_dtVal, pid)[k] = v;
+    if (redraw) { _fqRender(); return; }
+    // The title preview follows a typed value without a redraw (which would
+    // drop the caret out of the box being typed in).
+    const c = _fqCard(pid), l = c && (c.lines || []).find(x => x.kind === 'details');
+    if (l && k[0] === 'w') { const el = document.querySelector('.lr-detail .lr-new'); if (el) el.textContent = _dtTitleNow(c, l.findings || {}); }
+}
+async function fqDtSave(store, pid) {
+    const c = _fqCard(pid), l = c && (c.lines || []).find(x => x.kind === 'details');
+    if (!l) return;
+    const f = l.findings || {}, off = _dtGet(_dtOff, pid), rowsOut = {}, need = [], keys = [];
+    // Must-answer rows first — nothing is asked or sent until they are filled.
+    (f.blanks || []).forEach((b, i) => { if (['manual', 'choices'].includes(b.mode) && !String(_dtV(pid, 'b' + i, '')).trim()) { need.push(b.field); keys.push('b' + i); } });
+    (f.self || []).forEach((s, i) => { if (!String(_dtV(pid, 's' + i, '') || '').trim()) { need.push(s.field); keys.push('s' + i); } });
+    if (need.length) { _dtErr.set(pid, { keys, msg: `Fill in ${need.join(', ')} first — the listing can’t be saved with ${need.length === 1 ? 'it' : 'them'} empty.` }); _fqRender(); return; }
+    _dtErr.delete(pid);
+    // Each unticked row: its own Not Wrong, note required. Cancel on any = nothing saved.
+    const askNote = async (title, pairs) => {
+        const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title,
+            body: `<div class="lt-ask-pair">${pairs.map(([a, b]) => `<div class="lt-now"><span class="lt-lab">${_ecEsc(a)}</span><span class="lt-cur">${_ecEsc(b)}</span></div>`).join('')}</div>`,
+            note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: 'e.g. the photo shows a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
+            go: 'Not Wrong', cancel: 'Cancel' });
+        return said && said.note ? said.note : null;
+    };
+    for (const [i, w] of (f.wrong || []).entries()) {
+        if (!off['w' + i]) { rowsOut['w' + i] = { action: 'apply', value: _dtV(pid, 'w' + i, w.now) }; continue; }
+        const note = await askNote(`Is ${w.field} Right As It Is?`, [['Listing Says', (w.was || [])[0] || ''], ['The Photo Check Said', `${w.now} (photo ${w.photo})`]]);
+        if (!note) return; rowsOut['w' + i] = { action: 'not_wrong', note };
+    }
+    for (const [i, b] of (f.blanks || []).entries()) {
+        if (!off['b' + i]) { rowsOut['b' + i] = { action: 'apply', value: _dtV(pid, 'b' + i, b.value) }; continue; }
+        const note = await askNote(`Should ${b.field} Stay Empty?`, [['Suggested', b.value || '']]);
+        if (!note) return; rowsOut['b' + i] = { action: 'not_wrong', note };
+    }
+    (f.self || []).forEach((s, i) => { rowsOut['s' + i] = { action: 'apply', value: _dtV(pid, 's' + i, '') }; });
+    for (const [i, it] of (f.items || []).entries()) {
+        if (!off['i' + i]) { rowsOut['i' + i] = { action: 'apply' }; continue; }
+        const note = await askNote(it.move === 'add' ? `Is ${it.item} Really Not Included?` : `Is ${it.item} Included After All?`, [['The Photo Check Said', `${it.seen} (photo ${it.photo})`]]);
+        if (!note) return; rowsOut['i' + i] = { action: 'not_wrong', note };
+    }
+    let body = null;
+    const ok = await _fqRun(pid, async () => { const r = await _ldPost({ action: 'save', store, productId: pid, rows: rowsOut }); body = r.body; return r; }, false, 'details');
+    if (ok) { _dtOff.delete(pid); _dtVal.delete(pid); }
+    if (ok && body && body.dry) await _ltAsk({ kind: 'ok', eyebrow: 'Details Check', title: 'Test Run — Nothing Changed',
+        body: `<p class="lt-ask-say">On a real listing, Save would have written:</p><ul class="dtk-did">${(body.did || []).map(d => `<li>${_ecEsc(d)}</li>`).join('') || '<li>Nothing — every row was Not Wrong.</li>'}</ul>`
+            + ((body.notWrong || []).length ? `<p class="lt-ask-say">Not Wrong, to Listing Health Notes:</p><ul class="dtk-did">${body.notWrong.map(n => `<li>“${_ecEsc(n.note)}”</li>`).join('')}</ul>` : '')
+            + ((body.skipped || []).length ? `<p class="lt-ask-say">Left alone: ${_ecEsc(body.skipped.join('; '))}</p>` : ''),
+        cancel: null, go: 'Got It' });
+}
+async function fqDtNotWrong(store, pid, relist) {
+    const c = _fqCard(pid), l = c && (c.lines || []).find(x => x.kind === (relist ? 'relist' : 'details'));
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title: relist ? 'Is The Collection Right As It Is?' : 'Are These Details Right As They Are?',
+        body: relist && l && l.relist ? `<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Listed Under</span><span class="lt-cur">${_ecEsc((l.relist.from || []).filter(Boolean).join(' › '))}</span></div>
+                <div class="lt-now"><span class="lt-lab">The Check Said</span><span class="lt-cur">${_ecEsc((l.relist.to || []).join(' › '))}</span></div></div>`
+            : `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p><p class="lt-ask-say">Every row on the Details box stays as it is. To keep some changes and refuse others, untick just those rows and press Save instead. The Photos, Title and Category boxes are not touched.</p>`,
+        note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: relist ? 'e.g. it is a kit, not just a dock' : 'e.g. the photos are of a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
+        go: 'Not Wrong', cancel: 'Cancel' });
+    if (!said || !said.note) return;
+    await _fqRun(pid, () => _ldPost({ action: 'not-wrong', store, productId: pid, note: said.note }), false, relist ? 'relist' : 'details');
+}
+async function fqRelisted(store, pid) {
+    const c = _fqCard(pid), l = c && (c.lines || []).find(x => x.kind === 'relist');
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'Re-List', title: 'Did You Re-List It?',
+        body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p><p class="lt-ask-say">Re-listed in PayMore under <b>${_ecEsc(((l && l.relist && l.relist.to) || []).join(' › '))}</b>, and the old listing ended? This card closes by itself once the old one is off sale.</p>`,
+        go: 'I Re-Listed It', cancel: 'Not Yet' });
+    if (!said) return;
+    await _fqRun(pid, () => _ldPost({ action: 'relisted', store, productId: pid }), false, 'relist');
+}
+Object.assign(window, { fqDtTick, fqDtVal, fqDtSave, fqDtNotWrong, fqRelisted });
+
+// --- Listing Health Notes: the Details Check's Not Wrong notes --------------------
+let _lhToolDt = null;   // listing-details?view=feedback, or { error }
+function _lhToolDtHtml() {
+    const fb = _lhToolDt;
+    if (!fb) return '';
+    if (fb.error) return `<div class="lh-tool-pq"><div class="lh-tool-h">Details Check</div><div class="lh-tool-err"><b>Could not read the details notes.</b><span>${_ecEsc(fb.error)}</span></div></div>`;
+    const n = fb.total || 0;
+    if (!n) return `<div class="lh-tool-pq"><div class="lh-tool-h">Details Check</div><div class="lh-tool-clear"><div class="lh-tool-clear-h"><span class="lh-tool-tick">✓</span>
+        <b>No Details Notes Waiting.</b></div><span>When a store says a detail, an item or a collection was right and writes why, it lands here.</span></div></div>`;
+    const groups = (fb.groups || []).map(g => `<div class="lh-tool-grp"><div class="lh-tool-grp-h"><span class="lh-tool-grp-n">${g.n}</span><span>${_ecEsc(g.label)}</span></div>
+      ${(g.rows || []).map(r => `<div class="lh-tool-row"><div class="lh-tool-note">“${_ecEsc(r.note || '')}”</div>
+        <div class="lh-tool-meta"><span class="lh-sku">${_ecEsc(r.sku || '—')}</span><span>${_ecEsc(r.store || '')}</span><span>${_ecEsc(r.by || '')}</span></div>
+        <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
+        ${(r.said || []).map(t => `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(t)}</span></div>`).join('')}
+        ${_lhNoteEvidence(r, false)}
+        ${!r.gone ? `<div class="lh-tool-send">
+          <button type="button" class="lh-tool-send-btn" data-store="${_ecEsc(r.store || '')}" data-pid="${_ecEsc(r.productId || '')}"
+                  data-sku="${_ecEsc(r.sku || '')}" data-key="${_ecEsc(r.key || '')}" title="The Details Check was right. The card goes back on the store's list with your note — the flag counts again."
+                  onclick="lhToolDtSendBack(this)">Send Back To The Store</button></div>` : ''}</div>`).join('')}</div>`).join('');
+    return `<div class="lh-tool-pq"><div class="lh-tool-h">Details Check</div>
+      <div class="lt-ask-bar"><span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Details Check Was Wrong</span>
+        <button class="lt-ask-btn" onclick="lhToolDtCopy(this)">Copy The Ask For Claude</button></div>
+      ${groups}
+      <div class="lh-tool-finish"><span>Once Claude has been through them:</span>
+        <button class="lh-tool-done-btn" onclick="lhToolDtDone()">Clear ${n} Note${n === 1 ? '' : 's'}</button></div></div>`;
+}
+function lhToolDtCopy(button) {
+    if (!_lhToolDt || !_lhToolDt.ask) return;
+    navigator.clipboard.writeText(_lhToolDt.ask).then(() => _copyFlash(button))
+        .catch(() => _ltTell('Could Not Reach The Clipboard', 'Your browser refused the copy. Select the notes and copy them by hand.', null, 'Listing Health'));
+}
+async function lhToolDtDone() {
+    const fb = _lhToolDt;
+    if (!fb || !fb.total) return;
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: `Clear ${fb.total} Details Note${fb.total === 1 ? '' : 's'}?`,
+        body: '<p class="lt-ask-say">Do this once Claude has been through them. Nothing on any listing changes.</p>', go: 'Clear Them', cancel: 'Not Yet' });
+    if (!said) return;
+    await _ldPost({ action: 'triaged', keys: fb.keys || [] });
+    try { _lhToolDt = await _ldFetch('?view=feedback&days=30'); } catch (_) { _lhToolDt = { total: 0, groups: [] }; }
+    renderListingHealthTool();
+}
+// ⚠️ SEND BACK, FROM A DETAILS NOTE (Ethan, 2026-12-02: "not wrong has the same
+// system as the other tools"): the store's Not Wrong is overruled. The card goes
+// back on its list with only the rows this note covers (every note on the same
+// listing is sent together) and the flag counts against whoever listed it again.
+async function lhToolDtSendBack(btn) {
+    const store = btn.dataset.store, productId = btn.dataset.pid, sku = btn.dataset.sku;
+    if (!store || !productId) return;
+    const keys = ((_lhToolDt && _lhToolDt.groups) || []).flatMap(g => g.rows || [])
+        .filter(r => r.store === store && r.productId === productId).map(r => r.key).filter(Boolean);
+    const said = await _ltAsk({
+        kind: 'warn', eyebrow: 'Listing Health', title: `Send ${sku || 'This Listing'} Back To ${store}?`,
+        body: `<p class="lt-ask-say">The Details card goes back on ${_ecEsc(store)}’s list on SPEEKS Connect with your note, holding just the
+               rows the store said were right. The details flag <b>counts</b> against whoever listed it — the check was right — and
+               this note leaves the list.</p>`,
+        note: { label: 'What Still Needs Fixing?', required: true,
+                placeholder: 'e.g. Photo 4 shows the label: the model is ILCE-7M2 (an A7 II), not an A6000.',
+                hint: 'The store reads this on the card. Paste the Send Back note Claude wrote.' },
+        go: 'Send It Back', cancel: 'Not Yet' });
+    if (!said || !said.note) return;
+    btn.disabled = true;
+    const res = await _ldPost({ action: 'send-back', store, productId, keys, note: said.note });
+    if (!res.ok) {
+        btn.disabled = false;
+        await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: 'Not Sent Back',
+            body: `<p class="lt-ask-say">${_ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`,
+            go: 'OK', cancel: null });
+        return;
+    }
+    try { _lhToolDt = await _ldFetch('?view=feedback&days=30'); } catch (_) {}
+    renderListingHealthTool();
+}
+Object.assign(window, { lhToolDtCopy, lhToolDtDone, lhToolDtSendBack });
 
 // One fix box per line. Each says what to do in plain words first, then the
 // button that does it (or where to do it), then "Not Wrong…".
@@ -70207,7 +70797,13 @@ function _fqFixHtml(c, l, store, ro) {
     const id = _ecEsc(c.productId), st = _ecEsc(store), busy = _fqBusy.has(c.productId) ? 'disabled' : '';
     const notWrong = fn => `<button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="${fn}('${st}','${id}'${fn === 'fqDismissPhotos' ? `, ${l.verdict === 'reorder'}` : ''})">Not Wrong…</button>`;
     // `ro` (My Listing Corrections): what to fix, without the store's buttons.
-    const box = (tag, head, body, acts) => `<div class="lr-fix"><div class="lr-fix-h">${tag}<b>${head}</b></div>${body}${acts && !ro ? `<div class="lr-acts">${acts}</div>` : ''}</div>`;
+    const box = (tag, head, body, acts) => `<div class="lr-fix"><div class="lr-fix-h">${tag}<b>${head}</b></div>${body}${acts && (!ro || ro === 'mine') ? `<div class="lr-acts">${acts}</div>` : ''}</div>`;
+    // Answered, and saving in the background (see _fqRun) — nothing to press.
+    if (!ro && _fqSaving.has(c.productId) && _fqSaving.get(c.productId).has(l.kind)) {
+        const t = _FQ_TAG[l.kind] || ['Fix', 'lr-c-ti'];
+        return `<div class="lr-fix lr-fix-saving"><div class="lr-fix-h"><span class="lr-chip ${t[1]}">${t[0]}</span><b><span class="lt-ask-spin"></span> Saving In The Background</b></div>
+          <p class="lr-say">Done on your side — carry on. This box goes once Shopify has it.</p></div>`;
+    }
     if (l.kind === 'nophotos') {
         return box('<span class="lr-chip lr-c-bad">No Photos</span>', 'Live On The Online Store With No Photos',
             '<p class="lr-say">Shoppers can see this now. Add the photos in Shopify — it comes off this list by itself.</p>', '');
@@ -70230,6 +70826,9 @@ function _fqFixHtml(c, l, store, ro) {
             // will stand, each moved one marked with where it came from.
             + (order ? `<p class="lr-say">${l.verdict === 'reorder' || !miss.length ? 'Here is the order the guide wants' : 'They are also out of the guide’s order — here is the order it wants'}. We can fix it for you; nothing is added or removed.</p>
                 <div class="pq-cmp pq-ro"><div class="pq-ro-row"><span class="lt-lab">New Order</span>${_pqStrip((c.photos || []).map(p => ({ thumb: p.thumb, full: p.url })), l.reorder.suggested, new Set(), true)}</div></div>` : ''),
+            // The lister's own card (ro === 'mine'): Fix The Order For Me too, on
+            // their own listing (Ethan, 2026-12-02) — box() shows it for 'mine'.
+            ro === 'mine' ? (order ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="mfApproveOrder('${id}')">Fix The Order For Me</button>` : '') :
             (order ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveOrder('${st}','${id}')">Fix The Order For Me</button>` : '')
             + (del ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveDeletion('${st}','${id}')">Delete The Repeat</button>` : '')
             + notWrong('fqDismissPhotos'));
@@ -70237,12 +70836,23 @@ function _fqFixHtml(c, l, store, ro) {
     if (l.kind === 'title' || l.kind === 'label') {
         const changes = l.suggested && l.suggested !== l.current;
         const first = (l.findings || [])[0];
+        const pick = !changes && ((l.findings || []).find(f => f.code === 'spec-conflict' && f.pick) || {}).pick;
         const head = l.severity === 3 ? 'The Title Is Wrong' : l.severity === 2 ? 'The Title Is Hard To Find' : 'The Title Could Be Better';
         return box(`<span class="lr-chip lr-c-ti">${l.kind === 'label' ? 'Label' : 'Title'}</span>`, head,
             `<ul class="lt-why lr-why">${_ltWhy(l.findings)}</ul>`
+            + (pick ? _fqSpecPickHtml(l, pick, st, id) : '')
             + (changes ? `<div class="lr-diff"><span class="lr-old">${_ecEsc(l.current || '')}</span><span class="lr-new">${_ecEsc(l.suggested)}</span></div>`
-                       : '<p class="lr-say">No ready title for this one — fix it in Shopify and it comes off this list by itself.</p>'),
+                       : pick ? '' : '<p class="lr-say">No ready title for this one — fix it in Shopify, then press <b>I Fixed It — Recheck It</b>. The title check reads the new title and takes it off the list if it passes.</p>'),
             (changes ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveTitle('${st}','${id}')">Use This Title</button>` : '')
+            // TITLE VS SPEC TABLE, BOTH ANSWERS READY (Ethan, 2026-12-02).
+            + (pick ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqSpecSide('${st}','${id}','title')">The Title Is Right</button>
+                <button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqSpecSide('${st}','${id}','spec')">The Spec Table Is Right</button>` : '')
+            // ⚠️ A HAND FIX GOES BACK THROUGH THE CHECK (Ethan, 2026-12-01), like
+            // photos do. Offered with or without a ready title — a store may
+            // write its own. listing-titles recheck: rules only, free.
+            // Not when a one-click fix is offered (Ethan, 2026-12-02) — the
+            // system makes the change, so there is nothing to recheck by hand.
+            + (changes || pick ? '' : `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`)
             + notWrong('fqDismissTitle'));
     }
     if (l.kind === 'category') {
@@ -70252,10 +70862,14 @@ function _fqFixHtml(c, l, store, ro) {
         // category, Move It — shopify-recat's apply with the chosen shelf.
         const unmatched = l.mode === 'unmatched' || !l.to;
         if (unmatched) {
+            // The best guess starts selected (Ethan, 2026-12-02) — the store
+            // still presses Move It, and can pick another.
+            if (!_fqShelf.has(c.productId) && l.guess) _fqShelf.set(c.productId, l.guess);
             const picked = _fqShelf.get(c.productId) || '';
             const opts = (_fqData?.shelves || []).map(sh => `<option value="${_ecEsc(sh.handle)}"${sh.handle === picked ? ' selected' : ''}>${_ecEsc(sh.title)}</option>`).join('');
             return box('<span class="lr-chip lr-c-ca">Category</span>', 'No Category Picked',
                 '<p class="lr-say">It is in <b>Other</b> on the online store, so shoppers browsing a category will not find it. Pick where it belongs.</p>'
+                + (l.guess ? `<p class="lr-say">Our best guess is <b>${_ecEsc(l.guessTitle || l.guess)}</b>, where most listings like it are filed. Check it, then press Move It.</p>` : '')
                 + `<select class="lr-shelf" data-dd-down aria-label="Category for this listing" onchange="fqPickShelf('${id}', this.value)">
                     <option value="">Choose A Category…</option>${opts}</select>`,
                 `<button type="button" class="lr-btn lr-btn-go" ${busy || (picked ? '' : 'disabled')} onclick="fqApproveCategory('${st}','${id}','unmatched')">Move It</button>`
@@ -70267,6 +70881,8 @@ function _fqFixHtml(c, l, store, ro) {
             `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqApproveCategory('${st}','${id}','${_ecEsc(l.mode)}')">Move It</button>`
             + notWrong('fqDismissCategory'));
     }
+    if (l.kind === 'details') return _fqDtHtml(c, l, store, ro);
+    if (l.kind === 'relist') return _fqRlHtml(c, l, store, ro);
     if (l.kind === 'ethan') {
         const said = _fqTicksSaid(l.ticks);
         if (c.card && c.card.returnedKind === 'notes') return said.length ? box('<span class="lr-chip lr-c-notes">Notes</span>', 'For You To Read',
@@ -70313,8 +70929,13 @@ function _fqDetailHtml(c, store, allClear) {
     // Ethan's own lines. A title or category line still open has its own
     // buttons, and marking the listing fixed over one would only bring it back.
     const notes = back && back.returnedKind === 'notes';
-    const handFix = c.lines.some(l => (l.kind === 'photos' && l.verdict !== 'reorder') || (l.kind === 'ethan' && !notes));
-    const oneClickOpen = c.lines.some(l => ['title', 'label', 'category'].includes(l.kind));
+    // ⚠️ AN ORDER CARD GETS I FIXED IT TOO (Ethan, 2026-12-01, MPL Gigabyte B560
+    // MO03-INV16: "will not let me mark as fixed, photos need reordering"). Once
+    // the photos change in Shopify, Fix The Order For Me refuses ("photos
+    // changed") and tells the store to press I Fixed It — which a reorder-only
+    // card never had, so the one way out was Not Wrong.
+    const handFix = c.lines.some(l => (l.kind === 'photos' && !_fqOneClickPhotos(l)) || (l.kind === 'ethan' && !notes));
+    const oneClickOpen = c.lines.filter(l => !_fqSavingHas(c.productId, l.kind)).some(l => ['title', 'label', 'category'].includes(l.kind) || (l.kind === 'details' && !l.recheck && !l.clean) || (l.kind === 'relist' && !l.waiting));
     const busy = _fqBusy.has(c.productId) ? 'disabled' : '';
     const ethanLine = c.lines.find(l => l.kind === 'ethan');
     const fromCard = back && (ethanLine || back.returnedNote) && back.returnedKind !== 'regrade';
@@ -70343,7 +70964,7 @@ function _fqDetailHtml(c, store, allClear) {
       ${handFix ? `<div class="lr-done">
           <button type="button" class="lr-btn lr-btn-main" ${busy || (oneClickOpen ? 'disabled' : '')} onclick="fqMarkFixed('${_ecEsc(store)}','${_ecEsc(c.productId)}')">${toEthan ? 'I Fixed It — Send For A Final Check' : 'I Fixed It — Recheck It'}</button>
           ${soldBtn}
-          <span class="lr-hint">${oneClickOpen ? 'Use or dismiss the title and category fixes first.' : toEthan ? 'Checked once more before it closes. Opens the next listing.' : 'Moves it to Being Rechecked and opens the next listing.'}</span></div>`
+          <span class="lr-hint">${oneClickOpen ? 'Answer the title, details and category boxes first.' : toEthan ? 'Checked once more before it closes. Opens the next listing.' : 'Moves it to Being Rechecked and opens the next listing.'}</span></div>`
         : soldBtn ? `<div class="lr-done">${soldBtn}<span class="lr-hint">Sold before it was fixed? This takes it off the list.</span></div>` : ''}
       ${notes ? `<div class="lr-done">
           <button type="button" class="lr-btn lr-btn-main" ${busy} onclick="fqNotesSeen('${_ecEsc(store)}','${_ecEsc(c.productId)}')">Got It</button>
@@ -70353,15 +70974,23 @@ function _fqDetailHtml(c, store, allClear) {
 
 function _fqWaitingHtml(store) {
     const list = (_fqData?.waiting || []);
-    const said = s => s === 'fixed' || s === 'regrading' ? 'Being Rechecked' : 'Passed — Ethan Confirms';
+    // Every tool's recheck, not just photos (Ethan, 2026-12-01: "The titles and
+    // other tools that need recheck, should also show in the Being rechecked
+    // tab"). A title changed in Shopify waits here, old → new, until the title
+    // check looks again — or Recheck Now does it on the spot (free, rules only).
+    const said = s => s === 'title-recheck' ? 'Title Changed In Shopify — Waiting On The Title Check'
+        : s === 'fixed' || s === 'regrading' ? 'Being Rechecked' : 'Passed — Ethan Confirms';
+    const titleNow = c => { const l = (c.lines || []).find(x => x.rechecking); return l ? `<span class="lr-meta lr-wait-was">Was: ${_ecEsc(l.was || '')}</span>` : ''; };
     return `<div class="lr-detail-in">
       <div class="lr-head"><div class="lr-head-t"><h3>Being Rechecked</h3>
-        <span class="lr-meta">Marked fixed. The photo check grades them again within about 15 minutes of the last change; anything still wrong comes back to the top of the list.</span></div></div>
+        <span class="lr-meta">Marked fixed, or changed in Shopify. Photos are graded again within about 15 minutes of the last change, details on the next check, and a changed title on the title check’s next pass (or press Recheck Now). Anything still wrong comes back to the top of the list.</span></div></div>
       ${_fqData?.regradeOn ? '' : '<div class="lr-off">The photo recheck is not switched on yet — these wait here until it is.</div>'}
       ${list.length ? list.map(c => `<div class="lr-wait">
           <span class="lr-thumb">${c.photos && c.photos[0] ? `<img src="${_ecEsc(c.photos[0].thumb)}" alt="" loading="lazy">` : ''}</span>
           <span class="lr-row-mid"><span class="lr-row-t">${_ecEsc(c.title || '')}</span>
-            <span class="lr-meta">${said(c.card.status)}${c.card.fixedBy ? ` · ${_ecEsc(c.card.fixedBy)}` : ''}</span></span>
+            <span class="lr-meta">${said(c.card.status)}${c.card.fixedBy ? ` · ${_ecEsc(c.card.fixedBy)}` : ''}</span>${titleNow(c)}</span>
+          ${c.card.status === 'title-recheck' ? `<button type="button" class="lr-btn lr-btn-ghost" ${_fqBusy.has(c.productId) ? 'disabled' : ''}
+              onclick="fqRecheckWaiting('${_ecEsc(store)}','${_ecEsc(c.productId)}')">Recheck Now</button>` : ''}
           ${c.card.status === 'fixed' ? `<button type="button" class="lr-btn lr-btn-ghost" ${_fqBusy.has(c.productId) ? 'disabled' : ''}
               onclick="fqUndoFixed('${_ecEsc(store)}','${_ecEsc(c.productId)}')">Undo</button>` : ''}
           ${c.card.status === 'fixed' || c.card.status === 'regrading' ? `<button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${_fqBusy.has(c.productId) ? 'disabled' : ''}
@@ -70378,23 +71007,45 @@ function _fqHtml(withBack) {
     if (_fqErr) return `${backLink}<div class="lh-unknown"><span class="lh-unknown-t">Could Not Check ${store}</span>
         <span class="lh-why">${_ecEsc(_fqErr)}</span><span class="lh-why">This is not an all clear — nobody has looked yet.</span></div>`;
     if (!_fqData) return `${backLink}<div class="status-message">Loading…</div>`;
-    const d = _fqData, all = _fqItems();
-    const n = f => all.filter(c => _fqPass(c, f)).length;
-    const shown = all.filter(c => _fqPass(c, _fqFilter));
+    // The Whole Team / Just Mine switch only on the store's own list, and only
+    // for somebody with a name to match (not the shared store login's blank).
+    _fqMineOn = !withBack && !!_fqMe();
+    const d = _fqData, all = _fqShown('all');
+    const n = f => _fqShown(f).length;
+    // ⚠️ A FINISHED TAB GREYS OUT AND THE LIST MOVES ON (Ethan, 2026-11-30: "when
+    // they finish a tab, it should gray it out and take them to the next one.
+    // When all are done it should just have an all clear message with all tabs
+    // grayed out"). Next = the next kind in tab order with something left, then
+    // the first one before it, then All.
+    const kindsOrder = ['photos', 'title', 'details', 'category'];
+    if (_fqFilter !== 'all' && !n(_fqFilter)) {
+        const at = kindsOrder.indexOf(_fqFilter);
+        const next = [...kindsOrder.slice(at + 1), ...kindsOrder.slice(0, at)].find(k => n(k));
+        _fqFilter = next || 'all';
+    }
+    const allDone = !all.length;
+    const shown = _fqShown(_fqFilter);
     if (!_fqWaitView && !shown.some(c => c.productId === _fqSel)) _fqSel = shown[0] ? shown[0].productId : null;
     const sel = shown.find(c => c.productId === _fqSel) || null;
-    const filters = [['all', 'All'], ['photos', 'Photos'], ['title', 'Title'], ['category', 'Category']].map(([v, lab]) =>
-        `<button type="button" class="lr-filter${_fqFilter === v ? ' lr-filter-on' : ''}" onclick="fqFilter('${v}')">${lab} ${n(v)}</button>`).join('');
+    // All on its own row, the four kinds as equal pills under it (Ethan's
+    // same-size rule — five across cut "Category" off). An empty kind is greyed.
+    const pill = ([v, lab]) => { const k = n(v), done = !k;
+        return `<button type="button" class="lr-filter${_fqFilter === v && !allDone ? ' lr-filter-on' : ''}${done ? ' lr-filter-done' : ''}" ${done ? 'disabled' : ''} onclick="fqFilter('${v}')">${lab} ${k}</button>`; };
+    const filters = `<div class="lr-filters lr-filters-1">${pill(['all', 'All'])}</div>
+          <div class="lr-filters">${[['photos', 'Photos'], ['title', 'Title'], ['details', 'Details'], ['category', 'Category']].map(pill).join('')}</div>`;
     const waitN = (d.waiting || []).length;
     return `${backLink}<div class="lr-split">
       <section class="lr-list">
         <div class="lr-list-h">
           <div class="lr-list-title"><h2>To Fix</h2><span class="lr-count">${all.length}</span><span class="lr-sort">${_ecEsc(d.store)} · Sorted By Price, Highest First</span></div>
           ${_pqPopBarHtml()}
-          <div class="lr-filters">${filters}</div>
+          ${_fqMineOn ? `<div class="lr-filters lr-filters-2">
+            <button type="button" class="lr-filter${_fqMine ? '' : ' lr-filter-on'}" onclick="fqMine(false)">Whole Team</button>
+            <button type="button" class="lr-filter${_fqMine ? ' lr-filter-on' : ''}" onclick="fqMine(true)">Just Mine</button></div>` : ''}
+          ${filters}
         </div>
         <div class="lr-rows">${shown.length ? shown.map(_fqRowHtml).join('')
-            : `<div class="lh-clear">Nothing To Fix At ${_ecEsc(d.store)}${_fqFilter === 'all' ? '' : ' In This Group'}.</div>`}</div>
+            : `<div class="lh-clear">${allDone ? '✓ All Clear — ' : ''}${_fqMineOn && _fqMine ? 'Nothing Of Yours To Fix' : `Nothing To Fix At ${_ecEsc(d.store)}`}${_fqFilter === 'all' ? '' : ' In This Group'}.</div>`}</div>
         <div class="lr-list-f">
           <div class="lr-list-f-btns"><button type="button" class="lr-btn lr-btn-ghost lr-btn-sm lr-wait-btn${_fqWaitView ? ' lr-wait-on' : ''}" onclick="fqWaiting()">Being Rechecked</button>
           <button type="button" class="lr-btn lr-btn-ghost lr-btn-sm lr-wait-btn${_fqFlagView ? ' lr-wait-on' : ''}" onclick="fqFlagRates()">Flag Rates</button></div>
@@ -70459,29 +71110,51 @@ const _fqCard = pid => [..._fqItems(), ...(_fqData?.waiting || [])].find(c => c.
 const _fqLine = (pid, kinds) => (_fqCard(pid)?.lines || []).find(l => kinds.includes(l.kind));
 // After a listing is done, the NEXT one opens — the one below it in the list.
 function _fqNextAfter(pid) {
-    const shown = _fqItems().filter(c => _fqPass(c, _fqFilter));
+    const shown = _fqShown(_fqFilter);
     const i = shown.findIndex(c => c.productId === pid);
     return i >= 0 && shown[i + 1] ? shown[i + 1].productId : null;
 }
-async function _fqRun(pid, work, advance) {
-    const next = advance ? _fqNextAfter(pid) : null;
-    _fqBusy.add(pid); _fqRender();
+// ⚠️ SAVED IN THE BACKGROUND (Ethan, 2026-12-01: "it currently loads in front of
+// the user as it makes the change, can it go away after clicking
+// confirm/approve and load in the background"). A one-click fix (`kind` = the
+// line's kind) no longer holds the listing: that box turns into "Saving…", the
+// listing's other boxes stay usable, and once nothing on it is left to answer
+// the next listing opens straight away — before Shopify has answered, not after.
+// Only a whole-listing action (kind '*': I Fixed It, It Sold, Got It, Undo) still
+// disables the listing's buttons while it runs. A failure still says so, naming
+// the listing, since by then the person may be looking at a different one.
+const _fqSaving = new Map();   // productId → Set of line kinds being saved ('*' = the whole listing)
+const _fqSavingHas = (pid, kind) => { const s = _fqSaving.get(pid); return !!s && (s.has('*') || s.has(kind)); };
+async function _fqRun(pid, work, advance, kind) {
+    kind = kind || '*';
+    const c0 = _fqCard(pid), title = (c0 && c0.title) || '';
+    const set = _fqSaving.get(pid) || new Set(); set.add(kind); _fqSaving.set(pid, set);
+    if (kind === '*') _fqBusy.add(pid);
+    // Move on now when asked to, or when every box left on it is saving.
+    const left = c0 ? (c0.lines || []).filter(l => !_fqSavingHas(pid, l.kind)) : [];
+    if (_fqSel === pid && (advance || !left.length)) {
+        const next = _fqNextAfter(pid);
+        if (next) { _fqSel = next; _fqRender(); _lrScrollTop(); } else _fqRender();
+    } else _fqRender();
     let res;
     try { res = await work(); } catch (e) { res = { ok: false, body: { detail: String(e && e.message || e) } }; }
+    set.delete(kind); if (!set.size) _fqSaving.delete(pid);
     _fqBusy.delete(pid);
+    const named = title ? ` — ${title}` : '';
     // ⚠️ THERE IS NO CHECK AGAIN ON THIS LIST (2026-11-27). The photo tool's
     // "photos changed" answer says to press it, and stores who had just fixed
     // the photos themselves read that as their fix being wrong. Here the next
     // step is I Fixed It, which has the new photos checked again.
     const changed = !res.ok && res.body && res.body.code === 'photos-changed';
-    if (changed) await _ltTell('The Photos Were Changed',
-        'The photos were changed in Shopify after they were checked, so this fix no longer fits them. If you have fixed the photos, press I Fixed It — they are checked again within about 15 minutes.',
-        'warn', 'Listing Fixes');
-    else if (!res.ok) await _ltTell('That Was Not Saved', (res.body && (res.body.detail || res.body.error)) || 'The request failed.', null, 'Listing Fixes');
-    else if (advance && next) _fqSel = next;
+    // Redraw first, so the list is current behind any message.
     await _fqReload();
-    // I Fixed It opens the next listing — at the top, like a click on it would.
-    if (advance && res.ok) _lrScrollTop();
+    if (changed) {
+        const fixed = await _ltAsk({ kind: 'warn', eyebrow: 'Listing Fixes', title: 'The Photos Were Changed',
+            body: `<p class="lt-ask-say">The photos were changed in Shopify after they were checked, so this fix no longer fits them${_ecEsc(named)}. If you fixed the photos yourself, press I Fixed It — they are checked again within about 15 minutes.</p>`,
+            go: 'I Fixed It — Recheck It', cancel: 'Not Yet' });
+        if (fixed && _fqData && _fqData.store) return _fqRun(pid, () => _lrPost({ action: 'mark-fixed', store: _fqData.store, productId: pid }), true);
+    }
+    else if (!res.ok) await _ltTell('That Was Not Saved', `${title || 'This listing'}: ${(res.body && (res.body.detail || res.body.error)) || 'The request failed.'}`, null, 'Listing Fixes');
     if (_lrMaySpot()) _spLoad().then(ecRender);
     return res.ok;
 }
@@ -70525,7 +71198,7 @@ async function fqApproveOrder(store, pid) {
                <p class="lt-ask-say">The photos are rearranged in Shopify — nothing is added or removed.</p>`,
         go: 'Save The Order', cancel: 'Cancel' });
     if (!said) return;
-    await _fqRun(pid, () => _pqPost({ action: 'reorder', store, productId: pid }));
+    await _fqRun(pid, () => _pqPost({ action: 'reorder', store, productId: pid }), false, 'photos');
 }
 async function fqApproveDeletion(store, pid) {
     const c = _fqCard(pid), l = _fqLine(pid, ['photos']);
@@ -70536,19 +71209,19 @@ async function fqApproveDeletion(store, pid) {
                <p class="lt-ask-say">Removes photo${del.photos.length > 1 ? 's' : ''} ${_ecEsc(del.photos.join(', '))} from Shopify.</p>`,
         go: 'Delete It', cancel: 'Cancel' });
     if (!said) return;
-    await _fqRun(pid, () => _pqPost({ action: 'delete-photos', store, productId: pid }));
+    await _fqRun(pid, () => _pqPost({ action: 'delete-photos', store, productId: pid }), false, 'photos');
 }
 async function fqDismissPhotos(store, pid, isReorder) {
     const c = _fqCard(pid);
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'Listing Fixes',
         title: isReorder ? 'Keep The Current Photo Order?' : 'Are These Photos Fine As They Are?',
         body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p>`,
-        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true,
+        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: 'e.g. the serial is under the battery cover',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
-    await _fqRun(pid, () => _pqPost({ action: isReorder ? 'deny-reorder' : 'dismiss', store, productId: pid, reason: said.note }));
+    await _fqRun(pid, () => _pqPost({ action: isReorder ? 'deny-reorder' : 'dismiss', store, productId: pid, reason: said.note }), false, 'photos');
 }
 async function fqApproveTitle(store, pid) {
     const l = _fqLine(pid, ['title', 'label']);
@@ -70560,19 +71233,83 @@ async function fqApproveTitle(store, pid) {
     _ltAskFill(_ltAskPair(l.current, l.suggested) + (pre.ok && pre.body ? _ltAskEchoes(pre.body) : '')
         + '<p class="lt-ask-say">This updates the Shopify product, so it changes <b>the online store</b> and <b>eBay</b>.</p>', 'Change The Title');
     if (!(await asking)) return;
-    await _fqRun(pid, () => _ltPost({ action: 'approve', store, productId: pid, title: l.suggested }));
+    await _fqRun(pid, () => _ltPost({ action: 'approve', store, productId: pid, title: l.suggested }), false, l.kind);
 }
+// The title was fixed by hand in Shopify: run the title check on the live title.
+// In the background like every other box (see _fqRun); it only speaks up if the
+// new title is still flagged, or if nothing changed in Shopify yet.
+async function fqRecheckTitle(store, pid) {
+    const l = _fqLine(pid, ['title', 'label']);
+    if (!l) return;
+    let out = null;
+    await _fqRun(pid, async () => { const r = await _ltPost({ action: 'recheck', store, productId: pid }); out = r.body; return r; }, false, l.kind);
+    if (!out || !out.ok) return;
+    if (!out.changed && !out.passed) await _ltTell('The Title Has Not Changed Yet',
+        `Shopify still says “${out.title || l.current || ''}”. Change the title there first, then press I Fixed It — Recheck It again.`, 'warn', 'Listing Fixes');
+    else if (!out.passed) await _ltTell('Still Flagged',
+        `“${out.title}” — ${(out.findings || []).map(f => f.says).filter(Boolean).join(' ') || 'the title check still has something to change.'}`, 'warn', 'Listing Fixes');
+}
+window.fqRecheckTitle = fqRecheckTitle;
+// THE TITLE IS RIGHT / THE SPEC TABLE IS RIGHT (Ethan, 2026-12-02): a title
+// that contradicts its own spec table, one number against one. Title right →
+// the field is rewritten to the title's number (listing-titles "fields",
+// resolve spec-conflict closes the row). Spec right → the title takes the
+// field's number through the ordinary approve.
+async function fqSpecSide(store, pid, side) {
+    const l = _fqLine(pid, ['title', 'label']);
+    const pick = l && ((l.findings || []).find(f => f.code === 'spec-conflict' && f.pick) || {}).pick;
+    if (!pick) return;
+    const titleSide = side === 'title';
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'Listing Fixes',
+        title: titleSide ? `Change The Spec Table’s ${pick.field}?` : 'Change This Listing’s Title?',
+        body: titleSide ? _ltAskPair(pick.specSays, pick.specIfTitle) + `<p class="lt-ask-say">The title stays as it is. The spec table and the hidden fields take the title’s number.</p>`
+            : _ltAskPair(l.current, pick.titleIfSpec) + '<p class="lt-ask-say">This updates the Shopify product, so it changes <b>the online store</b> and <b>eBay</b>.</p>',
+        go: titleSide ? 'Change The Spec Table' : 'Change The Title', cancel: 'Cancel' });
+    if (!said) return;
+    await _fqRun(pid, () => titleSide
+        ? _ltPost({ action: 'fields', store, productId: pid, resolve: 'spec-conflict', fields: [{ field: pick.field, value: pick.specIfTitle }] })
+        : _ltPost({ action: 'approve', store, productId: pid, title: pick.titleIfSpec }), false, l.kind);
+}
+window.fqSpecSide = fqSpecSide;
+// ⚠️ SHOW WHERE EACH ONE IS (Ethan, 2026-12-02: "make the full listing visible on
+// those or else people may not know what spec table is"). The two places that
+// disagree, side by side with the number marked, and a button that opens the
+// full listing scrolled to that spec-table row with the row lit up.
+function _fqMarkNum(text, num) {
+    const n = String(num || '').match(/[\d.]+/);
+    const t = _ecEsc(text || '');
+    if (!n) return t;
+    return t.replace(new RegExp(`(?<![\\d.])${n[0].replace(/\./g, '\\.')}(\\s?[A-Za-z"]*)`, 'i'), m => `<mark class="lr-sp-mark">${m}</mark>`);
+}
+function _fqSpecPickHtml(l, pick, st, id) {
+    return `<p class="lr-say">The title and the spec table disagree. The <b>spec table</b> is the table of details in the listing’s description (Brand, Model, Storage…). Check the item, then pick the one that is right — we change the other.</p>
+      <div class="lr-sp">
+        <div class="lr-sp-row"><span class="lr-sp-k">Title</span><span class="lr-sp-v">${_fqMarkNum(l.current, pick.titleSays)}</span></div>
+        <div class="lr-sp-row"><span class="lr-sp-k">Spec Table · ${_ecEsc(pick.field)}</span><span class="lr-sp-v">${_fqMarkNum(pick.specSays, pick.specSays)}</span></div>
+        <button type="button" class="lr-sp-go" onclick="openListingView('${st}','${id}', ${_ecEsc(JSON.stringify(pick.field))})">See It In The Full Listing ›</button>
+      </div>`;
+}
+// Recheck Now, from Being Rechecked: a title changed in Shopify, checked on the
+// spot instead of on the title check's next pass.
+async function fqRecheckWaiting(store, pid) {
+    const c = (_fqData?.waiting || []).find(x => x.productId === pid);
+    let out = null;
+    await _fqRun(pid, async () => { const r = await _ltPost({ action: 'recheck', store, productId: pid }); out = r.body; return r; }, false, '*');
+    if (out && out.ok && !out.passed) await _ltTell('Still Flagged',
+        `“${out.title || c?.title || ''}” — ${(out.findings || []).map(f => f.says).filter(Boolean).join(' ') || 'the title check still has something to change.'} It is back on the list.`, 'warn', 'Listing Fixes');
+}
+window.fqRecheckWaiting = fqRecheckWaiting;
 async function fqDismissTitle(store, pid) {
     const l = _fqLine(pid, ['title', 'label']);
     if (!l) return;
     const kind = _ltDenyKind(l);
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title: 'Is This Title Fine As It Is?',
         body: `<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Title</span><span class="lt-cur">${_ecEsc(l.current || '')}</span></div></div>`,
-        note: { label: 'Why Is It Fine?', required: true, placeholder: 'e.g. the model name really does repeat on the box',
+        note: { label: 'Why Is It Fine?', required: true, sentence: true, placeholder: 'e.g. the model name really does repeat on the box',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
-    await _fqRun(pid, () => _ltPost({ action: 'deny', store, productId: pid, reason: said.note, as: kind.as }));
+    await _fqRun(pid, () => _ltPost({ action: 'deny', store, productId: pid, reason: said.note, as: kind.as }), false, l.kind);
 }
 // The category picked for a listing sitting in Other, by product — held here,
 // not read off the <select>, because every redraw rebuilds it.
@@ -70590,18 +71327,18 @@ async function fqApproveCategory(store, pid, mode) {
                <p class="lt-ask-say">Leaves <b>${_ecEsc((l.from || []).join(', ') || 'Other')}</b>, joins <b>${_ecEsc(toTitle)}</b> on the online store.</p>`,
         go: 'Move It', cancel: 'Cancel' });
     if (!said) return;
-    const ok = await _fqRun(pid, () => _rcPost({ action: 'apply', store, mode, items: [chosen ? { productId: pid, to: chosen } : { productId: pid }] }));
+    const ok = await _fqRun(pid, () => _rcPost({ action: 'apply', store, mode, items: [chosen ? { productId: pid, to: chosen } : { productId: pid }] }), false, 'category');
     if (ok) _fqShelf.delete(pid);
 }
 async function fqDismissCategory(store, pid) {
     const l = _fqLine(pid, ['category']);
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title: 'Is The Category Right As It Is?',
         body: `<p class="lt-ask-say">${_ecEsc(l?.title || '')}</p>`,
-        note: { label: 'Why Is It Right?', required: true, placeholder: 'e.g. a dashcam belongs on Car Electronics',
+        note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: 'e.g. a dashcam belongs on Car Electronics',
                 hint: 'Required — kept with the skip, so the rule that raised it can be fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
-    await _fqRun(pid, () => _rcPost({ action: 'skip', store, productId: pid, reason: said.note }));
+    await _fqRun(pid, () => _rcPost({ action: 'skip', store, productId: pid, reason: said.note }), false, 'category');
 }
 Object.assign(window, { fqPick, fqFilter, fqWaiting, fqMarkFixed, fqNotesSeen, fqUndoFixed, fqApproveOrder, fqApproveDeletion,
     fqDismissPhotos, fqApproveTitle, fqDismissTitle, fqApproveCategory, fqDismissCategory });
@@ -70621,6 +71358,34 @@ function _lrLinks(shop, pid, handle, store) {
 }
 const _LR_BACK = `<button type="button" class="lr-back-btn" onclick="lrSetMode('today')"><span aria-hidden="true">‹</span> Back</button>`;
 
+// Full Listing Review on Today: how many are waiting, in all and per store
+// (each store opens that store's list). Ready = the daily ten not reviewed yet,
+// plus earlier days' picks still unreviewed (shown as Missed in the list).
+function _frReadyOf(st) { return (((_tdData && _tdData.stores) || []).find(x => x.store === st) || {}).fullLeft || 0; }
+// ⚠️ PAUSED (Ethan, 2026-11-30): "The DM full review section can be cleared and
+// grayed out for now because these most recent additions to the listing review
+// stuff should help automate a lot of my manual reviews." The server picks no
+// daily ten and counts none ready (FULL_REVIEW_ON=1 brings both back); this
+// card says so instead of offering Start. Set _FR_PAUSED false with it.
+let _FR_PAUSED = true;   // a let, so the checks can try it both ways
+function _tdFullJob(t) {
+    if (_FR_PAUSED) return `<div class="lr-job lr-job-off lr-job-paused"><div class="lr-job-t"><span class="lr-k">Full Listing Review</span>
+        <b>Paused</b><span>The Details Check and the picture check cover the daily reviews now. No new listings are picked.</span></div></div>`;
+    const ready = t.fullLeft || 0, missed = t.fullMissed || 0;
+    const per = _LR_STORES.filter(s => t.stores.some(x => x.store === s)).map(s => {
+        const n = _frReadyOf(s);
+        return `<button type="button" class="lr-store-n${n ? '' : ' lr-store-n-off'}" onclick="frOpen('${s}')">${s} <b>${n}</b></button>`;
+    }).join('');
+    // No "N Missed · N Passed" line under the counts (Ethan, 2026-11-30: "No need
+    // for the line under the stores totals"). Missed days get a Clear button.
+    return `<div class="lr-job ${ready ? 'lr-job-go' : 'lr-job-off'}"><div class="lr-job-t"><span class="lr-k${ready ? ' lr-k-go' : ''}">Full Listing Review</span>
+        <b>${ready ? `${ready} Review${ready === 1 ? '' : 's'} Ready For You` : 'All Caught Up'}</b>
+        <div class="lr-store-ns">${per}</div>
+        ${ready ? '' : '<span>Tomorrow’s Top 10 Arrive At 6am.</span>'}</div>
+      <div class="lr-job-acts"><button type="button" class="lr-btn lr-btn-go lr-btn-lg" onclick="frOpen()">${ready ? 'Start' : 'Open'}</button>
+        ${missed ? `<button type="button" class="lr-link lr-clear-missed" onclick="frClearMissed(true)">Clear ${missed} Missed</button>` : ''}</div></div>`;
+}
+
 function _tdHtml() {
     if (_spErr) return `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load Today</span><span class="lh-why">${_ecEsc(_spErr)}</span></div>`;
     if (!_tdData) { _spEnsure(); return '<div class="status-message">Loading…</div>'; }
@@ -70632,7 +71397,7 @@ function _tdHtml() {
           <span class="lr-tile-h"><b>${s}</b>${x.sentBack ? `<span class="lr-bad">${x.sentBack} Sent Back</span>` : ''}</span>
           <span class="lr-big">${x.toFix}</span><span class="lr-k">To Fix</span>
           <span class="lr-line"><span>Fixed Today</span><b>${x.fixedToday}</b></span>
-          <span class="lr-line"><span>Spot Check Left</span><b>${x.spotLeft}</b></span>
+          ${_FR_PAUSED ? '' : `<span class="lr-line"><span>Reviews Ready</span><b>${x.fullLeft || 0}</b></span>`}
         </button>`;
     }).join('');
     const bar = r => r >= 50 ? 'lr-bar-bad' : r >= 25 ? 'lr-bar-warn' : 'lr-bar-good';
@@ -70648,19 +71413,21 @@ function _tdHtml() {
     const spotN = t.spotNotes || 0;
     return `<div class="lr-today">
       <div class="lr-today-h"><h2>Today</h2><span>${_ecEsc(day)}</span></div>
-      <div class="lr-jobs${_lrMayFull() ? ' lr-jobs-3' : ''}">
-        <div class="lr-job ${t.spotLeft ? 'lr-job-go' : 'lr-job-off'}"><div class="lr-job-t"><span class="lr-k${t.spotLeft ? ' lr-k-go' : ''}">Your Spot Check</span>
-            <b>${t.spotLeft ? `${t.spotLeft} Listing${t.spotLeft === 1 ? '' : 's'} To Look At` : 'All Caught Up'}</b>
-            <span>${t.spotLeft ? 'Each store’s highest-price listings the photo check passed. Agree, or send it back.' : 'Tomorrow’s Picks Arrive at 6am.'}</span></div>
-          <button type="button" class="lr-btn lr-btn-go lr-btn-lg" ${t.spotLeft ? '' : 'disabled'} onclick="lrSetMode('spot')">Start</button></div>
+      <!-- ⚠️ THE SPOT CHECK IS BACK (2026-12-01), mixed: ten passes a day in all,
+           from every check — see _spScreenHtml. What follows is the 11-30 note.
+           TWO JOBS, NOT THREE (Ethan, 2026-11-30). The Spot Check is gone:
+           he went back to full reviews of every store's daily ten (0202), which
+           covered the same high-priced listings twice. Its audit of the photo
+           check rides on the full review now. The card leads with how many
+           reviews are waiting ("I will want to know how many listing reviews
+           are ready for me at a given time"). -->
+      <div class="lr-jobs">
+        ${_lrMaySpot() ? _tdSpotJob(t) : ''}
+        ${_lrMayFull() ? _tdFullJob(t) : ''}
         <div class="lr-job${t.confirm ? '' : ' lr-job-off'}"><div class="lr-job-t"><span class="lr-k">Confirm Fixes</span>
             <b>${t.confirm} Fix${t.confirm === 1 ? '' : 'es'} To Confirm</b>
-            <span>Stores fixed these — some passed the photo recheck, the rest are yours to check by eye. Confirm, or send back.</span></div>
+            <span>Stores fixed these — photos and hand-written titles that passed their recheck, and anything you sent back. Confirm, or send back.</span></div>
           <button type="button" class="lr-btn lr-btn-ghost lr-btn-lg" ${t.confirm ? '' : 'disabled'} onclick="lrSetMode('confirm')">Review</button></div>
-        ${_lrMayFull() ? `<div class="lr-job lr-job-full"><div class="lr-job-t"><span class="lr-k lr-k-full">Full Listing Review</span>
-            <b>Review Any Listing</b>
-            <span>The whole listing as a shopper sees it. Send notes back on any part of it.</span></div>
-          <button type="button" class="lr-btn lr-btn-full-go lr-btn-lg" onclick="frOpen()">Open</button></div>` : ''}
       </div>
       <div class="lr-tiles">${tiles}</div>
       <div class="lr-bottom">
@@ -70686,35 +71453,9 @@ function _tdHtml() {
     </div>`;
 }
 
-// ---- the DM: Spot Check and Confirm Fixes, one listing at a time ----------------
-function _spQueue() {
-    const out = [];
-    for (const st of _LR_STORES) {
-        const s = (_spData?.stores || {})[st];
-        for (const it of (s?.items || [])) out.push({ ...it, store: st });
-    }
-    return out;
-}
-// ⚠️ ONE RUN, EVERY STORE (Ethan, 2026-11-19: "mash all of them together …
-// tell me which store I'm working on, and 1 of 6, 2 of 6 … let me keep going
-// until I'm done. And then … take me back"). The header names the store and
-// where this listing sits in that store's picks; the last answer goes back to
-// Today, where the Spot Check card greys out until tomorrow's picks.
-function _spWhere(all, it) {
-    const mine = all.filter(i => i.store === it.store);
-    return `<span class="lr-where"><b>${_ecEsc(it.store)}</b> · ${mine.indexOf(it) + 1} Of ${mine.length}</span>`;
-}
+// ---- the DM: Confirm Fixes, one listing at a time ----------------------------------
 // Nothing left: straight back to Today rather than an "all done" page.
-function _lrDoneBack() { setTimeout(() => { if (_lrMode === 'spot' || _lrMode === 'confirm') lrSetMode('today'); }, 0); return '<div class="status-message">Loading…</div>'; }
-function _spFormOf(id) {
-    if (!_spForm.has(id)) _spForm.set(id, { open: false, missing: new Set(), order: false,
-                                             photos: new Map(), sel: null, note: '' });
-    return _spForm.get(id);
-}
-// ⚠️ THE SPOT CHECK IS PICTURES ONLY, FOR NOW (Ethan, 2026-11-19: "keep that
-// just for pictures … I do want to bridge this out to full listing review" —
-// later, after a cleanup). Titles, categories and the listing's fields were
-// on it for a day and came off.
+function _lrDoneBack() { setTimeout(() => { if (_lrMode === 'confirm') lrSetMode('today'); }, 0); return '<div class="status-message">Loading…</div>'; }
 // TWO KINDS OF PHOTO PROBLEM. The photo check looks at the guide shots and
 // their order. _SP_EYE it does not look at yet, so a send-back made ONLY of
 // these skips the paid overnight recheck (it could not see them) and comes
@@ -70722,24 +71463,18 @@ function _spFormOf(id) {
 // check, and goes to Claude as an idea for a new rule.
 const _SP_EYE = ['Angle', 'Framing', 'Dirty Table'];
 
-// ⚠️ PER PHOTO, NOT PER LISTING (Ethan, 2026-11-19: "if photo 3 has the wrong
-// angle and dirty table, but picture 4 only has dirty table, they would … want
-// to give different notes back to the store"). In Send Back mode a tap on a
-// listing photo SELECTS it — its problems and its own note go on that photo —
-// and a tap on a guide picture marks that shot missing. Outside Send Back the
-// same taps open the photo viewer, as before.
-
 // THE GUIDE, PICTURED (Ethan, 2026-11-18: "I like the guide order having the
 // pictures like before") — the Picture Quality strip's look (.pq-gph): the
 // example photo, its slot number, its name, and "If Needed" on a conditional
-// shot. `mark` (Send Back mode): {id, missing} — a tap marks the shot missing.
+// shot. `mark` (Full Listing Review): {missing, fn} — a tap calls fn(on, label) to mark the shot missing,
+// and a ⤢ in the corner zooms (Ethan, 2026-11-30: "I need to be able to zoom in on the guide photos too").
 function _lrGuideStrip(guide, mark, showMissing) {
-    return `<div class="pq-strip pq-guide lr-guide-strip${mark ? ' lr-guide-mark' : ''}">${guide.map((g, i) => {
-        const miss = (mark && mark.missing.has(g.label)) || (showMissing && showMissing.has(String(g.label).toLowerCase()));
-        const tap = mark ? ` onclick="spTick(${mark.id},'missing',${!miss},${_ecEsc(JSON.stringify(g.label))})"`
-            : ` onclick="openAuditPhotoLightbox(this.src, [...this.closest('.pq-guide').querySelectorAll('img.pq-gimg')].map(x => x.src))"`;
-        return `<span class="pq-ph pq-gph${g.cond ? ' pq-gph-cond' : ''}${miss ? ' pq-gph-miss' : ''}" title="${_ecEsc(g.label + (g.cond ? ' — only if: ' + g.cond : '') + (mark ? (miss ? ' — tap to unmark' : ' — tap if this shot is missing') : ''))}"${mark ? tap.replace('this.src', '') : ''}>
-        ${g.img ? `<img loading="lazy" src="${_ecEsc(g.img)}" alt="${_ecEsc(g.label)}" class="pq-gimg"${mark ? '' : tap}>`
+    if (mark) return _lrGuideMarkStrip(guide, mark);
+    return `<div class="pq-strip pq-guide lr-guide-strip">${guide.map((g, i) => {
+        const miss = showMissing && showMissing.has(String(g.label).toLowerCase());
+        const tap = ` onclick="openAuditPhotoLightbox(this.src, [...this.closest('.pq-guide').querySelectorAll('img.pq-gimg')].map(x => x.src))"`;
+        return `<span class="pq-ph pq-gph${g.cond ? ' pq-gph-cond' : ''}${miss ? ' pq-gph-miss' : ''}" title="${_ecEsc(g.label + (g.cond ? ' — only if: ' + g.cond : ''))}">
+        ${g.img ? `<img loading="lazy" src="${_ecEsc(g.img)}" alt="${_ecEsc(g.label)}" class="pq-gimg"${tap}>`
           : '<span class="pq-noimg">No Example Photo</span>'}
         <span class="pq-n">${i + 1}</span>
         ${miss ? '<span class="pq-tag pq-tag-miss">Missing</span>' : g.cond ? '<span class="pq-tag">If Needed</span>' : ''}
@@ -70747,85 +71482,54 @@ function _lrGuideStrip(guide, mark, showMissing) {
       </span>`;
     }).join('')}</div>`;
 }
-
-// The listing's photos in Send Back mode: a tap selects one; a photo with
-// problems marked wears a red count.
-function _spTagStrip(it, f) {
-    return `<div class="lr-strip lr-strip-tap">${(it.photos || []).map((p, k) => {
-        const n = k + 1, m = f.photos.get(n), marks = m ? m.tags.size + (m.note ? 1 : 0) : 0;
-        return `<button type="button" class="lr-ph lr-ph-big lr-ph-tap${f.sel === n ? ' lr-ph-sel' : ''}${marks ? ' lr-ph-marked' : ''}"
-            onclick="spPickPhoto(${it.id}, ${n})" aria-label="Photo ${n}${marks ? ' — marked' : ''}">
-          <img loading="lazy" src="${_ecEsc(p.thumb)}" alt=""><span class="lr-n">${n}</span>
-          ${marks ? `<span class="lr-ph-badge">${m.tags.size || '✎'}</span>` : ''}</button>`;
+// THE GUIDE IN A FULL REVIEW, built like the listing's own photo row (Ethan,
+// 2026-11-30: "make the photo a button like the current pictures and not have
+// the cursor be the magnifying glass … the guide photo row and the current
+// photo row have the pictures as the same size"). Same .lr-ph button, same
+// size, same ⤢ corner zoom; a tap marks the shot missing (red edge + tag) and a
+// second tap unmarks it. The shot's name sits under it.
+function _lrGuideMarkStrip(guide, mark) {
+    const all = _ecEsc(JSON.stringify(guide.filter(x => x.img).map(x => x.img)));
+    return `<div class="lr-strip lr-strip-tap lr-guide-row">${guide.map((g, i) => {
+        const miss = mark.missing.has(g.label);
+        return `<span class="lr-ph-cell lr-gcell"><button type="button" class="lr-ph lr-ph-tap${miss ? ' lr-ph-marked' : ''}${g.cond ? ' lr-gph-cond' : ''}"
+            onclick="${mark.fn}(${!miss},${_ecEsc(JSON.stringify(g.label))})" aria-pressed="${miss}"
+            title="${_ecEsc(g.label + (g.cond ? ' — only if: ' + g.cond : '') + (miss ? ' — tap to unmark' : ' — tap if this shot is missing'))}">
+            ${g.img ? `<img loading="lazy" src="${_ecEsc(g.img)}" alt="${_ecEsc(g.label)}">` : '<span class="lr-gph-none">No Example Photo</span>'}
+            <span class="lr-n">${i + 1}</span>
+            ${miss ? '<span class="lr-gtag lr-gtag-miss">Missing</span>' : g.cond ? '<span class="lr-gtag">If Needed</span>' : ''}</button>
+          ${g.img ? `<button type="button" class="lr-ph-zoom" title="Zoom in" aria-label="Zoom in on ${_ecEsc(g.label)}"
+            onclick="openAuditPhotoLightbox(${_ecEsc(JSON.stringify(g.img))}, ${all})">⤢</button>` : ''}
+          <span class="lr-glab">${_ecEsc(g.label)}</span></span>`;
     }).join('')}</div>`;
 }
 
-function _spScreenHtml() {
-    if (!_spData) { _spEnsure(); return '<div class="status-message">Loading…</div>'; }
-    const all = _spQueue();
-    const left = all.filter(i => i.result === 'pending');
-    const it = left.find(i => !_spSkipped.has(i.id)) || left[0] || null;
-    if (!it) return _lrDoneBack();
-    const head = `<div class="lr-screen-h">${_LR_BACK}
-        <h2>Spot Check</h2>${_spWhere(all, it)}<span class="lr-dim">${all.length - left.length} Of ${all.length} Done</span></div>`;
-    const f = _spForm.get(it.id);
-    const open = !!(f && f.open);
-    const tick = (on, call, lab) => `<button type="button" class="lr-tick${on ? ' lr-tick-on' : ''}" onclick="${call}">${_ecEsc(lab)}${on ? ' ✕' : ''}</button>`;
-    let form = '';
-    if (open) {
-        const sel = f.sel ? f.photos.get(f.sel) || { tags: new Set(), note: '' } : null;
-        const selPhoto = f.sel ? (it.photos || [])[f.sel - 1] : null;
-        const marked = [...f.photos.entries()].filter(([, m]) => m.tags.size || m.note).sort((a, b) => a[0] - b[0]);
-        form = `<div class="lr-form">
-        ${sel ? `<div class="lr-photo-ed">
-            <div class="lr-photo-ed-h"><b>Photo ${f.sel}</b><span class="lr-dim">What’s Wrong With This Photo?</span></div>
-            ${selPhoto ? _lrStepStage(`<button type="button" class="lr-photo-zoom" title="Zoom in"
-                onclick="openAuditPhotoLightbox(${_ecEsc(JSON.stringify(selPhoto.url || selPhoto.thumb))}, ${_ecEsc(JSON.stringify((it.photos || []).map(p => p.url || p.thumb)))})">
-                <img src="${_ecEsc(selPhoto.url || selPhoto.thumb)}" alt="Photo ${f.sel}"><span class="lr-zoom-tag">⤢ Zoom</span></button>`, f.sel, (it.photos || []).length, `spPickPhoto.bind(null, ${it.id})`) : ''}
-            <div class="lr-ticks">${_SP_EYE.map(x => tick(sel.tags.has(x), `spPhotoTag(${it.id},${f.sel},${_ecEsc(JSON.stringify(x))})`, x)).join('')}</div>
-            <textarea class="lr-note" rows="2" placeholder="Note for photo ${f.sel}, e.g. shoot it straight on, not from above"
-              oninput="spPhotoNote(${it.id}, ${f.sel}, this.value)">${_ecEsc(sel.note || '')}</textarea>
-            <div class="lr-acts"><button type="button" class="lr-btn lr-btn-ghost lr-btn-sm" onclick="spPickPhoto(${it.id}, null)">Done With Photo ${f.sel}</button>
-              ${sel.tags.size || sel.note ? `<button type="button" class="lr-btn lr-btn-ghost lr-btn-sm" onclick="spClearPhoto(${it.id}, ${f.sel})">Clear Photo ${f.sel}</button>` : ''}</div>
-          </div>` : `<div class="lr-tap-hint">Tap a photo to mark what’s wrong with it. Tap a guide picture that’s missing.</div>`}
-        ${marked.length || f.missing.size ? `<div class="lr-tgroup"><span class="lr-tlab">Marked So Far</span><div class="lr-marked">
-            ${marked.map(([n, m]) => `<button type="button" class="lr-mk${f.sel === n ? ' lr-mk-on' : ''}" onclick="spPickPhoto(${it.id}, ${n})">
-                <b>Photo ${n}</b><span>${_ecEsc([...m.tags].join(', ') || 'Note')}${m.note ? ' — “' + _ecEsc(m.note.length > 60 ? m.note.slice(0, 60) + '…' : m.note) + '”' : ''}</span></button>`).join('')}
-            ${[...f.missing].map(sh => `<button type="button" class="lr-mk lr-mk-miss" onclick="spTick(${it.id},'missing',false,${_ecEsc(JSON.stringify(sh))})"
-                title="Tap to unmark"><b>Missing</b><span>${_ecEsc(sh)} ✕</span></button>`).join('')}
-          </div></div>` : ''}
-        <div class="lr-tgroup"><span class="lr-tlab">The Whole Listing</span><div class="lr-ticks">
-          ${tick(f.order, `spTick(${it.id},'order',${!f.order})`, 'Wrong Order')}
-        </div></div>
-        <label class="lr-tlab" for="spNote${it.id}">Note For The Store</label>
-        <textarea id="spNote${it.id}" class="lr-note" rows="2" placeholder="For the whole listing — e.g. switch the picture table when it starts to get dirty"
-          oninput="spNote(${it.id}, this.value)">${_ecEsc(f.note)}</textarea>
-        <button type="button" class="lr-btn lr-btn-main lr-btn-full" ${_fqBusy.has('sp' + it.id) ? 'disabled' : ''} onclick="spGrade(${it.id})">Send Back To ${_ecEsc(it.store)}</button>
-      </div>`;
-    }
-    const shop = (_spData.shops || {})[it.store] || '';
-    return head + `<div class="lr-one">
-      <section class="lr-one-main">
-        <span class="lr-k lr-k-go">Passed The Photo Check · #${it.rank} By Price At ${_ecEsc(it.store)}</span>
-        <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(it.title || '')}</h3>
-          <span class="lr-meta">${_ecEsc(it.sku || '—')}${it.lister ? ` · ${_ecEsc(it.lister)}` : ''}${it.sheet ? ` · ${_ecEsc(it.sheet)} guide` : ''}</span>
-</div>
-          <div class="lr-head-r"><span class="lr-price">${_fqMoney(it.price)}</span>${_lrLinks(shop, it.productId, it.handle, it.store)}</div></div>
-        ${it.gone ? '<div class="lr-off">No longer on Shopify — sold or deleted. Agree to move on.</div>' : ''}
-        <span class="lr-k">Photos${open ? ' — Tap One To Mark It' : ''}</span>${open ? _spTagStrip(it, f) : _lrPhotos(it.photos, [], true)}
-        ${(it.guide || []).length ? `<span class="lr-k">Guide Order${open ? ' — Tap A Missing Shot' : ''}</span>${_lrGuideStrip(it.guide, open ? { id: it.id, missing: f.missing } : null)}`
-          : it.shots.length ? `<span class="lr-k">Guide Order</span><div class="lr-guide">${it.shots.map((s, i) => `<span>${i + 1} ${_ecEsc(s)}</span>`).join('<span>·</span>')}</div>` : ''}
-      </section>
-      <aside class="lr-one-side">
-        <b class="lr-ask">Did The Checks Get This Right?</b>
-        <div class="lr-pair">
-          <button type="button" class="lr-btn lr-btn-go" ${_fqBusy.has('sp' + it.id) ? 'disabled' : ''} onclick="spAgree(${it.id})">Agree</button>
-          <button type="button" class="lr-btn lr-btn-no${open ? ' lr-btn-no-on' : ''}" onclick="spOpen(${it.id})">Send Back</button>
-        </div>
-        ${form}
-        <button type="button" class="lr-link lr-skip" onclick="spSkip(${it.id})">Skip For Now ›</button>
-      </aside>
-    </div>`;
+// A TITLE THE STORE REWROTE BY HAND, PASSED BY THE TITLE CHECK (listing-titles,
+// 2026-12-01). Ethan: "show me enough detail to understand what we wanted
+// changed and what got changed and passed after recheck". Three boxes in that
+// order — what we flagged (the old title, the check's own reasons, what we
+// suggested), what it was changed to (old vs new, the edit marked), and the
+// recheck that passed it — then the photos, so a title can be read against them.
+function _cfTitleHtml(it, shop) {
+    const rg = it.regrade || {};
+    const head = rg.severity === 3 ? 'The Title Was Wrong' : rg.severity === 2 ? 'The Title Was Hard To Find' : 'The Title Could Have Been Better';
+    const when = t => { const d = t ? new Date(t) : null; return d && !isNaN(d) ? d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+    const sameAsSuggested = rg.suggested && rg.suggested === rg.now;
+    return `<span class="lr-k lr-k-go">Passed The Title Recheck · ${_ecEsc(it.store)}</span>
+      <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(rg.now || it.title || '')}</h3>
+        <span class="lr-meta">${_ecEsc(it.sku || '—')}${it.fixedBy ? ` · Fixed by ${_ecEsc(it.fixedBy)}` : ' · Changed in Shopify'}${it.lister ? ` · Listed by ${_ecEsc(it.lister)}` : ''}</span></div>
+        <div class="lr-head-r"><span class="lr-price">${_fqMoney(it.price)}</span>${_lrLinks(shop, it.productId, it.handle, it.store)}</div></div>
+      <div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-bad">1 · What We Wanted Changed</span><b>${head}</b></div>
+        <div class="lt-now"><span class="lt-lab">Title Then</span><span class="lt-cur">${_ecEsc(rg.was || '')}</span></div>
+        <ul class="lt-why lr-why">${_ltWhy(rg.findings || [])}</ul>
+        <div class="lt-new"><span class="lt-lab">We Suggested</span>${rg.suggested
+            ? `<span class="lt-sug">${_ltDiff(rg.was || '', rg.suggested)}</span>` : '<span class="lt-nosug">No ready title — the store was asked to fix it by hand.</span>'}</div></div>
+      <div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-ti">2 · What It Was Changed To</span>${sameAsSuggested ? '<b>Exactly what we suggested</b>' : ''}</div>
+        <div class="lt-now"><span class="lt-lab">Before</span><span class="lt-cur">${_ltGone(rg.was || '', rg.now || '')}</span></div>
+        <div class="lt-new"><span class="lt-lab">After</span><span class="lt-sug">${_ltDiff(rg.was || '', rg.now || '')}</span></div></div>
+      <div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-de">3 · Rechecked</span><b>Passed</b></div>
+        <p class="lr-say">The title check ran on the new title ${_ecEsc(when(rg.passedAt || it.regradedAt))}${rg.how === 'recheck' ? ' when the store pressed Recheck It' : ' on its regular pass'} and found nothing left to change. It only looks for certain mistakes — read the new title against the photos before you confirm.</p></div>
+      <span class="lr-k">Photos Now</span>${_lrPhotos(it.photos, [], false)}`;
 }
 
 function _cfScreenHtml() {
@@ -70838,21 +71542,28 @@ function _cfScreenHtml() {
     const said = _fqTicksSaid(it.ticks);
     const shop = (_cfData.shops || {})[it.store] || '';
     const busy = _fqBusy.has('cf' + it.productId) ? 'disabled' : '';
+    const rg = it.regrade || {};
     return head + `<div class="lr-one">
       <section class="lr-one-main">
-        ${it.manualOnly
+        ${rg.kind === 'title' ? _cfTitleHtml(it, shop) : `${it.manualOnly
             // A by-eye send-back (and every full listing review) skips the paid recheck,
             // so nothing "passed" — it is simply waiting on Ethan (2026-11-24).
             ? `<span class="lr-k">Fixed By The Store — Ready For Your Check · ${_ecEsc(it.store)}</span>`
             : `<span class="lr-k lr-k-go">Passed The Photo Recheck · ${_ecEsc(it.store)}</span>`}
         <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(it.title || '')}</h3>
-          <span class="lr-meta">${_ecEsc(it.sku || '—')}${it.fixedBy ? ` · Fixed by ${_ecEsc(it.fixedBy)}` : ''}</span>
+          <span class="lr-meta">${_ecEsc(it.sku || '—')}${it.fixedBy ? ` · Fixed by ${_ecEsc(it.fixedBy)}` : ''}${it.sheet ? ` · ${_ecEsc(it.sheet)} guide` : ''}</span>
 </div>
           <div class="lr-head-r"><span class="lr-price">${_fqMoney(it.price)}</span>${_lrLinks(shop, it.productId, it.handle, it.store)}</div></div>
         ${it.manualOnly ? '<div class="lr-off">Check By Eye — only things the checks don’t look at were sent back, so this skipped the photo recheck.</div>' : ''}
         ${said.length || it.returnedNote ? `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-bad">Was Wrong</span></div>
           ${_lrNoteList((it.returnedNote ? [_lrNote('Overall', _ecEsc(it.returnedNote))] : []).concat(said))}</div>` : ''}
         <span class="lr-k">Photos Now</span>${_lrPhotos(it.photos, [], true)}
+        ${(it.guide || []).length
+            // The guide under the photos to compare against (Ethan, 2026-11-30).
+            // No "Missing" tags here: the shot was sent back as missing, but the
+            // store says it is fixed now — the Was Wrong box names it.
+            ? `<span class="lr-k">What The Guide Shows</span>${_lrGuideStrip(it.guide, null)}`
+            : '<span class="lr-k">What The Guide Shows</span><div class="lr-dim">No picture guide matched this listing.</div>'}`}
       </section>
       <aside class="lr-one-side">
         <b class="lr-ask">Is It Fixed?</b>
@@ -70898,7 +71609,12 @@ function _flHtml(o = {}) {
         <span class="fl-thru${wk === current ? '' : ' fl-thru-off'}">Through Yesterday</span>
       </div>`;
     // Embedded beside a store's list: that store only, even for the DM.
-    const rows = (_flData.rows || []).filter(r => r.week === wk && r.lister !== 'Unknown' && (!o.store || r.store === o.store));
+    // ⚠️ UNKNOWN STAYS IN (Ethan, 2026-12-02: "the no lister tags can be flagged as
+    // unknown. Still good data for the manager"). A listing with no lister tag is
+    // the store's flag all the same — it counts in the store total and sits last
+    // as its own row, so leaving the tag off is never a way out of the numbers.
+    const rows = (_flData.rows || []).filter(r => r.week === wk && (!o.store || r.store === o.store))
+        .sort((a, b) => (a.lister === 'Unknown') - (b.lister === 'Unknown'));
     const tone = r => r == null ? '' : r >= 50 ? 'fl-bad' : r >= 25 ? 'fl-warn' : 'fl-good';
     const cards = _LR_STORES.filter(st => rows.some(r => r.store === st)).map(st => {
         const mine = rows.filter(r => r.store === st);
@@ -70914,7 +71630,7 @@ function _flHtml(o = {}) {
             <tbody>${mine.map(r => {
                 const f = r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks;
                 return `<tr${r.lister === 'Unknown' ? ' class="fl-unknown"' : ''}>
-                  <td>${_ecEsc(r.lister)}</td><td>${r.listed}</td><td>${f}</td><td class="fl-dim">${r.dismissed}</td>
+                  <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td><td>${f}</td><td class="fl-dim">${r.dismissed}</td>
                   <td><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
                     <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span></td></tr>`;
             }).join('')}</tbody></table>
@@ -70925,9 +71641,100 @@ function _flHtml(o = {}) {
             : `<div class="lh-clear">No listings tracked for this week${wk < '2026-11-16' ? ' — lister tracking started Nov 18, 2026' : ''}.</div>`);
 }
 
+// ---- the DM: the Spot Check, mixed (0221) ---------------------------------------------
+// ⚠️ BACK, AND MIXED (Ethan, 2026-12-01: "turn spot check back on for DM and have
+// to be a spot check of maybe 10 total passed listings every day but mix and
+// match the passes (title passes, details passes, photos, etc.)"). Retired the
+// day before as ten photo passes per store; now ten a day IN ALL, each one a
+// listing that ONE check passed, saying which check and what it said. Agree, or
+// Should Have Flagged with a note — the listing goes back to its store with the
+// note, counts against the lister and as a miss for that check, and the note
+// waits in Spot Check Notes for Claude. Both answers save in the background.
+let _spData = null, _spListErr = null, _spListBusy = false;
+const _SP_KIND = { photos: ['Photos', 'lr-c-ph', 'The Photo Check'], title: ['Title', 'lr-c-ti', 'The Title Check'],
+    details: ['Details', 'lr-c-de', 'The Details Check'], category: ['Category', 'lr-c-ca', 'The Category Check'] };
+async function _spListLoad() {
+    if (_spListBusy) return;
+    _spListBusy = true;
+    try { _spData = await _lrFetch('?view=spot'); _spListErr = null; }
+    catch (e) { _spData = null; _spListErr = e.message || String(e); }
+    _spListBusy = false;
+    ecRender();
+}
+// THE SAME CARD AS CONFIRM FIXES (Ethan, 2026-12-01: "Gray out spot check when I
+// have none to do. Make it the same style as the fixes to confirm so they both
+// look and act the same"): the count is what is LEFT, grayed and disabled at 0.
+function _tdSpotJob(t) {
+    const left = t.spotLeft || 0, total = t.spotTotal || 0;
+    const kinds = Object.entries(t.spotKinds || {}).map(([k, n]) => `${n} ${(_SP_KIND[k] || [k])[0]}`).join(' · ');
+    return `<div class="lr-job${left ? '' : ' lr-job-off'}"><div class="lr-job-t"><span class="lr-k">Spot Check</span>
+        <b>${left} Listing${left === 1 ? '' : 's'} To Spot Check</b>
+        <span>${left ? `Passes from every check, mixed — ${_ecEsc(kinds)}. Agree, or say what the check missed.`
+          : total ? `All ${total} done for today. The next ten arrive at 6am.` : 'Ten passes, mixed across the checks and the stores, arrive at 6am.'}</span></div>
+      <button type="button" class="lr-btn lr-btn-ghost lr-btn-lg" ${left ? '' : 'disabled'} onclick="lrSetMode('spot')">Review</button></div>`;
+}
+function _spCardHtml(it) {
+    const k = _SP_KIND[it.kind] || _SP_KIND.photos;
+    const done = it.result && it.result !== 'pending';
+    const shop = (_spData && _spData.shops && _spData.shops[it.store]) || '';
+    return `<section class="lr-sp${done ? ' lr-sp-done' : ''}">
+      <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(it.title || 'Untitled Listing')}</h3>
+          <span class="lr-meta"><span class="lr-chip ${k[1]}">${k[0]}</span> ${_ecEsc(it.store)} · ${_ecEsc(it.sku || '—')}${it.lister ? ` · ${_ecEsc(it.lister)}` : ''}</span></div>
+        <div class="lr-head-r"><span class="lr-price">${_fqMoney(it.price)}</span>${_lrLinks(shop, it.productId, it.handle, it.store)}</div></div>
+      ${it.gone ? '<div class="lr-off">No longer in Shopify — it may have sold.</div>' : _lrPhotos(it.photos, [])}
+      ${it.kind === 'photos' && (it.guide || []).length ? `<span class="lr-k">The Guide${it.sheet ? ` — ${_ecEsc(it.sheet)}` : ''}</span>${_lrGuideStrip(it.guide, null, null)}` : ''}
+      <div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip ${k[1]}">${k[2]}</span><b>Passed It</b></div>
+        <p class="lr-say">${_ecEsc(it.said || 'Nothing to change.')}</p></div>
+      ${done ? `<div class="lr-sp-said ${it.result === 'graded' ? 'lr-sp-miss' : 'lr-sp-ok'}"><b>${it.result === 'graded' ? 'You Said It Should Have Flagged' : 'You Agreed It Passes'}</b>${it.note ? `<span>“${_ecEsc(it.note)}”</span>` : ''}</div>`
+        : `<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" onclick="spAgree(${Number(it.id)})">Agree — It Passes</button>
+            <button type="button" class="lr-btn lr-btn-ghost" onclick="spMiss(${Number(it.id)})">Should Have Flagged…</button></div>`}
+    </section>`;
+}
+function _spScreenHtml() {
+    const head = `<div class="lr-screen-h">${_LR_BACK}<h2>Spot Check</h2></div>`;
+    if (_spListErr) return head + `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load The Spot Check</span><span class="lh-why">${_ecEsc(_spListErr)}</span></div>`;
+    if (!_spData) { _spListLoad(); return head + '<div class="status-message">Loading…</div>'; }
+    const items = (_spData.items || []).slice().sort((a, b) => (a.result === 'pending' ? 0 : 1) - (b.result === 'pending' ? 0 : 1) || a.rank - b.rank);
+    if (!items.length) return head + '<div class="lh-clear">Nothing picked yet — ten passes, mixed across the checks and the stores, arrive at 6am.</div>';
+    const left = items.filter(i => i.result === 'pending').length;
+    const day = _spData.day ? new Date(_spData.day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+    return head + `<p class="lr-sp-intro">${_ecEsc(day)} · ${left ? `${left} of ${items.length} left` : `All ${items.length} done`}. Each listing here PASSED one check. Agree, or say what it missed — that goes back to the store and to Claude.</p>
+      <div class="lr-sp-list">${items.map(_spCardHtml).join('')}</div>`;
+}
+// Both answers land on screen at once and save behind it; a failure says so
+// and puts the row back.
+async function _spAnswer(id, payload, local) {
+    const it = (_spData?.items || []).find(i => Number(i.id) === Number(id));
+    if (!it) return;
+    const was = { result: it.result, note: it.note };
+    Object.assign(it, local); ecRender();
+    const res = await _lrPost(payload);
+    if (!res.ok) {
+        Object.assign(it, was); ecRender();
+        await _ltTell('Not Saved', `${it.title || 'This listing'}: ${(res.body && (res.body.detail || res.body.error)) || 'The request failed.'}`, null, 'Spot Check');
+    }
+    _tdData = null;   // Today's counts redraw from the server next time
+}
+async function spAgree(id) { await _spAnswer(id, { action: 'spot-agree', id }, { result: 'agree', note: null }); }
+async function spMiss(id) {
+    const it = (_spData?.items || []).find(i => Number(i.id) === Number(id));
+    if (!it) return;
+    const k = _SP_KIND[it.kind] || _SP_KIND.photos;
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Spot Check', title: 'What Should It Have Flagged?',
+        body: `<p class="lt-ask-say">${_ecEsc(it.title || '')}</p><p class="lt-ask-say">${_ecEsc(k[2])} passed it: ${_ecEsc(it.said || '')}</p>
+               <p class="lt-ask-say">It goes back to <b>${_ecEsc(it.store)}</b> with your note, counts against whoever listed it, and waits in Spot Check Notes for Claude.</p>`,
+        note: { label: 'What Is Wrong?', required: true, placeholder: it.kind === 'title' ? 'e.g. it says 128GB, the photo shows 64GB' : it.kind === 'category' ? 'e.g. a dashcam belongs in Car Electronics' : it.kind === 'details' ? 'e.g. Color says Black, it is Silver' : 'e.g. no photo of the ports',
+                hint: 'Required — the store reads it, and so does Claude.' },
+        go: 'Send It Back', cancel: 'Cancel' });
+    if (!said || !said.note) return;
+    await _spAnswer(id, { action: 'spot-miss', id, note: said.note }, { result: 'graded', note: said.note });
+}
+Object.assign(window, { spAgree, spMiss });
+
 // The DM's page: Today, or whichever job Today opened.
 function _dmHtml() {
-    if (_lrMode === 'spot') return _spScreenHtml();
+    if (_lrMode === 'spot') return _lrMaySpot() ? _spScreenHtml() : _tdHtml();
+
     if (_lrMode === 'confirm') return _cfScreenHtml();
     if (_lrMode === 'listers') return _flHtml();
     if (_lrMode === 'full') return _lrMayFull() ? _frHtml() : _tdHtml();
@@ -70935,7 +71742,7 @@ function _dmHtml() {
     return _tdHtml();
 }
 
-function lrSetMode(m) { _lrMode = m; if (m === 'today') _spLoad().then(ecRender); ecRender(); _ecSyncChrome(); window.scrollTo({ top: 0 }); }
+function lrSetMode(m) { _lrMode = m; if (m === 'today') _spLoad().then(ecRender); if (m === 'spot') { _spData = null; _spListErr = null; } ecRender(); _ecSyncChrome(); window.scrollTo({ top: 0 }); }
 async function lrOpenStore(st) {
     _ecStore = st; _fqSel = null; _fqFilter = 'all'; _fqWaitView = false; _lrMode = 'store';
     _fqData = null; ecRender();
@@ -70943,52 +71750,7 @@ async function lrOpenStore(st) {
     // header line agree with the list.
     if (typeof ecLoad === 'function') await ecLoad(); else await _fqReload();
 }
-function spOpen(id) { const f = _spFormOf(id); f.open = !f.open; ecRender(); }
-function spSkip(id) { _spSkipped.add(id); ecRender(); }
 function cfSkip(k) { _cfSkipped.add(k); ecRender(); }
-function spTick(id, what, on, val) {
-    const f = _spFormOf(id);
-    if (what === 'missing' || what === 'fields' || what === 'eye') { on ? f[what].add(val) : f[what].delete(val); }
-    else f[what] = !!on;
-    ecRender();
-}
-function spNote(id, v) { _spFormOf(id).note = v; }
-function spPickPhoto(id, n) { _spFormOf(id).sel = n; ecRender(); }
-function _spPhoto(id, n) {
-    const f = _spFormOf(id);
-    if (!f.photos.has(n)) f.photos.set(n, { tags: new Set(), note: '' });
-    return f.photos.get(n);
-}
-function spPhotoTag(id, n, tag) { const m = _spPhoto(id, n); m.tags.has(tag) ? m.tags.delete(tag) : m.tags.add(tag); ecRender(); }
-// No redraw on typing — the textarea keeps its focus and the badge catches up on the next tap.
-function spPhotoNote(id, n, v) { _spPhoto(id, n).note = v; }
-function spClearPhoto(id, n) { _spFormOf(id).photos.delete(n); ecRender(); }
-async function spAgree(id) {
-    _fqBusy.add('sp' + id); ecRender();
-    const res = await _lrPost({ action: 'spot-agree', id });
-    _fqBusy.delete('sp' + id);
-    if (!res.ok) await _ltTell('Not Saved', res.body?.detail || res.body?.error || 'The request failed.');
-    await _spReload();
-}
-async function spGrade(id) {
-    const f = _spFormOf(id);
-    const it = _spQueue().find(x => x.id === id);
-    const photos = [...f.photos.entries()].map(([n, m]) => ({ n, tags: [...m.tags], note: String(m.note || '').trim(),
-        thumb: it && it.photos[n - 1] ? it.photos[n - 1].thumb : null })).filter(p => p.tags.length || p.note);
-    const ticks = { missing: [...f.missing], order: f.order, photos };
-    if (!ticks.missing.length && !ticks.order && !photos.length) {
-        await _ltTell('Mark What Is Wrong', 'Tap a photo and mark what’s wrong with it, tap a missing guide shot, or choose Wrong Order.'); return;
-    }
-    if (!String(f.note || '').trim() && !photos.some(p => p.note)) {
-        await _ltTell('Add A Note', 'Add a note on a photo or for the whole listing — the store reads it, and it is what goes to Claude.'); return;
-    }
-    _fqBusy.add('sp' + id); ecRender();
-    const res = await _lrPost({ action: 'spot-grade', id, ticks, note: f.note.trim() });
-    _fqBusy.delete('sp' + id);
-    if (!res.ok) { await _ltTell('Not Sent Back', res.body?.detail || res.body?.error || 'The request failed.'); ecRender(); return; }
-    _spForm.delete(id);
-    await _spReload();
-}
 async function cfConfirm(store, pid) {
     _fqBusy.add('cf' + pid); ecRender();
     const res = await _lrPost({ action: 'confirm', store, productId: pid });
@@ -71200,12 +71962,22 @@ function _lrListingHtml(d, rv) {
     const none = '<div class="lr-lv-none">No Photos</div>';
     let strip;
     if (!photos.length) strip = none;
-    else if (rv) strip = `<div class="lr-strip lr-strip-tap">${photos.map((p, k) => {
-            const n = k + 1, m = rv.form.photos.get(n), marks = m ? m.tags.size + (m.note ? 1 : 0) : 0;
-            return `<button type="button" class="lr-ph lr-ph-tap${rv.form.selPhoto === n ? ' lr-ph-sel' : ''}${marks ? ' lr-ph-marked' : ''}"
-                onclick="frPickPhoto(${n})" aria-label="Photo ${n}"><img loading="lazy" src="${_ecEsc(p.thumb)}" alt=""><span class="lr-n">${n}</span>
-                ${marks ? `<span class="lr-ph-badge">${m.tags.size || '✎'}</span>` : ''}</button>`;
-          }).join('')}</div>`;
+    // ⚠️ FLAG AND ZOOM ARE TWO BUTTONS (Ethan, 2026-11-30: "because of clicking on
+    // the photo to flag it, I can't zoom into the photos anymore"). A tap on the
+    // photo opens it to flag and a second tap closes it; the ⤢ in its corner
+    // zooms, through the whole strip, without flagging. The photo being flagged
+    // wears a red outline ("this should probably be a red border since it is a
+    // flag"); one with marks keeps its red edge after it is closed — no count
+    // badge ("No need for the red number on the photo"); Flagged So Far lists them.
+    else if (rv) { const all = _ecEsc(JSON.stringify(photos.map(p => p.url || p.thumb)));
+        strip = `<div class="lr-strip lr-strip-tap">${photos.map((p, k) => {
+            const n = k + 1, m = rv.form.photos.get(n), marks = m ? m.tags.size + (m.note ? 1 : 0) : 0, on = rv.form.selPhoto === n;
+            return `<span class="lr-ph-cell"><button type="button" class="lr-ph lr-ph-tap${on ? ' lr-ph-flag' : ''}${marks ? ' lr-ph-marked' : ''}"
+                onclick="frTapPhoto(${n})" aria-pressed="${on}" aria-label="${on ? `Close photo ${n}` : `Flag photo ${n}`}" title="${on ? 'Tap again to close' : 'Tap to flag this photo'}">
+                <img loading="lazy" src="${_ecEsc(p.thumb)}" alt=""><span class="lr-n">${n}</span></button>
+              <button type="button" class="lr-ph-zoom" title="Zoom in" aria-label="Zoom in on photo ${n}"
+                onclick="openAuditPhotoLightbox(${_ecEsc(JSON.stringify(p.url || p.thumb))}, ${all})">⤢</button></span>`;
+          }).join('')}</div>`; }
     else {
         // The main photo steps with its own arrows (Ethan, 2026-11-23: "click
         // through the photos and it just switches on that main section"); a
@@ -71235,7 +72007,9 @@ function _lrListingHtml(d, rv) {
     </div>`;
     return `<div class="lr-lv">
       <div class="lr-part lr-part-photos"><span class="lr-part-h">Photos${rv && photos.length ? ' — Tap One To Flag It' : ''}</span>
-        ${rv && d.already && d.already.photos ? `<div class="lr-already">${_ecEsc(d.already.photos)}</div>` : ''}${strip}</div>
+        ${rv && d.already && d.already.photos ? `<div class="lr-already">${_ecEsc(d.already.photos)}</div>` : ''}${strip}
+        ${rv && (d.guide || []).length ? `<span class="lr-part-h lr-guide-h">The Guide — Tap A Shot That’s Missing</span>${_lrGuideStrip(d.guide, { missing: rv.form.missing, fn: 'frMissing' })}`
+          : rv ? '<div class="lr-dim lr-guide-h">No picture guide matched this listing.</div>' : ''}</div>
       <div class="lr-parts-2">${_lrPart('Title', d.title ? _ecEsc(d.title) : '', rv, d.already && d.already.title)}${_lrPart('Price', d.price ? _ecEsc(_fqMoney(d.price)) : '', rv)}</div>
       ${saysIncluded ? '' : `<div class="lr-parts-2">${P('What’s Included', d.included)}${P('Not Included', d.notIncluded)}</div>`}
       ${_lrPart('Listing Description', desc ? `<div class="lr-desc-body">${desc}</div>` : '', rv)}
@@ -71278,7 +72052,7 @@ function _lvEl() {
     document.body.appendChild(el);
     return el;
 }
-async function openListingView(store, pid) {
+async function openListingView(store, pid, focusField) {
     _lvEl();
     closeAllModals();
     toggleModal('listingViewModal');
@@ -71293,14 +72067,30 @@ async function openListingView(store, pid) {
     set('listingViewTitle', d.title || 'Untitled Listing');
     set('listingViewSub', [d.sku, d.lister, d.createdAt ? 'Listed ' + _fqDay(d.createdAt) : '', _fqMoney(d.price)].filter(Boolean).join(' · '));
     if (body) body.innerHTML = _lrListingHtml(d, null);
+    if (focusField && body) _lvFocusRow(body, focusField);
+}
+// Light up one spec-table row (its first cell names the field) and scroll to it.
+function _lvFocusRow(body, field) {
+    const want = String(field).trim().toLowerCase();
+    const row = [...body.querySelectorAll('tr')].find(tr => {
+        const c = tr.querySelector('td, th');
+        return c && c.textContent.trim().replace(/[?:\s]+$/, '').toLowerCase() === want;
+    });
+    if (!row) return;
+    row.classList.add('lr-lv-hit');
+    setTimeout(() => row.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
 }
 window.openListingView = openListingView;
 
 // --- Full Listing Review (the DM) ---------------------------------------------------
 let _frStore = null, _frQ = '', _frList = null, _frListErr = null, _frSel = null, _frListing = null, _frListingErr = null;
 let _frBusy = false, _frSearchTimer = null;
-const _frForm = { parts: new Map(), photos: new Map(), selPart: null, selPhoto: null, note: '' };
-function _frReset() { _frForm.parts = new Map(); _frForm.photos = new Map(); _frForm.selPart = null; _frForm.selPhoto = null; _frForm.note = ''; }
+// `missing` (guide shots, by label) and `order` came over from the Spot Check
+// (2026-11-30): the two things the photo check looks for. On a listing the
+// check passed, either one is a checker miss.
+const _frForm = { parts: new Map(), photos: new Map(), selPart: null, selPhoto: null, note: '', missing: new Set(), order: false };
+function _frReset() { _frForm.parts = new Map(); _frForm.photos = new Map(); _frForm.selPart = null; _frForm.selPhoto = null; _frForm.note = '';
+    _frForm.missing = new Set(); _frForm.order = false; }
 const _lrMayFull = () => typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('ec-view-full-review');
 
 // ============================================================================
@@ -71465,12 +72255,12 @@ function _mfHtml() {
             ${_lrPhotos(c.photos, _fqMissingList(pl))}
             ${(pl.guide || []).length ? `<span class="lr-k">The Guide — Shoot It Like This</span>${_lrGuideStrip(pl.guide, null,
                 new Set(_fqMissingList(pl).map(x => x.toLowerCase())))}` : ''}
-            <div class="lr-fixes">${_fqFixHtml(c, pl, _mfData.store, true)}</div>
+            <div class="lr-fixes">${_fqFixHtml(c, pl, _mfData.store, 'mine')}</div>
             <div class="lr-done">
-              <button type="button" class="lr-btn lr-btn-main" ${busy} onclick="mfMarkFixed('${_ecEsc(c.productId)}')">I Fixed It — Recheck It</button>
+              ${_fqOneClickPhotos(pl) ? '' : `<button type="button" class="lr-btn lr-btn-main" ${busy} onclick="mfMarkFixed('${_ecEsc(c.productId)}')">I Fixed It — Recheck It</button>`}
               <button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${busy} onclick="mfMarkSold('${_ecEsc(c.productId)}')">It Sold</button>
               <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="mfNotWrong('${_ecEsc(c.productId)}')">Not Wrong…</button>
-              <span class="lr-hint">Fix the photos in Shopify first. I Fixed It moves it to Being Rechecked — the photos are checked again within about 15 minutes of your last change.</span></div>
+              <span class="lr-hint">${_fqOneClickPhotos(pl) ? 'Fix The Order For Me does it for you — nothing to change in Shopify.' : 'Fix the photos in Shopify first. I Fixed It moves it to Being Rechecked — the photos are checked again within about 15 minutes of your last change.'}</span></div>
           </div>`
         : `<div class="lr-detail-in">
             ${window._speeksTestSession ? _LR_TEST_NOTE : ''}
@@ -71684,6 +72474,37 @@ async function mfMarkFixed(pid) {
     if (c && c.sample) return _mfSampleAct(pid, 'fixed');
     await _mfRun(pid, { action: 'mark-fixed' });
 }
+// FIX THE ORDER FOR ME, FROM MY LISTING CORRECTIONS (Ethan, 2026-12-02): the
+// lister's own reorder (picture-quality lets a My Listing Corrections holder
+// reorder only rows graded with them as lister). The row closes when nothing
+// else is wrong; a missing shot keeps it on the list.
+async function mfApproveOrder(pid) {
+    const c = _mfItem(pid), l = c && !c.card ? c.lines[0] : null;
+    if (!l || !l.reorder) return;
+    const photos = (c.photos || []).map(p => ({ thumb: p.thumb, full: p.url }));
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'My Listing Corrections', title: 'Save This Photo Order?',
+        body: `<p class="lt-ask-say">${_ecEsc(c.title || '')}</p>${_pqStrip(photos, l.reorder.suggested, new Set())}
+               <p class="lt-ask-say">The photos are rearranged in Shopify — nothing is added or removed.</p>`,
+        go: 'Save The Order', cancel: 'Cancel' });
+    if (!said) return;
+    if (c.sample) return _mfSampleAct(pid, 'fixed');
+    _mfBusy.add(pid); ecRender();
+    const res = await _pqPost({ action: 'reorder', store: _mfData.store, productId: pid });
+    _mfBusy.delete(pid);
+    if (!res.ok) {
+        ecRender();
+        const changed = res.body && res.body.code === 'photos-changed';
+        const fixed = await _ltAsk({ kind: 'warn', eyebrow: 'My Listing Corrections', title: 'Order Not Saved',
+            body: `<p class="lt-ask-say">${changed ? 'The photos changed after they were checked, so this order no longer fits. If you fixed it yourself, press I Fixed It — the photos are checked again.'
+                : _ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`,
+            go: changed ? 'I Fixed It — Recheck It' : 'OK', cancel: changed ? 'Not Yet' : null });
+        if (changed && fixed) await _mfRun(pid, { action: 'mark-fixed' });
+        return;
+    }
+    _mfSel = null;
+    await _mfLoad(); ecRender();
+    if (typeof checkMyFixReminders === 'function') checkMyFixReminders();
+}
 async function mfMarkSold(pid) {
     const c = _mfItem(pid);
     const said = await _ltAsk({ kind: 'ok', eyebrow: 'My Listing Corrections', title: 'Mark This Listing Sold?',
@@ -71704,7 +72525,7 @@ async function mfNotWrong(pid) {
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'My Listing Corrections',
         title: isReorder ? 'Keep The Current Photo Order?' : 'Are These Photos Fine As They Are?',
         body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p>`,
-        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true,
+        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: 'e.g. the serial is under the battery cover',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
@@ -71716,7 +72537,7 @@ async function mfUndoFixed(pid) {
     if (String(pid).startsWith('sample-')) return _mfSampleAct(pid, 'undo');
     await _mfRun(pid, { action: 'undo-fixed' });
 }
-Object.assign(window, { mfPick, mfMarkFixed, mfMarkSold, mfNotWrong, mfUndoFixed, mfWaiting });
+Object.assign(window, { mfPick, mfMarkFixed, mfApproveOrder, mfMarkSold, mfNotWrong, mfUndoFixed, mfWaiting });
 
 async function _frLoadList() {
     _frList = null; _frListErr = null;
@@ -71730,7 +72551,12 @@ async function _frLoadListing() {
     catch (e) { _frListingErr = e.message || String(e); }
     _fqRender();
 }
-function frOpen() { if (!_frStore) _frStore = _LR_STORES[0]; lrSetMode('full'); if (!_frList) _frLoadList(); }
+// Start goes to the first store with reviews waiting; a store's count opens that store.
+function frOpen(st) {
+    const want = st || (_frStore && _frReadyOf(_frStore) ? _frStore : _LR_STORES.find(_frReadyOf)) || _frStore || _LR_STORES[0];
+    if (want !== _frStore) { _frStore = want; _frSel = null; _frListing = null; _frReset(); _frList = null; }
+    lrSetMode('full'); if (!_frList) _frLoadList();
+}
 function frSetStore(st) { _frStore = st; _frSel = null; _frListing = null; _frReset(); _frLoadList(); }
 function frSearch(v) {
     _frQ = String(v || '');
@@ -71749,12 +72575,35 @@ function frPartNote(v) { if (_frForm.selPart) _frForm.parts.set(_frForm.selPart,
 function frEditPart(label) { _frForm.selPart = label; _frForm.selPhoto = null; _fqRender(); }
 function frUnflagPart(label) { _frForm.parts.delete(label); if (_frForm.selPart === label) _frForm.selPart = null; _fqRender(); }
 function frPickPhoto(n) { _frForm.selPhoto = n; _frForm.selPart = null; _fqRender(); }
+// The strip's tap: open the photo to flag it, or close it if it is already open.
+function frTapPhoto(n) { frPickPhoto(_frForm.selPhoto === n ? null : n); }
 function _frPhoto(n) { if (!_frForm.photos.has(n)) _frForm.photos.set(n, { tags: new Set(), note: '' }); return _frForm.photos.get(n); }
 function frPhotoTag(n, tag) { const m = _frPhoto(n); m.tags.has(tag) ? m.tags.delete(tag) : m.tags.add(tag); _fqRender(); }
 function frPhotoNote(n, v) { _frPhoto(n).note = v; }
 function frClearPhoto(n) { _frForm.photos.delete(n); if (_frForm.selPhoto === n) _frForm.selPhoto = null; _fqRender(); }
 function frDone() { _frForm.selPart = null; _frForm.selPhoto = null; _fqRender(); }
 function frNote(v) { _frForm.note = v; }
+function frMissing(on, label) { on ? _frForm.missing.add(label) : _frForm.missing.delete(label); _fqRender(); }
+function frOrder() { _frForm.order = !_frForm.order; _fqRender(); }
+// CLEAR MISSED (0215, Ethan 2026-11-30): older days' picks he never got to drop
+// off the list and the counts. Not a review — nothing counts against anyone.
+// From Today it clears every store; from the list, the store on screen.
+async function frClearMissed(all) {
+    const n = all ? ((_tdData && _tdData.fullMissed) || 0)
+        : ((_frList && _frList.items) || []).filter(x => x.missed && !x.reviewed).length;
+    if (!n) return;
+    const where = all ? 'every store' : _frStore;
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Full Listing Review', title: `Clear ${n} Missed Listing${n === 1 ? '' : 's'}?`,
+        body: `<p class="lt-ask-say">The older days’ picks you didn’t get to at <b>${_ecEsc(where)}</b> come off your list. Nothing is sent to the store and nobody is flagged. The newest day’s ten stay.</p>`,
+        go: 'Clear Them', cancel: 'Keep Them' });
+    if (!said) return;
+    const res = await _lrPost({ action: 'full-clear', stores: all ? _LR_STORES : [_frStore] });
+    if (!res.ok) { await _ltTell('Not Cleared', res.body?.detail || res.body?.error || 'The request failed.'); return; }
+    const missedSel = _frSel && ((_frList && _frList.items) || []).some(x => x.productId === _frSel && x.missed);
+    if (missedSel) { _frSel = null; _frListing = null; _frReset(); }
+    if (_lrMode === 'full' && _frStore) await _frLoadList();
+    _spLoad().then(ecRender);
+}
 async function frSubmit(result) {
     if (!_frListing || _frBusy) return;
     const parts = [..._frForm.parts.entries()].map(([part, note]) => ({ part, note: String(note || '').trim() }));
@@ -71765,7 +72614,8 @@ async function frSubmit(result) {
     if (result === 'back' || result === 'notes') {
         if (blank.length) { await _ltTell('Add A Note', `Say what you want them to know about ${blank.map(b => b.part).join(', ')} — the manager reads it.`); return; }
     }
-    if (result === 'back' && !parts.length && !photos.length) { await _ltTell('Flag Something First', 'Flag a part or a photo, with a note, to send it back.'); return; }
+    const missing = [..._frForm.missing], order = !!_frForm.order;
+    if (result === 'back' && !parts.length && !photos.length && !missing.length && !order) { await _ltTell('Flag Something First', 'Flag a part or a photo, a missing guide shot, or Wrong Order, to send it back.'); return; }
     // NOTES ONLY (Ethan, 2026-11-23): "maybe it's just a couple comments, but
     // there's nothing they need to fix … those go just to the manager, but it
     // doesn't count as a flag." Goes to the manager's list as Notes; Got It clears it.
@@ -71775,7 +72625,8 @@ async function frSubmit(result) {
     _frBusy = true; _fqRender();
     const sending = result === 'back' || result === 'notes';
     const res = await _lrPost({ action: 'full-review', store: _frStore, productId: _frSel, result: sending ? 'back' : 'good',
-        notesOnly: result === 'notes', parts: sending ? parts : [], photos: sending ? photos : [], note });
+        notesOnly: result === 'notes', parts: sending ? parts : [], photos: sending ? photos : [], note,
+        missing: sending ? missing : [], order: sending && order });
     _frBusy = false;
     if (!res.ok) { await _ltTell('Not Saved', res.body?.detail || res.body?.error || 'The request failed.'); _fqRender(); return; }
     // On to the next listing in the list, the way I Fixed It opens the next one.
@@ -71788,7 +72639,7 @@ async function frSubmit(result) {
     if (_lrMaySpot()) _spLoad().then(ecRender);
 }
 Object.assign(window, { frOpen, frSetStore, frSearch, frPick, frFlagPart, frEditPart, frPartNote, frUnflagPart, frPickPhoto,
-    frPhotoTag, frPhotoNote, frClearPhoto, frDone, frNote, frSubmit });
+    frPhotoTag, frPhotoNote, frClearPhoto, frDone, frNote, frSubmit, frMissing, frOrder, frClearMissed, frTapPhoto });
 
 // "Mon, Nov 23" from YYYY-MM-DD, read as a calendar day (no time zone shift).
 function _frDayName(day) {
@@ -71796,9 +72647,17 @@ function _frDayName(day) {
     return d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 }
 function _frHtml() {
-    const pills = _LR_STORES.map(st => `<button type="button" class="lr-filter${st === _frStore ? ' lr-filter-on' : ''}" onclick="frSetStore('${st}')">${st}</button>`).join('');
+    // Each store's pill carries how many are waiting there (2026-11-30).
+    const pills = _LR_STORES.map(st => { const n = _frReadyOf(st);
+        return `<button type="button" class="lr-filter${st === _frStore ? ' lr-filter-on' : ''}" onclick="frSetStore('${st}')">${st}${_tdData ? ` <span class="lr-filter-n${n ? '' : ' lr-filter-n-off'}">${n}</span>` : ''}</button>`; }).join('');
+    // What the photo check said about each listing: a pass is what this review
+    // now audits (it used to be the Spot Check's whole job).
+    const pqChip = pq => pq === 'pass' ? '<span class="lr-chip lr-c-good">Photo Check Passed</span>'
+        : pq === 'flag' ? '<span class="lr-chip lr-c-bad">Photo Check Flagged</span>'
+        : '<span class="lr-chip lr-c-dim">Not Checked Yet</span>';
     const head = `<div class="lr-screen-h">${_LR_BACK}<h2>Full Listing Review</h2><div class="lr-fr-stores">${pills}</div></div>`;
     const items = (_frList && _frList.items) || [];
+    const missedN = _frQ ? 0 : items.filter(x => x.missed && !x.reviewed).length;
     const listRows = _frListErr ? `<div class="lh-unknown"><span class="lh-why">${_ecEsc(_frListErr)}</span></div>`
         : !_frList ? '<div class="status-message">Loading…</div>'
         : items.length ? items.map((x, k) => `${!_frQ && x.day && (k === 0 || items[k - 1].day !== x.day)
@@ -71807,13 +72666,15 @@ function _frHtml() {
             <span class="lr-row-mid"><span class="lr-row-t">${_ecEsc(x.title || '')}</span>
               <span class="lr-meta">${[x.lister, x.createdAt ? _fqDay(x.createdAt) : '', _fqMoney(x.price)].filter(Boolean).map(_ecEsc).join(' · ')}</span>
               ${x.onList && !(x.reviewed && x.reviewed.result === 'notes') ? '<span class="lr-chips"><span class="lr-chip lr-c-ph">On Fix List</span></span>'
-                : x.reviewed ? `<span class="lr-chips"><span class="lr-chip ${({ good: 'lr-c-good', notes: 'lr-c-notes' })[x.reviewed.result] || 'lr-c-bad'}">${({ good: 'Looks Good', notes: 'Notes Sent' })[x.reviewed.result] || 'Sent Back'}</span></span>` : ''}
+                : x.reviewed ? `<span class="lr-chips"><span class="lr-chip ${({ good: 'lr-c-good', notes: 'lr-c-notes', cleared: 'lr-c-dim' })[x.reviewed.result] || 'lr-c-bad'}">${({ good: 'Looks Good', notes: 'Notes Sent', cleared: 'Cleared' })[x.reviewed.result] || 'Sent Back'}</span></span>`
+                : `<span class="lr-chips">${pqChip(x.pq)}</span>`}
             </span></button>`).join('')
         : `<div class="lh-clear">${_frQ ? 'No live listings match.' : 'No Picks Yet — The Top 10 Arrive At 6am.'}</div>`;
     const list = `<section class="lr-list lr-fr-list">
         <div class="lr-list-h">
           <!-- No search (Ethan, 2026-11-23): the list is the daily ten plus what he missed. -->
           <span class="lr-sort">${_ecEsc(_frStore || '')} · ${_frQ ? 'Search Results' : 'Top 10 By Price'}</span>
+          ${missedN ? `<button type="button" class="lr-link lr-clear-missed" onclick="frClearMissed(false)">Clear ${missedN} Missed</button>` : ''}
         </div>
         <div class="lr-rows">${listRows}</div>
       </section>`;
@@ -71825,12 +72686,12 @@ function _frHtml() {
         const d = _frListing, f = _frForm;
         mid = `<div class="lr-detail-in">
           <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(d.title || 'Untitled Listing')}</h3>
-            <span class="lr-meta">${[d.sku, d.lister, d.createdAt ? 'Listed ' + _fqDay(d.createdAt) : ''].filter(Boolean).map(_ecEsc).join(' · ')}</span></div>
+            <span class="lr-meta">${[d.sku, d.lister, d.createdAt ? 'Listed ' + _fqDay(d.createdAt) : '', d.sheet ? d.sheet + ' guide' : ''].filter(Boolean).map(_ecEsc).join(' · ')}</span></div>
             <div class="lr-head-r"><span class="lr-price">${_fqMoney(d.price)}</span>${_lrLinks(d.shop, d.productId, d.handle)}</div></div>
           ${_lrListingHtml(d, { form: f })}
         </div>`;
         const tick = (on, call, lab) => `<button type="button" class="lr-tick${on ? ' lr-tick-on' : ''}" onclick="${call}">${_ecEsc(lab)}${on ? ' ✕' : ''}</button>`;
-        let editor = '<div class="lr-tap-hint">Flag a part of the listing, or tap a photo, to say what’s wrong with it.</div>';
+        let editor = '<div class="lr-tap-hint">Flag a part of the listing, or tap a photo, to say what’s wrong with it. ⤢ on a photo zooms in. Tap a guide picture that’s missing.</div>';
         if (f.selPart) {
             editor = `<div class="lr-photo-ed">
                 <div class="lr-photo-ed-h"><b>${_ecEsc(f.selPart)}</b><span class="lr-dim">What’s Wrong With This Part?</span></div>
@@ -71849,7 +72710,10 @@ function _frHtml() {
                   ${m.tags.size || m.note ? `<button type="button" class="lr-btn lr-btn-ghost lr-btn-sm" onclick="frClearPhoto(${f.selPhoto})">Clear Photo ${f.selPhoto}</button>` : ''}</div>
               </div>`;
         }
-        const marked = [...f.parts.keys()].map(p => `<button type="button" class="lr-mk${f.selPart === p ? ' lr-mk-on' : ''}" onclick="frEditPart(${_ecEsc(JSON.stringify(p))})">
+        const missMk = [...f.missing].map(sh => `<button type="button" class="lr-mk lr-mk-miss" onclick="frMissing(false, ${_ecEsc(JSON.stringify(sh))})"
+              title="Tap to unmark"><b>Missing</b><span>${_ecEsc(sh)} ✕</span></button>`).join('')
+            + (f.order ? `<button type="button" class="lr-mk lr-mk-miss" onclick="frOrder()" title="Tap to unmark"><b>Wrong Order</b><span>✕</span></button>` : '');
+        const marked = missMk + [...f.parts.keys()].map(p => `<button type="button" class="lr-mk${f.selPart === p ? ' lr-mk-on' : ''}" onclick="frEditPart(${_ecEsc(JSON.stringify(p))})">
               <b>${_ecEsc(p)}</b>${f.parts.get(p) ? '<span>“' + _ecEsc(f.parts.get(p).length > 60 ? f.parts.get(p).slice(0, 60) + '…' : f.parts.get(p)) + '”</span>' : ''}</button>`)
             .concat([...f.photos.entries()].filter(([, m]) => m.tags.size || m.note).sort((a, b) => a[0] - b[0]).map(([n, m]) =>
               `<button type="button" class="lr-mk${f.selPhoto === n ? ' lr-mk-on' : ''}" onclick="frPickPhoto(${n})"><b>Photo ${n}</b><span>${_ecEsc([...m.tags].join(', ') || 'Note')}</span></button>`)).join('');
@@ -71857,6 +72721,8 @@ function _frHtml() {
             <b class="lr-ask">Your Review</b>
             ${window._speeksTestSession ? _LR_TEST_NOTE : ''}
             ${editor}
+            <div class="lr-tgroup"><span class="lr-tlab">The Whole Listing</span><div class="lr-ticks">
+              ${tick(f.order, 'frOrder()', 'Wrong Order')}</div></div>
             ${marked ? `<div class="lr-tgroup"><span class="lr-tlab">Flagged So Far</span><div class="lr-marked">${marked}</div></div>` : ''}
             <label class="lr-tlab" for="frNote">Note For The Store</label>
             <textarea id="frNote" class="lr-note" rows="2" placeholder="For the whole listing" oninput="frNote(this.value)">${_ecEsc(f.note)}</textarea>
@@ -71871,8 +72737,7 @@ function _frHtml() {
     return head + `<div class="lr-split lr-fr">${list}<section class="lr-detail">${mid}</section>${side}</div>`;
 }
 
-Object.assign(window, { spPickPhoto, spPhotoTag, spPhotoNote, spClearPhoto });
-Object.assign(window, { lrSetMode, lrOpenStore, spOpen, spSkip, cfSkip, spTick, spNote, spAgree, spGrade,
+Object.assign(window, { lrSetMode, lrOpenStore, cfSkip,
     cfConfirm, cfSendBack, flSetWeek });
 
 
@@ -72155,7 +73020,7 @@ function _lhToolEl() {
         <div class="tool-head-titles">
           <span class="tool-head-eyebrow">SPEEKS Tools</span>
           <span class="tool-head-title">Listing Health</span>
-          <span class="tool-head-sub">What reviewers told us about the title rules.</span>
+          <span class="tool-head-sub">What the stores said each check got wrong.</span>
         </div>
       </div>
       <button class="modal-close-btn" onclick="closeAllModals()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
@@ -72194,6 +73059,71 @@ function _lhToolFindings(r) {
     return ((r && r.said) || []).map((s, i) => Object.assign({ says: s },
         i === 0 && photos[0] ? { photo: photos[0] } : {}));
 }
+
+// ⚠️ WHO READS THE PHOTO NOTES (Ethan, 2026-12-01: "I don't believe photo Not
+// Wrong dismissals are going to listing health notes with the rest"). They
+// were — picture_quality_reviews kept every one — but the notes tool only READ
+// them for someone holding ec-view-picture-quality, and that tool is parked
+// (v3.9.3), so nobody did. The Not Wrong buttons that write them live on the
+// Fix Queue and My Listing Corrections now, and picture-quality's own scopeFor
+// already lets a Fix Queue holder in. So: any of the three.
+const _lhMayPq = () => typeof _jumpFeatureVisible !== 'function'
+    || ['ec-view-picture-quality', 'ec-view-fix-queue', 'ec-view-spot-check'].some(k => _jumpFeatureVisible(k));
+// Categories (shopify-recat): its Not Wrong is a skip with a reason. Same reach.
+const _lhMayCat = () => typeof _jumpFeatureVisible !== 'function'
+    || ['ec-view-categories', 'ec-view-fix-queue', 'ec-view-spot-check'].some(k => _jumpFeatureVisible(k));
+
+// --- Listing Health Notes: Categories' Not Wrong notes (2026-12-01) ---------------
+// "All not wrong dismissals for all the tools on SPEEKS Connect." A category
+// Not Wrong was kept with the skip (collection_skips.reason) and read by nobody.
+let _lhToolCat = null;  // shopify-recat?view=feedback, or { error }
+function _lhToolCatHtml() {
+    const fb = _lhToolCat;
+    if (!fb) return '';
+    if (fb.error) return `<div class="lh-tool-pq"><div class="lh-tool-h">Categories</div><div class="lh-tool-err"><b>Could not read the category notes.</b><span>${_ecEsc(fb.error)}</span></div></div>`;
+    const n = fb.total || 0;
+    if (!n) return `<div class="lh-tool-pq"><div class="lh-tool-h">Categories</div><div class="lh-tool-clear"><div class="lh-tool-clear-h"><span class="lh-tool-tick">✓</span>
+        <b>No Category Notes Waiting.</b></div><span>When a store says a listing's category is right and writes why, it lands here.</span></div></div>`;
+    const groups = (fb.groups || []).map(g => `<div class="lh-tool-grp"><div class="lh-tool-grp-h"><span class="lh-tool-grp-n">${g.n}</span><span>${_ecEsc(g.label)}</span></div>
+      ${(g.rows || []).map(r => `<div class="lh-tool-row"><div class="lh-tool-note">“${_ecEsc(r.note || '')}”</div>
+        <div class="lh-tool-meta"><span class="lh-sku">${_ecEsc(r.sku || '—')}</span><span>${_ecEsc(r.store || '')}</span><span>${_ecEsc(r.by || '')}${r.at ? ` · ${_ecEsc(_lhWhen(r.at))}` : ''}</span></div>
+        <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
+        ${(r.in || []).length ? `<div class="lh-tool-ttl"><span class="lt-lab">Sits In</span><span>${_ecEsc(r.in.join(', '))}</span></div>` : ''}
+        ${r.said ? `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(r.said)}</span></div>` : ''}
+        ${_lhNoteEvidence(r, false)}</div>`).join('')}</div>`).join('');
+    return `<div class="lh-tool-pq"><div class="lh-tool-h">Categories</div>
+      <div class="lt-ask-bar"><span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Category Check Was Wrong</span>
+        <button class="lt-ask-btn" onclick="lhToolCatCopy(this)">Copy The Ask For Claude</button></div>
+      ${groups}
+      <div class="lh-tool-finish"><span>Once Claude has been through them:</span>
+        <button class="lh-tool-done-btn" onclick="lhToolCatDone()">Clear ${n} Note${n === 1 ? '' : 's'}</button></div></div>`;
+}
+function lhToolCatCopy(button) {
+    if (!_lhToolCat || !_lhToolCat.ask) return;
+    navigator.clipboard.writeText(_lhToolCat.ask).then(() => _copyFlash(button))
+        .catch(() => _ltTell('Could Not Reach The Clipboard', 'Your browser refused the copy. Select the notes and copy them by hand.', null, 'Listing Health'));
+}
+async function lhToolCatDone() {
+    const fb = _lhToolCat;
+    if (!fb || !fb.total) return;
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: `Clear ${fb.total} Category Note${fb.total === 1 ? '' : 's'}?`,
+        body: '<p class="lt-ask-say">Do this once Claude has been through them. Nothing on any listing changes.</p>', go: 'Clear Them', cancel: 'Not Yet' });
+    if (!said) return;
+    await _rcPost({ action: 'triaged', keys: fb.keys || [] });
+    try { _lhToolCat = await _rcFetchFeedback(); } catch (_) { _lhToolCat = { total: 0, groups: [] }; }
+    renderListingHealthTool();
+}
+async function _rcFetchFeedback() {
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    const r = await fetch(`${RECAT_URL}?view=feedback&days=30&v=${Date.now()}`, { headers: { 'x-user-pin': pin } });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || body.error || `Request failed (${r.status})`);
+    // An older shopify-recat has no feedback view and answers with a dry run —
+    // that is "could not read", never "nothing waiting".
+    if (typeof body.total !== 'number') throw new Error('The category notes are not switched on yet (shopify-recat needs deploying).');
+    return body;
+}
+Object.assign(window, { lhToolCatCopy, lhToolCatDone });
 
 let _lhToolFb = null;
 let _lhToolPq = null;   // picture-quality?view=feedback, or { error }
@@ -72237,11 +73167,16 @@ function _lhToolPqHtml() {
             <div class="lh-tool-meta">
               <span class="lh-sku">${_ecEsc(r.sku || '—')}</span>
               <span>${_ecEsc(r.store || '')}</span>
-              <span>${_ecEsc(r.by || '')}</span>
+              <span>${_ecEsc(r.by || '')}${r.at ? ` · ${_ecEsc(_lhWhen(r.at))}` : ''}</span>
               ${_lhShopifyLink(r)}
             </div>
             <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
             ${(r.findings || []).map(t => `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(t)}</span></div>`).join('')}
+            ${_lhNoteEvidence(r, true)}
+            ${_lrMaySpot() && !r.gone ? `<div class="lh-tool-send">
+              <button type="button" class="lh-tool-send-btn" data-store="${_ecEsc(r.store || '')}" data-pid="${_ecEsc(r.productId || '')}"
+                      data-sku="${_ecEsc(r.sku || '')}" title="The photo check was right. A card on the store's list with your note — the flag stands."
+                      onclick="lhToolPqSendBack(this)">Send Back To The Store</button></div>` : ''}
           </div>`).join('')}
       </div>`).join('');
     return `<div class="lh-tool-pq"><div class="lh-tool-h">Picture Quality</div>
@@ -72274,8 +73209,8 @@ async function lhToolPqDone() {
     const n = fb.total;
     const said = await _ltAsk({
         kind: 'warn', eyebrow: 'Listing Health', title: `Clear ${n} Picture Note${n === 1 ? '' : 's'}?`,
-        body: `<p class="lt-ask-say">Do this once Claude has been through them. The notes are kept
-                under <b>Cleared</b>; nothing on any listing changes.</p>`,
+        body: `<p class="lt-ask-say">Do this once Claude has been through them. The notes leave this list;
+                nothing on any listing changes.</p>`,
         go: 'Clear Them', cancel: 'Not Yet' });
     if (!said) return;
     await _pqPost({ action: 'triaged', keys: fb.keys || [] });
@@ -72284,6 +73219,36 @@ async function lhToolPqDone() {
     renderListingHealthTool();
 }
 window.lhToolPqDone = lhToolPqDone;
+// ⚠️ SEND BACK, FROM A PHOTO NOTE (Ethan, 2026-12-01, bucket C): the store's Not
+// Wrong is overruled. A "Photo Note Not Accepted" card goes on its list with the
+// note (listing-review "photo-back"), I Fixed It brings it to Confirm Fixes, and
+// the photo flag counts against the lister — the check was right.
+async function lhToolPqSendBack(btn) {
+    const store = btn.dataset.store, productId = btn.dataset.pid, sku = btn.dataset.sku;
+    if (!store || !productId) return;
+    const said = await _ltAsk({
+        kind: 'warn', eyebrow: 'Listing Health', title: `Send ${sku || 'This Listing'} Back To ${store}?`,
+        body: `<p class="lt-ask-say">A <b>Photo Note Not Accepted</b> card goes on ${_ecEsc(store)}’s list on SPEEKS Connect with your note.
+               When they press I Fixed It it comes to your Confirm Fixes. The photo flag <b>counts</b> against whoever listed it —
+               the check was right — and this note leaves the list.</p>`,
+        note: { label: 'What Still Needs Fixing?', required: true,
+                placeholder: 'e.g. Photo 5 is the bottom of the box. Take the back of the watch itself — the box is already open.',
+                hint: 'The store reads this on the card. Paste the Send Back note Claude wrote.' },
+        go: 'Send It Back', cancel: 'Not Yet' });
+    if (!said || !said.note) return;
+    btn.disabled = true;
+    const res = await _lrPost({ action: 'photo-back', store, productId, note: said.note });
+    if (!res.ok) {
+        btn.disabled = false;
+        await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: 'Not Sent Back',
+            body: `<p class="lt-ask-say">${_ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`,
+            go: 'OK', cancel: null });
+        return;
+    }
+    try { _lhToolPq = await _pqFetch('?view=feedback&days=30'); } catch (_) {}
+    renderListingHealthTool();
+}
+window.lhToolPqSendBack = lhToolPqSendBack;
 
 function _lhWhen(t) {
     const d = t ? new Date(t) : null;
@@ -72299,9 +73264,23 @@ async function openListingHealthTool() {
     if (body) body.innerHTML = '<div class="status-message">Reading the notes…</div>';
     _lhToolFb = null;
     _lhToolPq = null;
+    _lhToolDt = null;
+    _lhToolCat = null;
+    _lhnTab = null; _lhnPicked = false;
+    if (_lhMayCat()) {
+        _rcFetchFeedback()
+            .then(fb => { _lhToolCat = fb; if (_lhToolFb) renderListingHealthTool(); })
+            .catch(e => { _lhToolCat = { error: e.message || String(e) }; if (_lhToolFb) renderListingHealthTool(); });
+    }
+    // The Details Check's notes — the DM's (the server answers only DM / CEO).
+    if (/district manager|ceo|mocd/i.test(sessionStorage.getItem('speeksUserRole') || '')) {
+        _ldFetch('?view=feedback&days=30')
+            .then(fb => { _lhToolDt = fb; if (_lhToolFb) renderListingHealthTool(); })
+            .catch(e => { _lhToolDt = { error: e.message || String(e) }; if (_lhToolFb) renderListingHealthTool(); });
+    }
     // Picture Quality's notes, alongside — only for a reader who holds that
     // tool, and a failure there must not take the title notes down with it.
-    if (typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('ec-view-picture-quality')) {
+    if (_lhMayPq()) {
         _pqFetch('?view=feedback&days=30')
             .then(fb => { _lhToolPq = fb; if (_lhToolFb) renderListingHealthTool(); })
             .catch(e => { _lhToolPq = { error: e.message || String(e) }; if (_lhToolFb) renderListingHealthTool(); });
@@ -72326,11 +73305,67 @@ async function openListingHealthTool() {
 }
 window.openListingHealthTool = openListingHealthTool;
 
+// ⚠️ FOUR TABS, ONE PER TOOL (Ethan, 2026-12-01: "make the listing health notes
+// have 4 tabs, one for each tool and have a copy for claude to deal with just
+// that tab. Gray out any tab that has no notes"). Each tab is that tool's own
+// section, with its own Copy The Ask and Clear — one ask is one tool's rules.
+// Opens on the first tab with notes waiting, until the reader picks one. A tab
+// the reader cannot read (no access) is not drawn; one that failed to load
+// stays clickable, so the error can be read.
+let _lhnTab = null, _lhnPicked = false;
+function lhToolTab(k) {
+    _lhnTab = k; _lhnPicked = true; renderListingHealthTool();
+    // A new tab starts at its top, not wherever the last one was scrolled to.
+    const b = document.getElementById('listingHealthToolBody'); if (b) b.scrollTop = 0;
+}
+window.lhToolTab = lhToolTab;
 function renderListingHealthTool() {
     const body = document.getElementById('listingHealthToolBody');
-    if (!body) return;
+    if (!body || !_lhToolFb) return;
+    const corp = /district manager|ceo|mocd/i.test(sessionStorage.getItem('speeksUserRole') || '');
+    const tabs = [
+        { k: 'titles', label: 'Titles', d: _lhToolFb, on: true, html: _lhToolTitleHtml },
+        { k: 'photos', label: 'Photos', d: _lhToolPq, on: _lhMayPq(), html: _lhToolPqHtml },
+        { k: 'details', label: 'Details', d: _lhToolDt, on: corp, html: _lhToolDtHtml },
+        { k: 'categories', label: 'Categories', d: _lhToolCat, on: _lhMayCat(), html: _lhToolCatHtml },
+    ].filter(t => t.on);
+    const count = t => !t.d ? null : t.d.error ? -1 : (t.d.total || 0);
+    const cur = tabs.find(t => t.k === _lhnTab);
+    if (!cur || (!_lhnPicked && !count(cur))) {
+        const first = tabs.find(t => count(t) > 0 || count(t) === -1);
+        _lhnTab = (first || cur || tabs[0]).k;
+    }
+    const on = tabs.find(t => t.k === _lhnTab) || tabs[0];
+    const bar = tabs.map(t => {
+        const n = count(t), empty = n === 0, sel = t.k === on.k;
+        return `<button type="button" class="lh-tab${sel ? ' lh-tab-on' : ''}${empty ? ' lh-tab-empty' : ''}" ${empty && !sel ? 'disabled' : ''}
+            onclick="lhToolTab('${t.k}')">${t.label}<span class="lh-tab-n${empty ? ' lh-tab-zero' : n === -1 ? ' lh-tab-bad' : ''}">${n == null ? '…' : n === -1 ? '!' : n}</span></button>`;
+    }).join('');
+    body.innerHTML = `<div class="lh-tabs" role="tablist">${bar}</div>
+      <div class="lh-tab-body">${on.d ? on.html() : '<div class="status-message">Reading the notes…</div>'}</div>`;
+}
+
+// A note's evidence, drawn the way the store saw the listing: its photos now
+// (with any shot the check called missing as a red tile), the guide sheet it was
+// checked against with each slot's example, and the order the check wanted.
+// Ethan, 2026-12-01: "not showing me pictures and stuff on photo notes tells me
+// nothing".
+function _lhNoteEvidence(r, withGuide) {
+    if (!r) return '';
+    if (r.gone) return '<div class="lh-tool-unsettled">No longer in Shopify — it may have sold.</div>';
+    const missing = r.missing || [];
+    const photos = (r.photos || []).length || missing.length
+        ? `<span class="lr-k lh-ev-k">Photos Now</span>${_lrPhotos(r.photos || [], missing)}` : '';
+    const guide = withGuide && (r.guide || []).length
+        ? `<span class="lr-k lh-ev-k">The Guide${r.sheet ? ` — ${_ecEsc(r.sheet)}` : ''}</span>${_lrGuideStrip(r.guide, null, new Set(missing.map(m => String(m).toLowerCase())))}` : '';
+    const order = r.order && (r.order.suggested || []).length
+        ? `<div class="lh-tool-ttl"><span class="lt-lab">Wanted Order</span><span>Photo ${r.order.suggested.map(Number).join(', ')}${(r.order.why || []).length ? ` — ${_ecEsc(r.order.why.join('; '))}` : ''}</span></div>` : '';
+    return photos || guide || order ? `<div class="lh-ev">${photos}${guide}${order}</div>` : '';
+}
+
+function _lhToolTitleHtml() {
     const fb = _lhToolFb;
-    if (!fb) return;
+    if (!fb) return '';
     const n = fb.total;
     // ⚠️ TAKEN, NOT GONE. Ethan asked whether wiping them on copy was the right
     // call (2026-09-04). It is not: a note that disappears cannot be re-copied
@@ -72360,13 +73395,12 @@ function renderListingHealthTool() {
     if (!n) {
         // Two lines: the tick belongs ON the headline, not stacked above it as a
         // row of its own. (Ethan, 2026-09-04.)
-        body.innerHTML = `<div class="lh-tool-h">Title Quality</div><div class="lh-tool-clear">
+        return `<div class="lh-tool-h">Title Quality</div><div class="lh-tool-clear">
           <div class="lh-tool-clear-h"><span class="lh-tool-tick">✓</span>
             <b>No Title Notes Waiting.</b></div>
           <span>When somebody dismisses a title suggestion and writes why the rule
            was wrong, it lands here.</span>
-        </div>${doneHtml}${_lhToolPqHtml()}`;
-        return;
+        </div>${doneHtml}`;
     }
     // Grouped by the rule that fired, the same way the ask is — one dismissal is
     // an anecdote, three of one code is a rule to go and fix, and a flat list of
@@ -72417,13 +73451,17 @@ function renderListingHealthTool() {
               <button type="button" class="lh-tool-send-btn" data-store="${_ecEsc(r.store || '')}"
                       data-pid="${_ecEsc(r.productId || '')}" data-sku="${_ecEsc(r.sku || '')}"
                       onclick="lhToolSendBack(this)">Send Back To The Store</button>
+              ${_lrMaySpot() ? `<button type="button" class="lh-tool-send-btn" data-store="${_ecEsc(r.store || '')}"
+                      data-pid="${_ecEsc(r.productId || '')}" data-sku="${_ecEsc(r.sku || '')}"
+                      title="The title is right but the photos mislead. A card on the store's list — not a flag against the lister."
+                      onclick="lhToolRetake(this)">Needs New Photos</button>` : ''}
             </div>
           </div>`).join('')}
       </div>`).join('');
     // ⚠️ THE COPY BUTTON IS THE FIRST THING IN THE TOOL. What sent Ethan here was
     // a card he could not act on; putting the action under a scroll of evidence
     // would reproduce that one level down.
-    body.innerHTML = `
+    return `
       <div class="lh-tool-h">Title Quality</div>
       <div class="lt-ask-bar">
         <span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Title Check Was Wrong${
@@ -72447,7 +73485,7 @@ function renderListingHealthTool() {
              things. The count carries its own noun and pluralises with it. -->
         <button class="lh-tool-done-btn" onclick="lhToolDone()">Clear ${n} Note${n === 1 ? '' : 's'}</button>
       </div>
-      ${doneHtml}${_lhToolPqHtml()}`;
+      ${doneHtml}`;
 }
 
 // Copies, then marks these notes read so the next ask carries only new ones.
@@ -72486,9 +73524,8 @@ async function lhToolDone() {
         kind: 'warn', eyebrow: 'Listing Health',
         title: `Clear ${n} Note${n === 1 ? '' : 's'}?`,
         body: `<p class="lt-ask-say">Do this once Claude has been through them —
-                it clears the reminder. The notes are kept and stay readable
-                under <b>Cleared</b>; nothing on any listing changes
-                either way.</p>`,
+                it clears the reminder. The notes leave this list;
+                nothing on any listing changes either way.</p>`,
         go: 'Clear Them', cancel: 'Not Yet' });
     if (!said) return;
     await _ltPost({ action: 'triaged', store: (fb.stores || [])[0] || '', keys: fb.keys || [] });
@@ -72540,6 +73577,40 @@ async function lhToolSendBack(btn) {
     renderListingHealthTool();
 }
 window.lhToolSendBack = lhToolSendBack;
+// ⚠️ NEEDS NEW PHOTOS (Ethan, 2026-12-01): the third ending for a title note —
+// the title is right, the PHOTOS mislead (MPL's LS44 speakers shot in LS64
+// boxes). It goes to the store's Fix Queue as a Retake The Photos card with the
+// note on top (listing-review "retake"), comes back through I Fixed It to
+// Confirm Fixes, and is never a flag against the lister. The title note is
+// cleared with it, since this is its answer.
+async function lhToolRetake(btn) {
+    const store = btn.dataset.store, productId = btn.dataset.pid, sku = btn.dataset.sku;
+    if (!store || !productId) return;
+    const said = await _ltAsk({
+        kind: 'warn', eyebrow: 'Listing Health', title: `Send ${sku || 'This Listing'} To ${store} For New Photos?`,
+        body: `<p class="lt-ask-say">A <b>Retake The Photos</b> card goes on ${_ecEsc(store)}’s list on SPEEKS Connect with your note.
+               When they press I Fixed It it comes to your Confirm Fixes. It does <b>not</b> count against whoever listed it,
+               and this title note is cleared.</p>`,
+        note: { label: 'What Is Wrong With The Photos?', required: true,
+                placeholder: 'e.g. The speakers are photographed in LS64 boxes. Retake them out of the box so the photos show the LS44.',
+                hint: 'The store reads this on the card. Paste the Needs New Photos note Claude wrote.' },
+        go: 'Send For New Photos', cancel: 'Not Yet' });
+    if (!said || !said.note) return;
+    btn.disabled = true;
+    const res = await _lrPost({ action: 'retake', store, productId, note: said.note });
+    if (!res.ok) {
+        btn.disabled = false;
+        await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: 'Not Sent',
+            body: `<p class="lt-ask-say">${_ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`,
+            go: 'OK', cancel: null });
+        return;
+    }
+    await _ltPost({ action: 'triaged', store, keys: [{ store, productId }] });
+    try { _lhToolFb = await _ltFetch('?view=feedback&days=30'); } catch (_) {}
+    if (typeof checkTitleNoteReminders === 'function') checkTitleNoteReminders();
+    renderListingHealthTool();
+}
+window.lhToolRetake = lhToolRetake;
 
 // The tag resolved to a person, from the map the server sends. Falls back to
 // the tag verbatim, because "JSmith" still tells you who a leaver was — the
@@ -73012,6 +74083,14 @@ function _ltAskKey(e) {
     }
 }
 
+// ⚠️ A NOT WRONG REASON IS A SENTENCE (Ethan, 2026-12-02): "ACCURATE" can't be
+// checked, so it can't fix a rule or clear a flag. 15+ characters and 3+ words —
+// the same test the edge functions apply (reasonProblem), so the button and the
+// server never disagree. note.sentence: true turns it on for a dialog.
+function _reasonOk(v) {
+    const t = String(v || '').trim();
+    return t.length >= 15 && t.split(/\s+/).filter(w => /[a-z0-9]/i.test(w)).length >= 3;
+}
 function _ltAsk(o) {
     if (_ltAskDone) _ltAskClose(null);
     const el = _ltAskEnsure();
@@ -73021,7 +74100,7 @@ function _ltAsk(o) {
              <label for="ltAskNote">${_ecEsc(o.note.label || 'Note')}</label>
              <input id="ltAskNote" class="lt-ask-input" type="text" maxlength="300"
                     autocomplete="off" placeholder="${_ecEsc(o.note.placeholder || '')}">
-             ${o.note.hint ? `<span class="lt-ask-hint">${_ecEsc(o.note.hint)}</span>` : ''}
+             ${o.note.hint || o.note.sentence ? `<span class="lt-ask-hint">${_ecEsc([o.note.hint, o.note.sentence ? 'Write a short sentence saying what the photo or item shows — one-word answers are not accepted.' : ''].filter(Boolean).join(' '))}</span>` : ''}
            </div>`
         : '';
     el.innerHTML = `
@@ -73055,6 +74134,7 @@ function _ltAsk(o) {
     el.querySelector('.lt-ask-go').onclick = () => {
         const box = el.querySelector('#ltAskNote');
         if (o.note && o.note.required && !(box && box.value.trim())) return;
+        if (o.note && o.note.sentence && !_reasonOk(box && box.value)) return;
         _ltAskClose({ note: box ? box.value.trim() : '' });
     };
     // ⚠️ A REQUIRED NOTE HOLDS THE BUTTON until something is typed. Ethan
@@ -73063,7 +74143,11 @@ function _ltAsk(o) {
     // already refused on a disabled button (_ltAskKey).
     if (o.note && o.note.required) {
         const box = el.querySelector('#ltAskNote'), go = el.querySelector('.lt-ask-go');
-        box.addEventListener('input', () => { go.disabled = !box.value.trim(); });
+        const hint = el.querySelector('.lt-ask-hint');
+        box.addEventListener('input', () => {
+            go.disabled = o.note.sentence ? !_reasonOk(box.value) : !box.value.trim();
+            if (hint && o.note.sentence) hint.classList.toggle('lt-ask-hint-warn', !!box.value.trim() && !_reasonOk(box.value));
+        });
     }
     // The field first when there is one — the question has already been read by
     // then, and the answer is what we are waiting for.
@@ -73251,7 +74335,7 @@ async function ltDeny(pid) {
             body: `<div class="lt-ask-pair"><div class="lt-now">
                      <span class="lt-lab">Title</span>
                      <span class="lt-cur">${_ecEsc(row.current || '')}</span></div></div>`,
-            note: { label: 'Why Is It Fine?', required: true,
+            note: { label: 'Why Is It Fine?', required: true, sentence: true,
                     placeholder: 'e.g. the model name really does repeat on the box',
                     hint: 'Required — shown in Confirmed Correct on this tab, and it is how we find'
                         + ' out a rule is wrong. Four of these on one rule is a rule to go and fix.' },
@@ -73870,7 +74954,10 @@ async function checkTitleNoteReminders() {
     if (!_ltNagStarted) { _ltNagStarted = true; setInterval(checkTitleNoteReminders, 30 * 60 * 1000); }
     let d = null;
     try { d = await _ltFetch('?view=counts'); } catch (_) { return; }  // a 401 is a role answer, not an error
-    const n = Number(d && d.noted || 0);
+    // The Details Check's notes count too (listing-details, 0218); its failure
+    // must not take the title count down.
+    const dn = await _ldFetch('?view=counts').catch(() => null);
+    const n = Number(d && d.noted || 0) + Number(dn && dn.noted || 0);
     if (!n) {
         _ltHideNag();
         // The feed only repaints when something asks it to, so a card that has
@@ -73889,8 +74976,8 @@ async function checkTitleNoteReminders() {
         // Listing Health → Confirmed Correct and press…", which was a route the
         // reader had to follow by hand. The card opens the tool now, so it says
         // what is waiting and stops.
-        t.dataset.summary = n + ' dismissed title suggestion' + (n === 1 ? '' : 's')
-            + ' came with a note saying why the rule was wrong.'
+        t.dataset.summary = n + ' note' + (n === 1 ? '' : 's')
+            + ' from the title and details checks say why a rule was wrong.'
             + ' Open it to read them and copy the ask for Claude.';
         // The count IS the identity, same as the Categories and photo nags:
         // answer two of three and the third is new information worth surfacing.

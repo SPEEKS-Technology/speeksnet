@@ -577,6 +577,167 @@ t("a closeup of a shot the lead only also covers takes that slot (LEE Happrun pr
     photo(8, { shots: ["Bottom of Projector"] }), photo(9, { shots: ["Everything Included"] })];
   const d = decide(listing({ n: 9 }), PROJ, report({ n: 9, photos: ps }));
   return d.reorder?.suggested.join() === "1,9,2,3,4,5,6,7,8" || say(d) + " " + d.reorder?.suggested; });
+// --- 2026-12-01: the 32 photo notes, bucket A ------------------------------------------
+{
+  const GAMES = { slug: "video-games", shots: [
+    { label: "Front of Game", cond: null }, { label: "Back of Game", cond: null }, { label: "Side of Case", cond: null },
+    { label: "Opened Case With Disk", cond: null }, { label: "Front of Disc/Cartridge", cond: null }] };
+  const allBut = (sh, skip) => shotsAre(sh.shots.filter(s => !s.cond && !skip.includes(s.label)).map(s => s.label));
+  // A boxed PC game (LEE Legend of Faerghail, PC 1990): no Opened Case.
+  t("a big-box PC game (1990) is not asked for Opened Case With Disk", () => {
+    const ps = allBut(GAMES, ["Opened Case With Disk"]);
+    const d = decide(listing({ title: "Legend Of Faerghail (PC, 1990)", n: ps.length }), GAMES,
+      report({ n: ps.length, photos: ps, missing_shots: ["Opened Case With Disk"] }));
+    return !d.findings.some(f => f.shot === "Opened Case With Disk") || say(d); });
+  t("…but a 2015 PC game in a keep case still is", () => {
+    const ps = allBut(GAMES, ["Opened Case With Disk"]);
+    const d = decide(listing({ title: "Fallout 4 (PC, 2015)", n: ps.length }), GAMES,
+      report({ n: ps.length, photos: ps, missing_shots: ["Opened Case With Disk"] }));
+    return d.findings.some(f => f.shot === "Opened Case With Disk") || say(d); });
+  // A sealed game (LEE PSVR Demo Disc 2.0, factory sealed): no disc photo.
+  t("a sealed game is not asked for the disc's front", () => {
+    const ps = allBut(GAMES, ["Opened Case With Disk", "Front of Disc/Cartridge"]);
+    const d = decide(listing({ title: "New Playstation VR Demo Disc 2.0 (Sony PlayStation 4 PS4, 2017)", n: ps.length }), GAMES,
+      report({ n: ps.length, photos: ps, missing_shots: ["Opened Case With Disk", "Front of Disc/Cartridge"] }));
+    return !d.findings.some(f => /disc|opened case/i.test(f.shot || "")) || say(d); });
+
+  // "New Nintendo 2DS XL", condition Good: not sealed, not a new-claim.
+  t("\"New Nintendo …\" with condition Good is not treated as new", () => {
+    const d = run({ title: "New Nintendo 2DS XL Handheld Game Console JAN-001 White/Orange", condition: "Good" }, PHONE,
+      { new_claim_wrong: true });
+    return !d.findings.some(f => f.code === "new_claim") || say(d); });
+  t("…while a New title with condition New still is", () => {
+    const d = run({ title: "New Apple TV 4K 3rd Gen 128GB", condition: "New" }, PHONE, { new_claim_wrong: true });
+    return d.findings.some(f => f.code === "new_claim") || say(d); });
+
+  // Broken MacBook (LEE MO01-4693A): no settings screens, no flaw photo for the screen.
+  const MAC = { slug: "apple-macbooks", shots: [
+    { label: "Home/Lock Screen", cond: null }, { label: "Everything Included", cond: "Everything Included" },
+    { label: "About Mac Screen", cond: null }, { label: "Storage Information", cond: null }, { label: "Battery Health", cond: null },
+    { label: "Processor Information", cond: null }, { label: "Graphics Information", cond: null }, { label: "Keyboard", cond: null },
+    { label: "Top of Lid", cond: null }, { label: "Bottom of Laptop", cond: null }, { label: "Closeup of Serial", cond: null },
+    { label: "Cosmetic Flaws", cond: "Cosmetic flaws" }] };
+  t("a broken laptop is not asked for settings screens or a screen-flaw photo", () => {
+    const ps = shotsAre(["Home/Lock Screen", "Keyboard", "Top of Lid", "Bottom of Laptop", "Closeup of Serial"], { 5: { whole_item: false } });
+    const d = decide(listing({ title: "Broken 2020 Apple MacBook Air 13.3\" M1 8GB 128GB SEE DESC", n: 5,
+        unitCosmetic: ["The screen is cracked and does not display."] }), MAC,
+      report({ n: 5, photos: ps, missing_shots: ["About Mac Screen", "Storage Information", "Battery Health", "Processor Information", "Graphics Information"],
+        needed_missing: ["Cosmetic Flaws"] }));
+    return !d.findings.some(f => f.code === "missing_shot" || f.code === "retake") || say(d); });
+  t("…a working laptop still is", () => {
+    const ps = shotsAre(["Home/Lock Screen", "Keyboard", "Top of Lid", "Bottom of Laptop", "Closeup of Serial"], { 5: { whole_item: false } });
+    const d = decide(listing({ title: "2020 Apple MacBook Air 13.3\" M1 8GB 128GB", n: 5 }), MAC,
+      report({ n: 5, photos: ps, missing_shots: ["About Mac Screen", "Storage Information"] }));
+    return d.findings.some(f => f.shot === "About Mac Screen") || say(d); });
+
+  // Battery door the LISTING says will not open (LEE Nikkormat).
+  const CAM = { slug: "point-and-shoot-cameras", shots: [
+    { label: "Front of Camera", cond: null }, { label: "Back of Camera", cond: null }, { label: "Battery Compartment", cond: null }] };
+  t("a battery door the listing says will not open is not asked for", () => {
+    const ps = shotsAre(["Front of Camera", "Back of Camera"]);
+    const d = decide(listing({ title: "Nikon Nikkormat 35MM Film Camera", n: 2,
+        functional: "Untested. The battery compartment cap is seized and could not be opened." }), CAM,
+      report({ n: 2, photos: ps, missing_shots: ["Battery Compartment"] }));
+    return !d.findings.some(f => f.shot === "Battery Compartment") || say(d); });
+
+  // BAL Kids Tablet 8: plain end (labelled Bottom) shot before the printed end (Top).
+  const NIB = { slug: "new-in-box", shots: ["Front of Box", "Back of Box", "Side of Box", "Opposite Side of Box", "Top of Box", "Bottom of Box"]
+    .map(label => ({ label, cond: null })) };
+  t("a box's two ends keep the store's order (no Top/Bottom swap card)", () => {
+    const ps = shotsAre(["Front of Box", "Back of Box", "Side of Box", "Opposite Side of Box", "Bottom of Box", "Top of Box", "Extra"]);
+    const d = decide(listing({ title: "New WiFi Only Amazon Kids Tablet 8 64GB", condition: "New", n: 7 }), NIB, report({ n: 7, photos: ps }));
+    return !d.reorder || say(d) + " " + d.reorder.suggested; });
+
+  // LEE VIVE Tracker: photo 6 is the underside AND the readable label — it covers both.
+  const VR = { slug: "virtual-reality", shots: [
+    { label: "Front of Device", cond: null }, { label: "Back of Device", cond: null },
+    { label: "Bottom of Device", cond: null }, { label: "Closeup of Serial/Model Info", cond: null }] };
+  t("one photo that is both the bottom view and the serial label counts as the closeup (5+ photos)", () => {
+    const ps = shotsAre(["Front of Device", "Back of Device", "Extra", "Extra"]).concat([photo(5, { shots: ["Bottom of Device", "Closeup of Serial/Model Info"] })]);
+    const d = decide(listing({ title: "HTC VIVE Tracker 3.0 Tracker Black 2QAB100", n: 5 }), VR, report({ n: 5, photos: ps }));
+    return !d.findings.some(f => /serial/i.test(f.shot || "")) || say(d); });
+  t("…but with fewer than 5 photos it still owes its own closeup (the RAM rule)", () => {
+    const ps = shotsAre(["Front of Device", "Back of Device"]).concat([photo(3, { shots: ["Bottom of Device", "Closeup of Serial/Model Info"] })]);
+    const d = decide(listing({ title: "HTC VIVE Tracker 3.0", n: 3 }), VR, report({ n: 3, photos: ps }));
+    return d.findings.some(f => /serial/i.test(f.shot || "")) || say(d); });
+  t("…a whole photo tagged only as the serial is still not a closeup", () => {
+    const ps = shotsAre(["Front of Device", "Back of Device", "Bottom of Device"]).concat([photo(4, { shots: ["Closeup of Serial/Model Info"] })]);
+    const d = decide(listing({ title: "HTC VIVE Tracker 3.0", n: 4 }), VR, report({ n: 4, photos: ps }));
+    return d.findings.some(f => /serial/i.test(f.shot || "")) || say(d); });
+
+  // LEE Nikkormat 35mm film SLR on Point and Shoot: no screen shots.
+  const PNS = { slug: "point-and-shoot-cameras", shots: [
+    { label: "Front of Camera", cond: null }, { label: "Screen On", cond: null }, { label: "Screen Off", cond: null },
+    { label: "Side of Camera", cond: null }] };
+  t("a 35mm film camera is not asked for Screen On / Screen Off", () => {
+    const ps = shotsAre(["Front of Camera", "Side of Camera"]);
+    const d = decide(listing({ title: "Nikon Nikkormat 35MM Film Camera", n: 2 }), PNS,
+      report({ n: 2, photos: ps, missing_shots: ["Screen On", "Screen Off"] }));
+    return !d.findings.some(f => /screen/i.test(f.shot || "") || f.code === "retake") || say(d); });
+  t("…a digital camera still is", () => {
+    const ps = shotsAre(["Front of Camera", "Side of Camera"]);
+    const d = decide(listing({ title: "Canon PowerShot SX740 HS Digital Camera", n: 2 }), PNS,
+      report({ n: 2, photos: ps, missing_shots: ["Screen On"] }));
+    return d.findings.some(f => /screen on/i.test(f.shot || "") || f.code === "retake") || say(d); });
+
+  // MPL Gigabyte Z890 AORUS: new board left in its static bag, box shots.
+  const MOBO = { slug: "motherboards", shots: [
+    { label: "Top of Board", cond: null }, { label: "Everything Included", cond: "Everything Included" },
+    { label: "Front Side of Board", cond: null }, { label: "Back Side of Board", cond: null },
+    { label: "Closeup of I/O Panel", cond: null }, { label: "Closeup of Serial/Model Info", cond: null }] };
+  const boxOnly = () => shotsAre(["Box", "Box", "Box", "Box", "Box", "Box", "Extra"]);
+  t("a New board left in its static bag: no board views, no serial — only Everything Included is owed", () => {
+    const d = decide(listing({ title: "Gigabyte Z890 AORUS MASTER LGA 1851 ATX DDR5 Motherboard", condition: "Flawless", n: 7 }), MOBO,
+      report({ n: 7, photos: boxOnly(), in_static_bag: true, serial: "not_shown",
+        missing_shots: ["Top of Board", "Front Side of Board", "Back Side of Board", "Closeup of I/O Panel"] }));
+    const shots = d.findings.filter(f => f.code === "missing_shot").map(f => f.shot);
+    return (d.verdict !== "retake" && shots.length === 1 && /everything included/i.test(shots[0])) || say(d) + " " + shots.join("|"); });
+  t("…with the bagged board laid out with its contents, it passes", () => {
+    const ps = boxOnly(); ps[6] = photo(7, { shots: ["Everything Included"] });
+    const d = decide(listing({ title: "Gigabyte Z890 AORUS MASTER", condition: "New", n: 7 }), MOBO,
+      report({ n: 7, photos: ps, in_static_bag: true, serial: "not_shown",
+        missing_shots: ["Top of Board", "Front Side of Board", "Back Side of Board", "Closeup of I/O Panel"] }));
+    return !d.findings.some(f => f.code === "missing_shot" || f.code === "retake") || say(d); });
+  t("…a USED board in a bag still owes the board views", () => {
+    const d = decide(listing({ title: "Gigabyte Z890 AORUS MASTER", condition: "Good", n: 7 }), MOBO,
+      report({ n: 7, photos: boxOnly(), in_static_bag: true,
+        missing_shots: ["Top of Board", "Front Side of Board", "Back Side of Board", "Closeup of I/O Panel"] }));
+    return d.verdict === "retake" || say(d); });
+
+  // MPL Garmin Fenix 9 on New Open Box: the watch is seen in its open box.
+  const NOB = { slug: "new-open-box", shots: ["Front of Box", "Back of Box", "Everything Included", "Top of Device", "Bottom of Device"]
+    .map(label => ({ label, cond: null })) };
+  t("New Open Box: a device seen in its open box owes no Bottom of Device", () => {
+    const ps = shotsAre(["Front of Box", "Back of Box", "Everything Included", "Top of Device"]);
+    const d = decide(listing({ title: "New Garmin Fenix 9 Pro 51mm Smartwatch AA5171", condition: "New Open Box", n: 4 }), NOB,
+      report({ n: 4, photos: ps, missing_shots: ["Bottom of Device"] }));
+    return !d.findings.some(f => /bottom of device/i.test(f.shot || "")) || say(d); });
+  t("…but with no photo of the device at all it is still owed", () => {
+    const ps = shotsAre(["Front of Box", "Back of Box"]);
+    const d = decide(listing({ title: "New Garmin Fenix 9 Pro", condition: "New Open Box", n: 2 }), NOB,
+      report({ n: 2, photos: ps, missing_shots: ["Everything Included", "Top of Device", "Bottom of Device"] }));
+    return d.findings.some(f => /bottom of device/i.test(f.shot || "") || f.code === "retake") || say(d); });
+
+  // Gaming PCs: no serial photo (WSP PowerSpec, LEE CyberPower).
+  const GPC = { slug: "gaming-pcs", shots: [{ label: "Front of PC (On)", cond: null }, { label: "Settings About Page", cond: null },
+    { label: "Back of PC", cond: null }] };
+  t("a Gaming PC is never asked for a serial photo", () => {
+    const ps = shotsAre(["Front of PC (On)", "Settings About Page", "Back of PC"]);
+    const d = decide(listing({ title: "Custom PC Core i9-13900K 64GB RAM 2TB SSD RTX 4070 Ti", n: 3 }), GPC,
+      report({ n: 3, photos: ps, serial: "not_shown" }));
+    return !d.findings.some(f => /serial/i.test(f.shot || "")) || say(d); });
+
+  // LEE LG monitor: two port closeups (7, 8), then the serial (9).
+  const MON = { slug: "monitors", shots: [
+    { label: "Front of Monitor", cond: null }, { label: "Back of Monitor", cond: null }, { label: "Side of Monitor", cond: null },
+    { label: "Opposite Side of Monitor", cond: null }, { label: "Closeup of Ports", cond: null }, { label: "Closeup of Serial/Model Info", cond: null }] };
+  t("a second closeup of the same slot stays beside the first", () => {
+    const ps = shotsAre(["Front of Monitor", "Back of Monitor", "Side of Monitor", "Opposite Side of Monitor", "Closeup of Ports", "Closeup of Ports", "Closeup of Serial/Model Info"],
+      { 5: { whole_item: false }, 6: { whole_item: false }, 7: { whole_item: false } });
+    const d = decide(listing({ title: "LG 27\" 27GX790A-B QHD OLED Gaming Monitor", n: 7 }), MON, report({ n: 7, photos: ps }));
+    return !d.reorder || say(d) + " " + d.reorder.suggested; });
+}
+
 console.log(`
 replay: ${agreeN}/${scored} agree with Ethan · second look on ${seconds} of ${notPass} not-pass (was all ${notPass}) · card: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

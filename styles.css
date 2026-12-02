@@ -6876,6 +6876,102 @@ input.vr-up-input[type="file"] {
     user-select: none;
 }
 
+/* One-calendar range picker (2026-12-01) — replaced the two native pickers
+   above in the Variance Replies upload panel. The .vr-daterange pill is reused
+   as the trigger so the field looks the same at rest. */
+.vr-rangepick { position: relative; display: inline-block; }
+.vr-rangepick-btn {
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--slate-charcoal);
+    white-space: nowrap;
+}
+.vr-rangepick-btn svg { color: #64748b; flex: 0 0 auto; }
+.vr-rangepick-empty { color: #94a3b8; }
+.vr-rangepick-pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 50;
+    width: 268px;
+    max-width: calc(100vw - 32px);
+    box-sizing: border-box;
+    padding: 10px;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+}
+.vr-cal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--slate-charcoal);
+    margin-bottom: 6px;
+}
+.vr-cal-nav {
+    width: 28px; height: 28px;
+    border: none; border-radius: 8px;
+    background: transparent;
+    font-size: 18px; font-weight: 800; line-height: 1;
+    color: #475569;
+    cursor: pointer;
+}
+.vr-cal-nav:hover { background: #f1f5f9; }
+.vr-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px 0; }
+.vr-cal-dow span {
+    text-align: center;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #94a3b8;
+    padding: 2px 0 4px;
+}
+.vr-cal-day {
+    height: 32px;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+    cursor: pointer;
+    border-radius: 8px;
+}
+.vr-cal-day:hover { background: #f1f5f9; }
+.vr-cal-day.is-today { box-shadow: inset 0 0 0 1.5px #cbd5e1; }
+.vr-cal-day.is-in { background: #eff6ff; color: #1d4ed8; border-radius: 0; }
+.vr-cal-day.is-start,
+.vr-cal-day.is-end { background: #2563eb; color: #fff; }
+.vr-cal-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #f1f5f9;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #94a3b8;
+}
+.vr-cal-chip {
+    border: 1.5px solid #e2e8f0;
+    background: #fff;
+    border-radius: 7px;
+    padding: 3px 8px;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #475569;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.vr-cal-chip:hover { border-color: #93c5fd; color: #1d4ed8; }
+
 /* Parsed-file chip — replaces the file input once a file is loaded */
 .vr-file-chip {
     display: inline-flex;
@@ -19015,6 +19111,40 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
 /* The no-photos alarm, visible from whichever tab is open. */
 .lh-tab-bad { background: #d1443b; color: #fff; }
 
+/* LISTING HEALTH NOTES, ONE TAB PER TOOL (2026-12-01). Same tabs as the page's;
+   a tab with nothing waiting is grayed out and cannot be picked. Four of them
+   share the row equally, and the tab already names the tool, so the section's
+   own heading and its top rule step aside. */
+/* ⚠️ flex-shrink: 0. The notes body is a fixed-height flex COLUMN, and a flex
+   item with overflow-x:auto may shrink to nothing — the tab strip was being
+   squeezed to its 1px border, so the tabs were there and nobody could see them
+   (Ethan, 2026-12-01: "I am not seeing the 4 tabs"). */
+/* ⚠️ The box has 20px of padding (.manage-content) ABOVE the sticky strip, and
+   notes scrolled up showed through it (Ethan, 2026-12-01: "you can see the stuff
+   go up behind it"). The strip sticks at -20px and carries that 20px itself, in
+   the box's own grey, so nothing shows above the tabs. */
+#listingHealthToolBody .lh-tabs { position: sticky; top: -20px; margin-top: -20px; padding-top: 20px; z-index: 2;
+    background: linear-gradient(#f9fafb 0 20px, var(--cb-card, #fff) 20px); flex-shrink: 0; min-height: 60px; box-sizing: border-box; }
+#listingHealthToolBody .lh-tab-body { flex-shrink: 0; }
+/* NO JUMP BETWEEN TABS (Ethan, 2026-12-01: "It glitches when switching tabs
+   that have and don't have a scroll bar"). The scrollbar's room is always kept,
+   so a short tab is as wide as a long one, and the box keeps one height
+   whichever tab is open. */
+#listingHealthToolBody { scrollbar-gutter: stable; min-height: min(72vh, 680px); }
+/* No Cleared drawer in the notes (Ethan, 2026-12-01: "I don't need the cleared
+   tab in listing health notes"). Cleared notes are still kept in the tables. */
+#listingHealthToolBody .lh-tool-done { display: none; }
+#listingHealthToolBody .lh-tab { flex: 1 1 0; min-width: 120px; }
+.lh-tab.lh-tab-empty { color: var(--cb-faint, #8a94a3); opacity: .55; }
+.lh-tab.lh-tab-empty:disabled { cursor: default; }
+.lh-tab.lh-tab-empty:disabled:hover { color: var(--cb-faint, #8a94a3); }
+.lh-tab-body > .lh-tool-h, .lh-tab-body > .lh-tool-pq > .lh-tool-h { display: none; }
+.lh-tab-body > .lh-tool-pq { margin-top: 0; padding-top: 0; border-top: 0; }
+/* A note's evidence: the photos now, the guide, the order wanted. */
+.lh-ev { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--cb-line, #e3e8ee); min-width: 0; }
+.lh-ev .lr-strip, .lh-ev .lr-guide-strip { max-width: 100%; overflow-x: auto; }
+.lh-ev-k { margin-top: 2px; }
+
 /* ALL CLEAR IS ONE LINE. This section is an alarm whose correct reading is
    zero, and it is directly above a working queue — given a full-height empty
    state it would push the actual work off the screen every single day for the
@@ -19471,7 +19601,9 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
 /* Send Back, per note. The same quiet button as Clear: it is one of two ways a
    note ends, not an alarm. Right-aligned so it never reads as part of the
    evidence above it. */
-.lh-tool-send { display: flex; justify-content: flex-end; margin-top: 7px; }
+/* gap: Send Back and Needs New Photos sit side by side (2026-12-01: "separate
+   the buttons more rather than them touching"). */
+.lh-tool-send { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 7px; }
 .lh-tool-send-btn {
     padding: 4px 10px; border-radius: 7px; border: 1px solid #cbd5e1;
     background: #fff; color: #334155; font-size: 11px; font-weight: 700;
@@ -20229,6 +20361,7 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
     box-shadow: 0 0 0 3px rgba(31, 157, 87, .12);
 }
 .lt-ask-hint { font-size: 11px; font-weight: 650; color: var(--lta-faint); line-height: 1.45; }
+.lt-ask-hint.lt-ask-hint-warn { color: #a5660f; }
 
 /* --- actions --- */
 /* ⚠️ THE BUTTONS ARE ONE WIDTH — the widest label's (Ethan, 2026-09-30: "make
@@ -27700,6 +27833,8 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .lr-sort { margin-left: auto; font-size: 11.5px; color: var(--cb-muted); }
 /* Four filters, one width each (pills-same-size). */
 .lr-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+/* Whole Team / Just Mine — two, one width each. */
+.lr-filters-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .lr-filter { min-height: 34px; border-radius: 9px; border: 1px solid var(--cb-line); background: var(--cb-card); color: var(--cb-muted); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .lr-filter-on { background: var(--slate-charcoal, #1b1f24); border-color: var(--slate-charcoal, #1b1f24); color: #fff; }
 .lr-rows { flex: 1; overflow-y: auto; max-height: 640px; }
@@ -27718,6 +27853,67 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .lr-c-ph { background: var(--cb-gold-tint); color: #8a5a00; }
 .lr-c-ti { background: #e8f0fb; color: #24569c; }
 .lr-c-ca { background: #f0eafb; color: #5b3aa6; }
+/* --- THE DETAILS CHECK (listing-details, 0218): the Details and Re-List boxes.
+   Designed with Ethan 2026-11-30 (prototypes/details-check-demo.html). The
+   prefix is dtk- because dc- is taken (.dc-tbl carries min-width: 760px). --- */
+.lr-c-de { background: #e7f6f3; color: #0f6b5c; }
+.lr-c-rl { background: var(--cb-gold-tint); color: #8a5a00; }
+/* All on its own row above the four kinds (2026-11-30); an empty kind greys out. */
+.lr-filters.lr-filters-1 { grid-template-columns: minmax(0, 1fr); margin-bottom: 6px; }
+.lr-filter.lr-filter-done, .lr-filter.lr-filter-done:hover { opacity: .45; cursor: default; background: var(--cb-panel-2, #f6f8fa); color: var(--cb-faint, #8a94a3); }
+.dtk-test { margin-left: auto; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: #eef2ff; color: #3730a3; }
+.dtk-sec { display: block; font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #475569; margin: 14px 0 0; }
+.dtk-rows { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 4px; }
+.dtk-row { border: 1px solid var(--cb-line, #e2e8f0); border-radius: 12px; padding: 10px 12px; background: #fff; }
+.dtk-row-skip { background: #fafafa; }
+.dtk-row-skip .dtk-now, .dtk-row-skip .dtk-was-v { opacity: .55; }
+.dtk-row-err { border-color: #e5484d; box-shadow: 0 0 0 2px #fde2e2; }
+.dtk-f { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px; color: #0f172a; margin-bottom: 8px; flex-wrap: wrap; }
+.dtk-keep { margin-left: auto; font-weight: 600; font-size: 12px; color: #64748b; display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.dtk-tag { font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; }
+.dtk-tag-miss { background: #fdf3e1; color: #8a5a00; }
+.dtk-tag-must { background: #fcecec; color: #b4352d; }
+.dtk-cols { display: grid; grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr); gap: 8px; align-items: start; }
+.dtk-k { display: block; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #64748b; margin-bottom: 4px; }
+.dtk-was-v { display: block; font-size: 14px; color: #b4352d; text-decoration: line-through; text-decoration-thickness: 1.5px; word-break: break-word; }
+.dtk-empty { font-size: 14px; color: #a16207; font-weight: 700; }
+.dtk-plain { font-size: 14px; color: #0f172a; }
+.dtk-where { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.dtk-where span { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: #eef1f4; color: #475569; }
+.dtk-arrow { align-self: center; text-align: center; color: #94a3b8; font-weight: 900; padding-top: 16px; }
+.dtk-now input, .dtk-now select { width: 100%; box-sizing: border-box; font-size: 14px; font-weight: 700; padding: 8px 10px; border-radius: 8px; border: 1.5px solid #9fd8cc; background: #f6fcfa; color: #0f172a; font-family: inherit; }
+.dtk-now input.dtk-blank, .dtk-now select.dtk-blank { border-color: #f2c48a; background: #fffaf2; }
+.dtk-now input:focus, .dtk-now select:focus, .dtk-ta:focus { outline: none; border-color: #0f6b5c; }
+.dtk-move { display: inline-block; font-size: 14px; font-weight: 800; color: #0f6b5c; padding: 7px 0; }
+.dtk-src { display: block; font-size: 12px; color: #0f6b5c; margin-top: 5px; }
+.dtk-src-warn { color: #a16207; }
+.dtk-src-bad { color: #b4352d; font-weight: 700; }
+.dtk-proof { display: flex; gap: 10px; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #e2e8f0; }
+.dtk-proof button { flex: 0 0 auto; width: 56px; height: 56px; padding: 0; border: 1.5px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #f8fafc; cursor: zoom-in; position: relative; }
+.dtk-proof img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dtk-pn { position: absolute; left: 3px; top: 3px; background: rgba(15, 23, 42, .8); color: #fff; font-size: 10px; font-weight: 800; border-radius: 4px; padding: 0 4px; }
+.dtk-proof span { font-size: 13px; color: #334155; line-height: 1.35; }
+.dtk-picks { display: flex; flex-direction: column; gap: 6px; }
+.dtk-pick { display: flex; gap: 8px; align-items: center; font-size: 14px; padding: 7px 10px; border: 1.5px solid #e2e8f0; border-radius: 8px; cursor: pointer; }
+.dtk-pick small { margin-left: auto; color: #64748b; font-size: 11px; font-weight: 700; }
+.dtk-pick.on { border-color: #0f6b5c; background: #f6fcfa; }
+.dtk-pick input[type=text] { border: 0; border-bottom: 1.5px solid #cbd5e1; font-size: 14px; padding: 2px 4px; width: 150px; font-family: inherit; }
+.dtk-ta { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 1.5px solid #f2c48a; background: #fffaf2; resize: vertical; }
+.dtk-auto { margin-top: 12px; padding: 8px 10px; border-radius: 8px; background: #f6f8fa; font-size: 12px; color: #475569; }
+.dtk-auto b { color: #0f172a; }
+.dtk-title { margin-top: 12px; }
+.dtk-err { font-size: 13px; font-weight: 700; color: #b4352d; margin: 8px 0 0; }
+.dtk-relist { display: grid; grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr); gap: 8px; align-items: center; margin: 10px 0 4px; }
+.dtk-relist .dtk-arrow { padding-top: 0; }
+.dtk-coll { border: 1px solid var(--cb-line, #e2e8f0); border-radius: 10px; padding: 10px 12px; font-size: 14px; font-weight: 800; color: #0f172a; }
+.dtk-coll small { display: block; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #64748b; margin-bottom: 3px; }
+.dtk-coll-was { color: #b4352d; text-decoration: line-through; }
+.dtk-coll-to { border-color: #9fd8cc; background: #f6fcfa; color: #0f6b5c; }
+.dtk-did { margin: 4px 0 10px 18px; padding: 0; font-size: 13px; color: #334155; }
+/* Full Listing Review, paused 2026-11-30: greyed, no Start. */
+.lr-job.lr-job-paused { opacity: .6; filter: grayscale(1); }
+@media (max-width: 640px) { .dtk-cols, .dtk-relist { grid-template-columns: 1fr; } .dtk-arrow { display: none; } }
+
 .lr-c-bad { background: var(--cb-red-tint); color: #b4352d; }
 .lr-list-f { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--cb-line); font-size: 12px; color: var(--cb-muted); }
 .lr-detail { flex: 1; min-width: 0; border: 1px solid var(--cb-line); border-radius: 14px; background: var(--cb-card); }
@@ -27741,6 +27937,17 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .lr-say { margin: 0; font-size: 13px; color: var(--cb-muted); line-height: 1.5; }
 .lr-why { margin: 0; font-size: 12.5px; }
 .lr-diff { display: flex; flex-direction: column; gap: 3px; font-size: 13px; background: #f6f8fa; border-radius: 8px; padding: 9px 11px; }
+/* Title vs spec table: both places side by side (2026-12-02). */
+.lr-sp { display: flex; flex-direction: column; gap: 6px; background: #f6f8fa; border-radius: 8px; padding: 10px 12px; margin: 6px 0 2px; }
+.lr-sp-row { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: baseline; font-size: 13px; }
+.lr-sp-k { font-size: 11px; font-weight: 750; letter-spacing: .02em; text-transform: uppercase; color: #6b7480; }
+.lr-sp-v { color: #1f2933; overflow-wrap: anywhere; }
+.lr-sp-mark { background: #fde7c4; color: #7a4a06; font-weight: 750; border-radius: 4px; padding: 0 3px; }
+.lr-sp-go { align-self: flex-start; border: 0; background: none; padding: 2px 0; font: inherit; font-size: 12.5px; font-weight: 700; color: #1d5fa8; cursor: pointer; }
+.lr-sp-go:hover { text-decoration: underline; }
+@media (max-width: 600px) { .lr-sp-row { grid-template-columns: 1fr; gap: 2px; } }
+.lr-lv-modal tr.lr-lv-hit > td, .lr-lv-modal tr.lr-lv-hit > th { background: #fde7c4 !important; box-shadow: inset 0 0 0 9999px rgba(253,231,196,.5); }
+.lr-lv-modal tr.lr-lv-hit > td:first-child { box-shadow: inset 3px 0 0 #c77d0e; }
 .lr-old { color: #8a95a3; text-decoration: line-through; }
 .lr-new { font-weight: 700; color: var(--cb-ink); }
 .lr-acts { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -27771,7 +27978,9 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .lr-today-h { display: flex; align-items: baseline; gap: 12px; }
 .lr-today-h h2, .lr-screen-h h2 { margin: 0; font-size: 22px; font-weight: 800; color: var(--cb-ink); }
 .lr-today-h span { font-size: 13.5px; color: var(--cb-muted); }
-.lr-jobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+/* One row, one equal column per job (Ethan, 2026-12-01: "one row and 3 columns
+   instead of 2 rows 2 columns") — however many jobs the reader holds. */
+.lr-jobs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; }
 .lr-job { display: flex; gap: 18px; align-items: center; padding: 18px 20px; border: 1px solid var(--cb-line); border-radius: 14px; background: var(--cb-card); }
 .lr-job-go { background: #f6fbf8; border-color: #bfe3cc; }
 .lr-job-t { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
@@ -27879,6 +28088,7 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
     .lr-one-main { border-right: 0; border-bottom: 1px solid var(--cb-line); }
     .lr-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .lr-jobs, .lr-bottom { grid-template-columns: 1fr; }
+    .lr-jobs { grid-auto-flow: row; }
 }
 
 /* The photo viewer's ‹ › and count, shown only when it was opened on a set
@@ -28002,6 +28212,20 @@ button.lr-part-note { display: block; margin-top: 6px; padding: 0; border: 0; ba
 button.lr-part-note:hover { text-decoration: underline; }
 /* Notes Only (0203): something to read, not a flag — the title-check blue, not red. */
 .lr-c-notes { background: #e8f0fb; color: #24569c; }
+/* The mixed Spot Check (0221, 2026-12-01): one card per pass, answered ones dimmed below. */
+.lr-sp-intro { margin: 0 0 14px; font-size: 13px; color: var(--cb-muted, #5b6472); }
+.lr-sp-list { display: flex; flex-direction: column; gap: 14px; }
+.lr-sp { border: 1px solid var(--cb-line); border-radius: 14px; background: var(--cb-card); padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.lr-sp.lr-sp-done { opacity: .7; }
+.lr-sp .lr-meta .lr-chip { margin-right: 4px; }
+.lr-sp-said { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border-radius: 10px; font-size: 13px; }
+.lr-sp-said.lr-sp-ok { background: #eaf6ef; color: #1f7a45; }
+.lr-sp-said.lr-sp-miss { background: #fdeceb; color: #b4352d; }
+.lr-sp-said span { color: inherit; font-weight: 500; }
+/* A one-click fix saving in the background (2026-12-01): the box steps back, the listing stays usable. */
+.lr-c-saving { background: #eaf6ef; color: #1f7a45; }
+.lr-fix.lr-fix-saving { opacity: .75; }
+.lr-fix.lr-fix-saving .lr-fix-h b { display: inline-flex; align-items: center; gap: 6px; }
 .lr-back.lr-back-notes { background: #e8f0fb; }
 .lr-back.lr-back-notes b { color: #24569c; }
 .lr-fr-notes { width: 100%; }
@@ -28326,6 +28550,55 @@ div.lr-part-note { margin-top: 6px; }
     #prjFormModal .prj-form-btn { min-width: 0; flex: 1 1 0; }
 }
 
+/* Full Listing Review takes over from the Spot Check (2026-11-30): how many
+   reviews are ready, on Today and on each store pill; the photo check's word
+   on each listing; the guide under the photos. */
+.lr-store-ns { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 4px 0 2px; max-width: 420px; }
+.lr-store-n { min-height: 30px; border-radius: 8px; border: 1px solid var(--cb-line); background: var(--cb-card); color: var(--cb-ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.lr-store-n b { font-size: 13px; font-weight: 800; margin-left: 3px; }
+.lr-store-n:hover { background: #f7f9fb; }
+.lr-store-n-off { color: var(--cb-muted); }
+.lr-store-n-off b { font-weight: 700; }
+.lr-fr-stores { grid-template-columns: repeat(5, 76px); }
+.lr-filter-n { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 3px; border-radius: 999px; background: var(--cb-sage-tint); color: #178048; font-size: 11px; font-weight: 800; }
+.lr-filter-on .lr-filter-n { background: rgba(255,255,255,.18); color: #fff; }
+.lr-filter-n-off { background: transparent; color: inherit; opacity: .6; }
+.lr-c-dim { background: #eef1f4; color: var(--cb-muted); }
+.lr-guide-h { display: block; margin-top: 14px; }
+/* In the review the description scrolls once it is long (Ethan, 2026-11-30:
+   "maybe have a scrollbar once the description gets too long"); the
+   read-only View Listing keeps it open in full. */
+.lr-lv:not(.lr-lv-view) .lr-desc-body { max-height: 480px; overflow-y: auto; padding-right: 6px; }
+/* Start with Clear N Missed under it (0215). */
+.lr-job-acts { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.lr-clear-missed { font-size: 12px; white-space: nowrap; }
+/* "OVL · Top 10 By Price" on the left (Ethan, 2026-11-30); Clear Missed on the right. */
+.lr-fr-list .lr-list-h .lr-sort { margin-left: 0; }
+.lr-fr-list .lr-list-h .lr-clear-missed { margin-left: auto; }
+/* Full Listing Review photos (2026-11-30): the photo being flagged is outlined
+   red, not black — it is a flag. Zoom is its own corner button, so flagging
+   never takes the zoom away. */
+.lr-ph-cell { position: relative; flex: 0 0 auto; display: inline-flex; }
+.lr-ph-flag { outline: 3px solid #d1443b; outline-offset: 2px; }
+.lr-ph-zoom { position: absolute; right: 4px; bottom: 4px; z-index: 2; width: 24px; height: 24px; padding: 0; border-radius: 12px; border: 1px solid rgba(27,31,36,.15);
+    background: rgba(255,255,255,.92); color: #1b1f24; font-size: 14px; line-height: 1; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.lr-ph-zoom:hover { background: #fff; border-color: #1b1f24; }
+/* The guide row in a full review (2026-11-30): the listing photos' own button,
+   same size, with the shot's name under it. ⤢ bottom-right of the picture;
+   Missing / If Needed bottom-left. */
+.lr-gcell { flex-direction: column; align-items: center; width: 76px; }
+.lr-gcell .lr-ph-zoom { top: 48px; bottom: auto; }
+.lr-glab { display: block; width: 76px; margin-top: 4px; font-size: 10px; font-weight: 700; line-height: 1.3; color: var(--cb-muted); text-align: center; overflow-wrap: anywhere; }
+.lr-gph-cond { border-style: dashed; }
+.lr-gph-cond img { opacity: .75; }
+.lr-gph-none { font-size: 9.5px; font-weight: 800; line-height: 1.25; color: var(--cb-faint, #9aa4b0); text-transform: uppercase; padding: 6px; }
+.lr-gtag { position: absolute; left: 4px; bottom: 4px; z-index: 1; padding: 1px 5px; border-radius: 6px; font-size: 9px; font-weight: 800;
+    background: rgba(255,255,255,.92); color: var(--cb-muted); border: 1px solid var(--cb-line); }
+.lr-gtag-miss { background: #d1443b; color: #fff; border-color: #d1443b; }
+.lr-guide-row { align-items: flex-start; }
+
+/* Being Rechecked: a title changed in Shopify shows what it was (2026-12-01). */
+.lr-wait .lr-wait-was { display: block; margin-top: 2px; }
 /* =========================================================================
    DEVELOPMENT SUITE — only its door lives here (2026-11-19)
    =========================================================================
