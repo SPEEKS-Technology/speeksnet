@@ -55542,7 +55542,15 @@ function _qpReviewsOf(d, store) {
     const dim = new Date(Date.UTC(+d.today.slice(0, 4), +d.today.slice(5, 7), 0)).getUTCDate();
     const track = dom ? Math.round(mtd / dom * dim) : 0;
     const best = cur.reduce((b, r) => (Number(r.reviews_today) || 0) > (b ? Number(b.reviews_today) || 0 : 0) ? r : b, null);
-    return { mtd, prev, goal, track, stars: last ? Number(last.five_star_mtd) || 0 : 0, best,
+    // THE 1ST CARRIES LAST MONTH'S TOTAL (Ethan, 2026-12-02: "It should be
+    // showing the new month totals?" — the district card read 208 on Dec 2).
+    // PayMore's Day End report for the 1st has not rolled its five-star MTD over
+    // yet: Oct 1 and Dec 1 both came in as last month's total plus the day's own
+    // (BAL Dec 1: 34 + 2 = 36), and it resets on the 2nd. So on the 1st the
+    // month so far is just that day's five-star count. A month whose first
+    // report is the 2nd or later (Nov 1 was a Sunday) is already right.
+    const stars = !last ? 0 : last.date.slice(8) === '01' ? Number(last.five_star_today) || 0 : Number(last.five_star_mtd) || 0;
+    return { mtd, prev, goal, track, stars, best,
              days: _qpFacts(d, store).slice(-14).map(r => Number(r.reviews_today) || 0), left: dim - dom };
 }
 // CALENDAR DAYS, AS THE LIVE BOARD COUNTS THEM (Ethan, 2026-11-08: "Are these
