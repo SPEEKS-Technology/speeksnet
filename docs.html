@@ -981,51 +981,6 @@
     </div>
 </div>
 
-<div class="modal-menu manage-menu" id="varianceInputModal">
-    <div class="modal-header tool-head">
-      <div class="tool-head-main">
-        <span class="tool-head-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
-        <div class="tool-head-titles">
-          <span class="tool-head-eyebrow">SPEEKS Tools</span>
-          <span class="tool-head-title">Submit Variance Report</span>
-          <span class="tool-head-sub">Upload the weekly variance for a store.</span>
-        </div>
-      </div>
-      <button class="modal-close-btn" onclick="closeAllModals()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-    </div>
-    <div class="manage-content">
-        <label class="form-label-caps">Store</label>
-        <select id="vi-store" class="form-input-lg" style="margin-bottom: 15px;" onchange="loadVarianceStoreEmployees()">
-            <option value="OVL">OVL</option>
-            <option value="LEE">LEE</option>
-            <option value="WSP">WSP</option>
-            <option value="MPL">MPL</option>
-            <option value="BAL">BAL</option>
-        </select>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px;">
-            <div>
-                <label class="form-label-caps">Date From</label>
-                <input type="date" id="vi-date-from" class="form-input-lg" style="margin: 0;">
-            </div>
-            <div>
-                <label class="form-label-caps">Date To</label>
-                <input type="date" id="vi-date-to" class="form-input-lg" style="margin: 0;">
-            </div>
-        </div>
-
-        <label class="form-label-caps">Store Overall Variance %</label>
-        <input type="number" id="vi-store-pct" class="form-input-lg" step="0.01" placeholder="e.g. -2.45" style="margin-bottom: 15px;">
-
-        <label class="form-label-caps">Employees</label>
-        <div id="vi-employees" style="display: flex; flex-direction: column; gap: 8px;"></div>
-    </div>
-    <div class="manage-footer flex-end">
-        <button class="btn-secondary" onclick="closeAllModals()">Cancel</button>
-        <button id="vi-submit-btn" class="btn-primary" onclick="submitVarianceReport()">Submit Report</button>
-    </div>
-</div>
-
 <div class="modal-menu manage-menu" id="patchNotesManageModal">
     <div class="modal-header tool-head">
       <div class="tool-head-main">
@@ -1264,7 +1219,6 @@
       <div class="tools-group-label">Store Ops</div>
       <a class="tools-item dynamic-module-flex role-district-manager role-ceo" data-mobile="hide" data-tablet="show" data-feature="tool-submit-scores" onclick="_closeToolsPanel(); openScorecardModal();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></span>Submit Scores</a>
       <a class="tools-item dynamic-module-flex role-district-manager" data-feature="tool-manager-checklist" onclick="_closeToolsPanel(); toggleManagerChecklist();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></span>Manager Checklist</a>
-      <a class="tools-item dynamic-module-flex role-district-manager" data-mobile="hide" data-feature="tool-variance-report" onclick="_closeToolsPanel(); toggleVarianceInput();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></span>Submit Variance Report</a>
       <a class="tools-item dynamic-module-flex role-district-manager role-ceo role-manager role-owner-manager" data-feature="tool-store-comment" onclick="_closeToolsPanel(); toggleSendCommentModal();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></span>Send Store Comment</a>
       <a class="tools-item dynamic-module-flex role-district-manager" data-mobile="hide" data-tablet="show" data-feature="tool-store-comment-drafts" onclick="_closeToolsPanel(); openDailyBriefReview();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span>Daily Store Messages</a>
     </div>

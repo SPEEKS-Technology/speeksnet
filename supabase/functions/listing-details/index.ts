@@ -989,6 +989,29 @@ async function recheck() {
 
 // --- Listing Health Notes: the Not Wrong notes ------------------------------------------
 
+
+// The listing's photos as they are now, for a note on Listing Health Notes
+// (Ethan, 2026-12-01: "I need to see more information on these notes to know
+// if what the user said is actually correct"). Small and large, in order, so
+// "photo 4" in a note can be looked at. Best-effort: a failure shows no photos.
+async function notePhotos(store: string, ids: string[]): Promise<Map<string, { thumb: string; url: string }[]>> {
+  const out = new Map<string, { thumb: string; url: string }[]>();
+  if (!ids.length) return out;
+  try {
+    const { shop, token } = await shopFor(store);
+    for (let i = 0; i < ids.length; i += 25) {
+      const d = await gql(shop, token, `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product { id
+          media(first: 30) { nodes { ... on MediaImage { image {
+            thumb: url(transform: { maxWidth: 240, maxHeight: 240 })
+            big: url(transform: { maxWidth: 1200, maxHeight: 1200 }) } } } } } } }`, { ids: ids.slice(i, i + 25) });
+      for (const p of (d?.nodes || []).filter(Boolean)) {
+        out.set(p.id, (p.media?.nodes || []).filter((n: any) => n?.image).map((n: any) => ({ thumb: n.image.thumb, url: n.image.big })));
+      }
+    }
+  } catch (_) { /* no photos rather than no notes */ }
+  return out;
+}
+
 async function feedback(days: number) {
   const since = new Date(Date.now() - days * 864e5).toISOString();
   const all = await rows(`listing_details?test=is.false&decided_at=gte.${since}&status=in.(done,dismissed)&select=*&order=decided_at.desc&limit=500`);
@@ -1010,6 +1033,10 @@ async function feedback(days: number) {
     }
   }
   const waiting = notes.filter(n => !n.triaged && String(n.note || "").trim());
+  for (const st of [...new Set(waiting.map(n => n.store))]) {
+    const ph = await notePhotos(st, [...new Set(waiting.filter(n => n.store === st).map(n => n.productId))] as string[]);
+    for (const n of waiting) if (n.store === st) n.photos = ph.get(n.productId) || [];
+  }
   const label: Record<string, string> = { wrong: "Said A Detail Was Wrong", items: "Said What's Included Was Wrong", blank: "Suggested A Blank Row", all: "Whole Card Marked Not Wrong", relist: "Said To Re-List" };
   const groups = Object.keys(label).map(k => ({ code: k, label: label[k], rows: waiting.filter(n => n.kind === k), n: waiting.filter(n => n.kind === k).length })).filter(g => g.n);
   const ask = waiting.length ? `The SPEEKSNET Details Check (listing-details) said these listings had wrong or missing details, and a store manager said it was wrong. For each: work out whether the check or the store is right, quote the evidence, and propose the rule change before changing anything.\n\n`

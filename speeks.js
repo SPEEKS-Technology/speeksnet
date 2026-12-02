@@ -4920,113 +4920,15 @@ async function fetchVarianceData() {
     }
 }
 
-// --- 10b. VARIANCE INPUT TOOL ---
-function toggleVarianceInput() {
-    closeAllModals();
-    const modal = document.getElementById('varianceInputModal');
-    if (!modal) return;
-    modal.classList.add('show');
-    lockAndBlurScreen();
-    loadVarianceStoreEmployees();
-}
-
-async function loadVarianceStoreEmployees() {
-    const store = document.getElementById('vi-store')?.value;
-    const container = document.getElementById('vi-employees');
-    if (!container || !store) return;
-    container.innerHTML = '';
-
-    // The manager variance widget used to keep liveVarianceDataCache warm; with
-    // it gone, fetch on demand so this tool can still pre-fill the last report's
-    // %s. Best-effort — a blank pre-fill is fine if the fetch fails.
-    if (!liveVarianceDataCache || Object.keys(liveVarianceDataCache).length === 0) {
-        try {
-            const r = await fetch(`${VARIANCE_API_URL}?v=${Date.now()}`);
-            liveVarianceDataCache = await r.json();
-        } catch (_) { /* pre-fill is optional */ }
-    }
-
-    // Get users for this store from auth cache
-    let storeUsers = [];
-    try {
-        const authData = JSON.parse(localStorage.getItem('speeksAuthCache') || '{}');
-        storeUsers = (authData.users || []).filter(u => userInStore(u, store));
-    } catch (_) {}
-
-    // Build a map of existing variance % from the last report for this store
-    const lastPcts = {};
-    const cached = liveVarianceDataCache?.[store];
-    if (cached?.employees?.length > 0) {
-        cached.employees.forEach(e => { lastPcts[e.name.toLowerCase()] = e.val; });
-    }
-
-    if (storeUsers.length === 0) {
-        container.innerHTML = '<div style="color:#888; font-size:13px; text-align:center; padding:10px;">No users found for this store.</div>';
-        return;
-    }
-
-    storeUsers.forEach(u => {
-        const existingPct = lastPcts[u.name.toLowerCase()] ?? '';
-        addVarianceEmployeeRow(u.name, existingPct);
-    });
-}
-
-function addVarianceEmployeeRow(name, pct) {
-    const container = document.getElementById('vi-employees');
-    if (!container) return;
-    const row = document.createElement('div');
-    row.style.cssText = 'display: grid; grid-template-columns: 1fr 110px; gap: 8px; align-items: center;';
-    row.dataset.empName = name;
-    row.innerHTML = `
-        <span class="vi-emp-name" style="font-size: 13px; font-weight: 600; color: var(--slate-charcoal); padding: 0 4px;">${escapeHtml(String(name))}</span>
-        <input type="number" class="form-input-lg vi-emp-pct" placeholder="%" step="0.01" value="${pct !== '' ? pct : ''}" style="margin: 0; text-align: right;">`;
-    container.appendChild(row);
-}
-
-async function submitVarianceReport() {
-    const store = document.getElementById('vi-store')?.value;
-    const dateFrom = document.getElementById('vi-date-from')?.value;
-    const dateTo = document.getElementById('vi-date-to')?.value;
-    const storePct = parseFloat(document.getElementById('vi-store-pct')?.value);
-    const btn = document.getElementById('vi-submit-btn');
-
-    if (!store || !dateFrom || !dateTo || isNaN(storePct)) {
-        alert('Please fill in the store, date range, and store variance %.');
-        return;
-    }
-    if (dateFrom > dateTo) {
-        alert('Date From must be before Date To.');
-        return;
-    }
-
-    const employees = [];
-    document.querySelectorAll('#vi-employees > div[data-emp-name]').forEach(row => {
-        const name = row.dataset.empName;
-        const pct = parseFloat(row.querySelector('.vi-emp-pct')?.value);
-        if (name && !isNaN(pct)) employees.push({ name, pct });
-    });
-
-    btn.textContent = 'Submitting...';
-    btn.disabled = true;
-
-    try {
-        const res = await fetch(VARIANCE_API_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ store, dateFrom, dateTo, storePct, employees })
-        });
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
-        alert(`Variance report for ${store} submitted successfully!`);
-        closeAllModals();
-        fetchVarianceData();
-    } catch (e) {
-        alert('Failed to submit: ' + (e.message || 'Unknown error'));
-    } finally {
-        btn.textContent = 'Submit Report';
-        btn.disabled = false;
-    }
-}
+// --- 10b. VARIANCE INPUT TOOL (retired 2026-12-01) ---
+// The DM used to type each store's team variance in here by hand (Tools →
+// Submit Variance Report), then upload the same report again in Variance
+// Replies. The second upload now does both: its Summary sheet already carries
+// every buyer's weighted variance, and keeping the people still on that store's
+// SPEEKSNET roster reproduces the hand-typed numbers exactly (checked against
+// all five Nov 2026 reports). See _vrParseTeam / _vrPostTeamVariance in the
+// VARIANCE REPLIES module. The variance function and variance_entries are
+// unchanged — only who writes to them moved.
 
 // --- 11. MODULE: WEEKLY KPI GRID ---
 function formatTime(val) {
@@ -11321,18 +11223,6 @@ function switchLeaderboardMetric(metric) {
     
     if (revBtn && gpBtn) {
         revBtn.classList.toggle('active', metric === 'Revenue');
-//
-// ⚠️ AWARDS ARE PAUSED (Ethan, 2026-12-01: "we don't use awards anymore right
-// now ... don't delete them because we may come back to it"). Hidden, not
-// removed — every awards function, the manage modal markup and the data stay.
-// What is switched off, all of it, to bring it back:
-//   1. AWARDS_PAUSED below → false (the Stats page view, and the QuickPortal
-//      Stats & Awards card's Awards tab via _QP_WSPEC.stats.has).
-//   2. stats.html: un-comment the #ssv-awards button.
-//   3. FEATURE_CATALOG: restore the 'tool-monthly-awards' line.
-//   4. Every page's Tools panel: un-comment the Monthly Awards link
-//      (applyRoleBasedUI never reads the catalog, so step 3 alone hides nothing).
-const AWARDS_PAUSED = true;
         revBtn.style.color = metric === 'Revenue' ? 'var(--slate-charcoal)' : '#a0aab2';
         
         // The id is still lb-tab-gp so the markup did not have to change shape;
@@ -11340,7 +11230,6 @@ const AWARDS_PAUSED = true;
         gpBtn.classList.toggle('active', metric !== 'Revenue');
         gpBtn.style.color = metric !== 'Revenue' ? 'var(--slate-charcoal)' : '#a0aab2';
     }
-    if (AWARDS_PAUSED && name === 'awards') name = 'champions';
     
     drawLeaderboard(); 
 }
@@ -11432,6 +11321,18 @@ async function fetchRecordsData() {
 // already fetched on load, so switching just toggles which one is visible.
 // Arriving from a QuickPortal Stats & Awards card (_qpStatsOpen): open the
 // view that card was showing, once, then forget it.
+//
+// ⚠️ AWARDS ARE PAUSED (Ethan, 2026-12-01: "we don't use awards anymore right
+// now ... don't delete them because we may come back to it"). Hidden, not
+// removed — every awards function, the manage modal markup and the data stay.
+// What is switched off, all of it, to bring it back:
+//   1. AWARDS_PAUSED below → false (the Stats page view, and the QuickPortal
+//      Stats & Awards card's Awards tab via _QP_WSPEC.stats.has).
+//   2. stats.html: un-comment the #ssv-awards button.
+//   3. FEATURE_CATALOG: restore the 'tool-monthly-awards' line.
+//   4. Every page's Tools panel: un-comment the Monthly Awards link
+//      (applyRoleBasedUI never reads the catalog, so step 3 alone hides nothing).
+const AWARDS_PAUSED = true;
 function _statsOpenSaved() {
     if (!document.getElementById('pane-records')) return;
     let v = null;
@@ -11439,6 +11340,7 @@ function _statsOpenSaved() {
     if (['champions', 'awards', 'records'].indexOf(v) !== -1) showStatsView(v);
 }
 function showStatsView(name) {
+    if (AWARDS_PAUSED && name === 'awards') name = 'champions';
     ['champions', 'awards', 'records'].forEach(v => {
         const on = v === name;
         const pane = document.getElementById('stats-view-' + v);
@@ -45619,7 +45521,8 @@ const FEATURE_CATALOG = [
     { key: 'tool-patch-notes',         label: 'Patch Notes',                   tab: 'tools', group: 'Content', def: ['district-manager'] },
     { key: 'tool-submit-scores',       label: 'Submit Scores',                 tab: 'tools', group: 'Store Ops', def: ['district-manager', 'ceo'] },
     { key: 'tool-manager-checklist',   label: 'Manager Checklist',             tab: 'tools', group: 'Store Ops', def: ['district-manager'] },
-    { key: 'tool-variance-report',     label: 'Submit Variance Report',        tab: 'tools', group: 'Store Ops', def: ['district-manager'] },
+    // Retired 2026-12-01: the Variance Replies upload now writes the team variance too.
+    // { key: 'tool-variance-report',     label: 'Submit Variance Report',        tab: 'tools', group: 'Store Ops', def: ['district-manager'] },
     { key: 'tool-store-comment',       label: 'Send Store Comment',            tab: 'tools', group: 'Store Ops', def: ['district-manager', 'ceo', 'manager', 'owner-manager'] },
     // Sits under Send Store Comment because approving a draft posts exactly that.
     // NOT paired with it in the Delegation tab: _faManagerCounterpart looks for a
@@ -46934,7 +46837,6 @@ const JUMP_KEYWORDS = {
     'tool-store-comment-drafts': 'daily messages drafts approve morning brief day end automated',
     'tool-submit-scores':        'scorecard audit score scores grading points marketing',
     'tool-manager-checklist':    'manager checklist tasks store',
-    'tool-variance-report':      'variance report upload excel markdown',
     'tool-announcements':        'announcement announcements post news broadcast',
     'tool-patch-notes':          'patch notes changelog updates release',
     'tool-user-permissions':     'users permissions pin login accounts roles add user',
@@ -48348,6 +48250,7 @@ function vrToggleUpload() {
     _vrParsed = null;
     _vrFileName = '';
     _vrRawFileB64 = '';
+    _vrTeamRows = null;
     _vrSelBuyers = new Set();
     _vrAllClear = false;
     renderVarianceReplies();
@@ -48470,6 +48373,7 @@ function _vrUploadPanelHtml() {
             preview = `<div style="margin-top:10px; font-size:12px; font-weight:600; color:#334155;">
                 ✅ Parsed <b>${_vrParsed.items.length}</b> line item${_vrParsed.items.length === 1 ? '' : 's'} at ${_VR_VARIANCE_CUTOFF}% or worse${pcts.length ? ` · variance ${_vrFmtPct(Math.max(...pcts))} to ${_vrFmtPct(Math.min(...pcts))}` : ''}${_vrParsed.skipped ? ` · <span style="color:#d97706;">${_vrParsed.skipped} row${_vrParsed.skipped > 1 ? 's' : ''} skipped (no order # / SKU)</span>` : ''}
             </div>
+            ${_vrTeamPreviewHtml(store)}
             ${_vrBuyerPickerHtml()}
             <div style="margin-top:12px;">
                 <button class="btn-primary" style="font-size:12px; padding:7px 16px;" onclick="vrConfirmUpload(this)">${cta}</button>
@@ -48485,6 +48389,7 @@ function _vrUploadPanelHtml() {
             preview = `<div style="margin-top:10px; font-size:12px; font-weight:700; color:#16a34a;">
                     Nothing negative in this file — the store is in the clear for this period.
                 </div>
+                ${_vrTeamPreviewHtml(store)}
                 <div style="margin-top:10px;">
                     <button class="btn-primary" style="font-size:12px; padding:7px 16px;" onclick="_vrAllClear=true; vrConfirmUpload(this)">Upload as all clear to ${store} →</button>
                     <span style="margin-left:10px; font-size:11.5px; color:#94a3b8; font-weight:600;">Manager is still notified to review the report.</span>
@@ -48496,7 +48401,7 @@ function _vrUploadPanelHtml() {
     return `<div style="background:#f8fafc; border:1.5px solid #e2e8f0; border-radius:12px; padding:14px 16px; margin-bottom:16px;">
         <div style="font-weight:800; font-size:13px; color:var(--slate-charcoal); margin-bottom:10px;">Upload variance report for <b>${store}</b> <span style="font-weight:600; color:#94a3b8;">(store is picked in the dropdown above)</span></div>
         <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
-            <div class="vr-up-field">${lbl('Date range')}<div class="vr-daterange"><input type="date" id="vr-up-from" class="vr-daterange-input" value="${curFrom}"><span class="vr-daterange-arrow">→</span><input type="date" id="vr-up-to" class="vr-daterange-input" value="${curTo}"></div></div>
+            <div class="vr-up-field">${lbl('Date range')}${_vrRangePickHtml(curFrom, curTo)}</div>
             <div class="vr-up-field">${lbl('Excel file (.xlsx)')}${_vrParsed && _vrFileName
                 ? `<div class="vr-file-chip"><span>📄 ${escapeHtml(_vrFileName)}</span><button type="button" title="Choose a different file" onclick="vrClearFile()">✕</button></div>`
                 : `<input type="file" id="vr-up-file" accept=".xlsx,.xls,.csv" class="vr-up-input" onchange="vrHandleFile(this)">`}</div>
@@ -48560,8 +48465,16 @@ async function vrHandleFile(input) {
             // The report often has a summary sheet before the line-item "Detail"
             // sheet, so scan every sheet and keep whichever one actually parses.
             let best = { items: [], skipped: 0, aboveCutoff: 0 };
+            _vrTeamRows = null;
             for (const name of wb.SheetNames) {
                 const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' });
+                // The Summary sheet's per-buyer totals feed the team variance (the
+                // old Submit Variance Report tool). Read raw so the money and the
+                // fractions arrive as numbers, not as "$1,234" / "9.78%" text.
+                if (!_vrTeamRows) {
+                    const team = _vrParseTeam(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }));
+                    if (team.length) _vrTeamRows = team;
+                }
                 const parsed = _vrParseRows(rows);
                 // Most importable items wins; tie-break on lines seen above the
                 // cutoff so an all-filtered sheet still beats an unparsed one.
@@ -48704,6 +48617,273 @@ function _vrParseVariance(raw) {
     return Math.round(n * 100) / 100;
 }
 
+// ---- TEAM VARIANCE: the old Submit Variance Report, folded into this upload ----
+// Until 2026-12-01 the DM uploaded each report twice: once here for the reply
+// lines, and once through Tools → Submit Variance Report, typing the store's
+// variance and each buyer's by hand (→ variance function → variance_entries,
+// which the dashboard widget and the "team variance" strip above the reply
+// lines both read). The workbook's Summary sheet already holds every buyer's
+// Total Estimated / Total Sold, so this reads it, keeps the people still on the
+// store's SPEEKSNET roster — the same list the old tool pre-filled with — and
+// posts exactly what the old tool posted. Checked against every Nov 2026 report:
+// all five stores, every person and the store total, match what was typed.
+//
+// The store total is NOT the file's STORE TOTAL row: that counts buyers who
+// have left or work elsewhere. It is the weighted variance of the roster people
+// only (their sold ÷ their estimated − 1), which is what was being entered.
+let _vrTeamRows = null;   // [{ name, est, sold, pct }] from the Summary sheet; null = file had none
+
+function _vrParseTeam(rows) {
+    const norm = s => String(s == null ? '' : s).trim().toLowerCase();
+    const num = v => {
+        if (typeof v === 'number') return v;
+        const n = parseFloat(String(v || '').replace(/[$,%\s]/g, ''));
+        return Number.isFinite(n) ? n : null;
+    };
+    let h = -1;
+    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+        const cells = (rows[i] || []).map(norm);
+        if (cells.includes('employee') && cells.some(c => c.includes('variance'))) { h = i; break; }
+    }
+    if (h === -1) return [];
+    const col = {};
+    rows[h].forEach((c, i) => {
+        const n = norm(c);
+        if (n === 'employee' && col.name === undefined) col.name = i;
+        else if (n.includes('estimat') && col.est === undefined) col.est = i;
+        else if (n.includes('sold') && col.sold === undefined) col.sold = i;
+        else if (n.includes('variance') && col.pct === undefined) col.pct = i;
+    });
+    if (col.name === undefined) return [];
+    const out = [];
+    for (let i = h + 1; i < rows.length; i++) {
+        const r = rows[i] || [];
+        const name = String(r[col.name] == null ? '' : r[col.name]).trim();
+        // The block ends at STORE TOTAL (a second "Selected Buyers" block sits
+        // under it; the roster filter below makes that one redundant).
+        if (!name) { if (out.length) break; continue; }
+        if (/total/i.test(name)) break;
+        const est = col.est === undefined ? null : num(r[col.est]);
+        const sold = col.sold === undefined ? null : num(r[col.sold]);
+        let pct = null;
+        if (est && sold != null) pct = (sold / est - 1) * 100;
+        else if (col.pct !== undefined) pct = _vrParseVariance(typeof r[col.pct] === 'number' ? String(r[col.pct]) : r[col.pct]);
+        if (pct == null || !Number.isFinite(pct)) continue;
+        out.push({ name, est, sold, pct });
+    }
+    return out;
+}
+
+// The team variance this file would post for one store: roster people found in
+// the Summary, and their weighted total. null when there is nothing to post.
+function _vrTeamFor(store) {
+    if (!_vrTeamRows || !_vrTeamRows.length || !store) return null;
+    let roster = [];
+    try {
+        const auth = JSON.parse(localStorage.getItem('speeksAuthCache') || '{}');
+        roster = (auth.users || []).filter(u => userInStore(u, store));
+    } catch (_) {}
+    const byName = {};
+    _vrTeamRows.forEach(r => { byName[r.name.toLowerCase().replace(/\s+/g, ' ')] = r; });
+    const picked = [], seen = new Set();
+    roster.forEach(u => {
+        const key = String(u.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const r = byName[key];
+        // One row per person even if the roster lists a name twice.
+        if (r && !seen.has(key)) { seen.add(key); picked.push({ name: String(u.name).trim(), row: r }); }
+    });
+    if (!picked.length) return { employees: [], storePct: null, rosterSize: roster.length };
+    const round = v => Math.round(v * 100) / 100;
+    const est = picked.reduce((a, p) => a + (p.row.est || 0), 0);
+    const sold = picked.reduce((a, p) => a + (p.row.sold || 0), 0);
+    const haveMoney = picked.every(p => p.row.est && p.row.sold != null);
+    return {
+        employees: picked.map(p => ({ name: p.name, pct: round(p.row.pct) }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        // Without est/sold there is no honest weighted total — a plain average
+        // would not be the number that was entered — so the post is skipped.
+        storePct: haveMoney && est ? round((sold / est - 1) * 100) : null,
+        rosterSize: roster.length,
+    };
+}
+
+function _vrTeamPreviewHtml(store) {
+    const box = (color, bg, border, inner) => `<div style="margin-top:10px; padding:8px 11px; border-radius:9px; font-size:11.5px; font-weight:600; line-height:1.55;
+        color:${color}; background:${bg}; border:1.5px solid ${border};">${inner}</div>`;
+    if (!_vrTeamRows) return box('#92400e', '#fffbeb', '#fde68a',
+        'No Summary sheet in this file, so the team variance on the dashboard won’t update with this upload.');
+    const t = _vrTeamFor(store);
+    if (!t || t.storePct == null) return box('#92400e', '#fffbeb', '#fde68a',
+        `None of ${escapeHtml(store)}’s SPEEKSNET people are in this file’s Summary, so the team variance won’t update. Right store picked?`);
+    const pill = (label, v) => `<span style="display:inline-block; white-space:nowrap; margin:2px 8px 2px 0;">${label} <b style="color:${v < 0 ? '#dc2626' : v > 0 ? '#16a34a' : '#475569'};">${formatVariancePct(v)}</b></span>`;
+    return box('#334155', '#fff', '#e2e8f0',
+        `<span style="font-weight:800; color:var(--slate-charcoal);">Team variance (goes to the dashboard):</span><br>`
+        + pill(`<b>${escapeHtml(store)} total</b>`, t.storePct)
+        + t.employees.map(e => pill(escapeHtml(e.name), e.pct)).join(''));
+}
+
+// Same request the old tool made. Throws on failure so the caller can say the
+// replies went up but the team variance didn't. Returns false when there was
+// nothing to post.
+async function _vrPostTeamVariance(store, from, to) {
+    const t = _vrTeamFor(store);
+    if (!t || t.storePct == null) return false;
+    const res = await fetch(VARIANCE_API_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ store, dateFrom: from, dateTo: to, storePct: t.storePct, employees: t.employees }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(data.error || 'HTTP ' + res.status);
+    liveVarianceDataCache = {};   // the dashboard widget refetches on its next open
+    return true;
+}
+
+// ---- ONE-CALENDAR DATE RANGE -------------------------------------------------
+// The upload panel used two native date pickers (From, To). One calendar now:
+// first click sets the start, second sets the end and closes. The two hidden
+// inputs keep their old ids, so everything that reads vr-up-from / vr-up-to —
+// the carry-over on re-render, the upload itself — is unchanged.
+let _vrCalMonth = null;   // first of the month showing, 'YYYY-MM-01'
+const _vrIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const _vrIsoDate = iso => { const [y, m, d] = String(iso).split('-').map(Number); return new Date(y, m - 1, d); };
+
+function _vrRangeLabel(from, to) {
+    if (!from) return 'Pick a date range';
+    const f = d => _vrIsoDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    if (!to) return `${f(from)} → pick end`;
+    return `${f(from)} → ${f(to)}`;
+}
+
+function _vrRangePickHtml(from, to) {
+    return `<div class="vr-rangepick" id="vr-rangepick">
+        <input type="hidden" id="vr-up-from" value="${escapeHtml(from || '')}">
+        <input type="hidden" id="vr-up-to" value="${escapeHtml(to || '')}">
+        <button type="button" class="vr-daterange vr-rangepick-btn" onclick="vrRangeToggle(event)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span id="vr-rangepick-label" class="${from && to ? '' : 'vr-rangepick-empty'}">${_vrRangeLabel(from, to)}</span>
+        </button>
+        <div class="vr-rangepick-pop" id="vr-rangepick-pop" style="display:none;"></div>
+    </div>`;
+}
+
+function _vrRangeVals() {
+    return {
+        from: (document.getElementById('vr-up-from') || {}).value || '',
+        to: (document.getElementById('vr-up-to') || {}).value || '',
+    };
+}
+
+function _vrRangeSet(from, to) {
+    const f = document.getElementById('vr-up-from'), t = document.getElementById('vr-up-to');
+    if (f) f.value = from || '';
+    if (t) t.value = to || '';
+    const lbl = document.getElementById('vr-rangepick-label');
+    if (lbl) { lbl.textContent = _vrRangeLabel(from, to); lbl.className = from && to ? '' : 'vr-rangepick-empty'; }
+}
+
+function _vrRangeOutside(e) {
+    const wrap = document.getElementById('vr-rangepick');
+    if (!wrap || !wrap.contains(e.target)) vrRangeClose();
+}
+
+function vrRangeClose() {
+    const pop = document.getElementById('vr-rangepick-pop');
+    if (pop) pop.style.display = 'none';
+    document.removeEventListener('mousedown', _vrRangeOutside);
+    // Half a range is no range: closing after only a start clears it rather
+    // than leaving the upload to complain about a missing To date.
+    const { from, to } = _vrRangeVals();
+    if (from && !to) _vrRangeSet('', '');
+}
+
+function vrRangeToggle(ev) {
+    if (ev) ev.stopPropagation();
+    const pop = document.getElementById('vr-rangepick-pop');
+    if (!pop) return;
+    if (pop.style.display !== 'none') { vrRangeClose(); return; }
+    const { from } = _vrRangeVals();
+    // Open on the range's month; with no range yet, on LAST month, because a
+    // report is nearly always for a period that has already ended.
+    const base = from ? _vrIsoDate(from) : (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d; })();
+    _vrCalMonth = _vrIso(new Date(base.getFullYear(), base.getMonth(), 1));
+    pop.style.display = 'block';
+    _vrRangeRender();
+    document.addEventListener('mousedown', _vrRangeOutside);
+}
+
+function vrRangeMonth(step) {
+    const d = _vrIsoDate(_vrCalMonth);
+    _vrCalMonth = _vrIso(new Date(d.getFullYear(), d.getMonth() + step, 1));
+    _vrRangeRender();
+}
+
+function vrRangePick(iso) {
+    const { from, to } = _vrRangeVals();
+    if (!from || to || iso < from) { _vrRangeSet(iso, ''); _vrRangeRender(); return; }
+    _vrRangeSet(from, iso);
+    vrRangeClose();
+}
+
+// One-click whole months — the usual report period.
+function vrRangePreset(which) {
+    const now = new Date();
+    const first = new Date(now.getFullYear(), now.getMonth() + (which === 'last' ? -1 : 0), 1);
+    const last = which === 'last' ? new Date(now.getFullYear(), now.getMonth(), 0) : now;
+    _vrRangeSet(_vrIso(first), _vrIso(last));
+    vrRangeClose();
+}
+
+// While only the start is set, the hovered day previews the end. Classes are
+// toggled in place: re-rendering the grid under the pointer would replace the
+// button between mousedown and mouseup and the click would never land.
+function _vrRangeHover(btn) {
+    const { from, to } = _vrRangeVals();
+    if (!from || to) return;
+    const h = btn.dataset.iso;
+    document.querySelectorAll('#vr-rangepick-pop .vr-cal-day').forEach(b => {
+        const d = b.dataset.iso;
+        b.classList.toggle('is-in', h > from && d > from && d < h);
+        b.classList.toggle('is-end', h >= from && d === h && d !== from);
+    });
+}
+
+function _vrRangeRender() {
+    const pop = document.getElementById('vr-rangepick-pop');
+    if (!pop || !_vrCalMonth) return;
+    const { from, to } = _vrRangeVals();
+    const end = to;
+    const m0 = _vrIsoDate(_vrCalMonth);
+    const today = _vrIso(new Date());
+    const lead = m0.getDay();
+    const days = new Date(m0.getFullYear(), m0.getMonth() + 1, 0).getDate();
+    let cells = '';
+    for (let i = 0; i < lead; i++) cells += '<span></span>';
+    for (let d = 1; d <= days; d++) {
+        const iso = _vrIso(new Date(m0.getFullYear(), m0.getMonth(), d));
+        const cls = ['vr-cal-day'];
+        if (iso === from) cls.push('is-start');
+        if (iso === end) cls.push('is-end');
+        if (from && end && iso > from && iso < end) cls.push('is-in');
+        if (iso === today) cls.push('is-today');
+        cells += `<button type="button" class="${cls.join(' ')}" data-iso="${iso}" onclick="vrRangePick('${iso}')" onmouseenter="_vrRangeHover(this)">${d}</button>`;
+    }
+    pop.innerHTML = `
+        <div class="vr-cal-head">
+            <button type="button" class="vr-cal-nav" onclick="vrRangeMonth(-1)" aria-label="Previous month">‹</button>
+            <span>${m0.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</span>
+            <button type="button" class="vr-cal-nav" onclick="vrRangeMonth(1)" aria-label="Next month">›</button>
+        </div>
+        <div class="vr-cal-grid vr-cal-dow">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => `<span>${x}</span>`).join('')}</div>
+        <div class="vr-cal-grid">${cells}</div>
+        <div class="vr-cal-foot">
+            <span>${from && !to ? 'Now pick the end date' : 'Pick the start date'}</span>
+            <span style="display:flex; gap:6px;">
+                <button type="button" class="vr-cal-chip" onclick="vrRangePreset('last')">Last month</button>
+                <button type="button" class="vr-cal-chip" onclick="vrRangePreset('this')">This month</button>
+            </span>
+        </div>`;
+}
+
 // Cancels the whole upload process: closes the panel and discards any parsed
 // file. The file <input> lives inside the panel and is removed on re-render.
 function vrCancelUpload() {
@@ -48711,6 +48891,7 @@ function vrCancelUpload() {
     _vrParsed = null;
     _vrFileName = '';
     _vrRawFileB64 = '';
+    _vrTeamRows = null;
     _vrSelBuyers = new Set();
     _vrAllClear = false;
     renderVarianceReplies();
@@ -48721,6 +48902,7 @@ function vrClearFile() {
     _vrParsed = null;
     _vrFileName = '';
     _vrRawFileB64 = '';
+    _vrTeamRows = null;
     _vrSelBuyers = new Set();
     _vrAllClear = false;
     renderVarianceReplies();
@@ -48781,6 +48963,18 @@ async function vrConfirmUpload(btn) {
     if (from > to) { alert('The From date must be before the To date.'); return; }
     const old = btn.innerText;
     btn.disabled = true; btn.innerText = 'Uploading…';
+    // The team variance (what Submit Variance Report used to take by hand) goes
+    // FIRST. If it fails, nothing has been uploaded and a retry is clean. The
+    // other order would make a retry duplicate the whole reply period; a second
+    // identical team-variance row, by contrast, is harmless — every reader takes
+    // the latest one. Posting before the reply upload also means the team strip
+    // on the period we jump to below already has it.
+    try { await _vrPostTeamVariance(store, from, to); }
+    catch (e) {
+        alert(`Nothing was uploaded — the team variance for ${store} didn’t save (${e.message}). Try again.`);
+        btn.disabled = false; btn.innerText = old;
+        return;
+    }
     try {
         const res = await fetch(VARIANCE_REPLIES_URL, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -48804,6 +48998,7 @@ async function vrConfirmUpload(btn) {
         _vrParsed = null;
         _vrFileName = '';
         _vrRawFileB64 = '';
+        _vrTeamRows = null;
         await loadVarianceReplies();
         // jump the pickers straight to the period we just uploaded
         const rSel = document.getElementById('vr-period-select');
@@ -54148,6 +54343,10 @@ const _QP_WSPEC = {
         when: () => _claimStores()[0] ? 'Company-Wide' : 'All Stores',
         ttl: 600000,
         tabs: [['champions', 'Champions', 'Champions'], ['awards', 'Awards', 'Monthly Awards'], ['records', 'Records', 'Records']],
+        // Awards paused (AWARDS_PAUSED, 2026-12-01): no Awards marker is laid
+        // down, so a saved layout's Awards tab or split-out Awards card drops
+        // out when the layout is reconciled.
+        has: t => !(AWARDS_PAUSED && t === 'awards'),
         where: () => _claimStores()[0] || 'Company',
         // ON THEIR OWN (Ethan, 2026-10-26, from the design he picked): a card
         // holding only Champions, or only Awards, draws this instead of lines.
@@ -54343,10 +54542,6 @@ const _QP_WSPEC = {
         },
         off: d => (d.stores || []).length ? '' : 'Claims &amp; Disputes isn\'t switched on for '
             + escapeHtml(_claimsDueScope().join(' and ') || 'your store') + ' yet.',
-        // Awards paused (AWARDS_PAUSED, 2026-12-01): no Awards marker is laid
-        // down, so a saved layout's Awards tab or split-out Awards card drops
-        // out when the layout is reconciled.
-        has: t => !(AWARDS_PAUSED && t === 'awards'),
         model: function (d, tab) {
             if (!d._split) d._split = _qpClaimsSplit(d);
             const it = d._split[tab];
@@ -70400,7 +70595,8 @@ function _lhToolDtHtml() {
       ${(g.rows || []).map(r => `<div class="lh-tool-row"><div class="lh-tool-note">“${_ecEsc(r.note || '')}”</div>
         <div class="lh-tool-meta"><span class="lh-sku">${_ecEsc(r.sku || '—')}</span><span>${_ecEsc(r.store || '')}</span><span>${_ecEsc(r.by || '')}</span></div>
         <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
-        ${(r.said || []).map(t => `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(t)}</span></div>`).join('')}</div>`).join('')}</div>`).join('');
+        ${(r.said || []).map(t => `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(t)}</span></div>`).join('')}
+        ${_lhNoteEvidence(r, false)}</div>`).join('')}</div>`).join('');
     return `<div class="lh-tool-pq"><div class="lh-tool-h">Details Check</div>
       <div class="lt-ask-bar"><span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Details Check Was Wrong</span>
         <button class="lt-ask-btn" onclick="lhToolDtCopy(this)">Copy The Ask For Claude</button></div>
@@ -72494,7 +72690,7 @@ function _lhToolEl() {
         <div class="tool-head-titles">
           <span class="tool-head-eyebrow">SPEEKS Tools</span>
           <span class="tool-head-title">Listing Health</span>
-          <span class="tool-head-sub">What reviewers told us about the title rules.</span>
+          <span class="tool-head-sub">What the stores said each check got wrong.</span>
         </div>
       </div>
       <button class="modal-close-btn" onclick="closeAllModals()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
@@ -72563,7 +72759,8 @@ function _lhToolCatHtml() {
         <div class="lh-tool-meta"><span class="lh-sku">${_ecEsc(r.sku || '—')}</span><span>${_ecEsc(r.store || '')}</span><span>${_ecEsc(r.by || '')}${r.at ? ` · ${_ecEsc(_lhWhen(r.at))}` : ''}</span></div>
         <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
         ${(r.in || []).length ? `<div class="lh-tool-ttl"><span class="lt-lab">Sits In</span><span>${_ecEsc(r.in.join(', '))}</span></div>` : ''}
-        ${r.said ? `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(r.said)}</span></div>` : ''}</div>`).join('')}</div>`).join('');
+        ${r.said ? `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(r.said)}</span></div>` : ''}
+        ${_lhNoteEvidence(r, false)}</div>`).join('')}</div>`).join('');
     return `<div class="lh-tool-pq"><div class="lh-tool-h">Categories</div>
       <div class="lt-ask-bar"><span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Category Check Was Wrong</span>
         <button class="lt-ask-btn" onclick="lhToolCatCopy(this)">Copy The Ask For Claude</button></div>
@@ -72640,11 +72837,12 @@ function _lhToolPqHtml() {
             <div class="lh-tool-meta">
               <span class="lh-sku">${_ecEsc(r.sku || '—')}</span>
               <span>${_ecEsc(r.store || '')}</span>
-              <span>${_ecEsc(r.by || '')}</span>
+              <span>${_ecEsc(r.by || '')}${r.at ? ` · ${_ecEsc(_lhWhen(r.at))}` : ''}</span>
               ${_lhShopifyLink(r)}
             </div>
             <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
             ${(r.findings || []).map(t => `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(t)}</span></div>`).join('')}
+            ${_lhNoteEvidence(r, true)}
           </div>`).join('')}
       </div>`).join('');
     return `<div class="lh-tool-pq"><div class="lh-tool-h">Picture Quality</div>
@@ -72704,6 +72902,7 @@ async function openListingHealthTool() {
     _lhToolPq = null;
     _lhToolDt = null;
     _lhToolCat = null;
+    _lhnTab = null; _lhnPicked = false;
     if (_lhMayCat()) {
         _rcFetchFeedback()
             .then(fb => { _lhToolCat = fb; if (_lhToolFb) renderListingHealthTool(); })
@@ -72742,11 +72941,63 @@ async function openListingHealthTool() {
 }
 window.openListingHealthTool = openListingHealthTool;
 
+// ⚠️ FOUR TABS, ONE PER TOOL (Ethan, 2026-12-01: "make the listing health notes
+// have 4 tabs, one for each tool and have a copy for claude to deal with just
+// that tab. Gray out any tab that has no notes"). Each tab is that tool's own
+// section, with its own Copy The Ask and Clear — one ask is one tool's rules.
+// Opens on the first tab with notes waiting, until the reader picks one. A tab
+// the reader cannot read (no access) is not drawn; one that failed to load
+// stays clickable, so the error can be read.
+let _lhnTab = null, _lhnPicked = false;
+function lhToolTab(k) { _lhnTab = k; _lhnPicked = true; renderListingHealthTool(); }
+window.lhToolTab = lhToolTab;
 function renderListingHealthTool() {
     const body = document.getElementById('listingHealthToolBody');
-    if (!body) return;
+    if (!body || !_lhToolFb) return;
+    const corp = /district manager|ceo|mocd/i.test(sessionStorage.getItem('speeksUserRole') || '');
+    const tabs = [
+        { k: 'titles', label: 'Titles', d: _lhToolFb, on: true, html: _lhToolTitleHtml },
+        { k: 'photos', label: 'Photos', d: _lhToolPq, on: _lhMayPq(), html: _lhToolPqHtml },
+        { k: 'details', label: 'Details', d: _lhToolDt, on: corp, html: _lhToolDtHtml },
+        { k: 'categories', label: 'Categories', d: _lhToolCat, on: _lhMayCat(), html: _lhToolCatHtml },
+    ].filter(t => t.on);
+    const count = t => !t.d ? null : t.d.error ? -1 : (t.d.total || 0);
+    const cur = tabs.find(t => t.k === _lhnTab);
+    if (!cur || (!_lhnPicked && !count(cur))) {
+        const first = tabs.find(t => count(t) > 0 || count(t) === -1);
+        _lhnTab = (first || cur || tabs[0]).k;
+    }
+    const on = tabs.find(t => t.k === _lhnTab) || tabs[0];
+    const bar = tabs.map(t => {
+        const n = count(t), empty = n === 0, sel = t.k === on.k;
+        return `<button type="button" class="lh-tab${sel ? ' lh-tab-on' : ''}${empty ? ' lh-tab-empty' : ''}" ${empty && !sel ? 'disabled' : ''}
+            onclick="lhToolTab('${t.k}')">${t.label}<span class="lh-tab-n${empty ? ' lh-tab-zero' : n === -1 ? ' lh-tab-bad' : ''}">${n == null ? '…' : n === -1 ? '!' : n}</span></button>`;
+    }).join('');
+    body.innerHTML = `<div class="lh-tabs" role="tablist">${bar}</div>
+      <div class="lh-tab-body">${on.d ? on.html() : '<div class="status-message">Reading the notes…</div>'}</div>`;
+}
+
+// A note's evidence, drawn the way the store saw the listing: its photos now
+// (with any shot the check called missing as a red tile), the guide sheet it was
+// checked against with each slot's example, and the order the check wanted.
+// Ethan, 2026-12-01: "not showing me pictures and stuff on photo notes tells me
+// nothing".
+function _lhNoteEvidence(r, withGuide) {
+    if (!r) return '';
+    if (r.gone) return '<div class="lh-tool-unsettled">No longer in Shopify — it may have sold.</div>';
+    const missing = r.missing || [];
+    const photos = (r.photos || []).length || missing.length
+        ? `<span class="lr-k lh-ev-k">Photos Now</span>${_lrPhotos(r.photos || [], missing)}` : '';
+    const guide = withGuide && (r.guide || []).length
+        ? `<span class="lr-k lh-ev-k">The Guide${r.sheet ? ` — ${_ecEsc(r.sheet)}` : ''}</span>${_lrGuideStrip(r.guide, null, new Set(missing.map(m => String(m).toLowerCase())))}` : '';
+    const order = r.order && (r.order.suggested || []).length
+        ? `<div class="lh-tool-ttl"><span class="lt-lab">Wanted Order</span><span>Photo ${r.order.suggested.map(Number).join(', ')}${(r.order.why || []).length ? ` — ${_ecEsc(r.order.why.join('; '))}` : ''}</span></div>` : '';
+    return photos || guide || order ? `<div class="lh-ev">${photos}${guide}${order}</div>` : '';
+}
+
+function _lhToolTitleHtml() {
     const fb = _lhToolFb;
-    if (!fb) return;
+    if (!fb) return '';
     const n = fb.total;
     // ⚠️ TAKEN, NOT GONE. Ethan asked whether wiping them on copy was the right
     // call (2026-09-04). It is not: a note that disappears cannot be re-copied
@@ -72776,13 +73027,12 @@ function renderListingHealthTool() {
     if (!n) {
         // Two lines: the tick belongs ON the headline, not stacked above it as a
         // row of its own. (Ethan, 2026-09-04.)
-        body.innerHTML = `<div class="lh-tool-h">Title Quality</div><div class="lh-tool-clear">
+        return `<div class="lh-tool-h">Title Quality</div><div class="lh-tool-clear">
           <div class="lh-tool-clear-h"><span class="lh-tool-tick">✓</span>
             <b>No Title Notes Waiting.</b></div>
           <span>When somebody dismisses a title suggestion and writes why the rule
            was wrong, it lands here.</span>
-        </div>${doneHtml}${_lhToolPqHtml()}${_lhToolDtHtml()}${_lhToolCatHtml()}`;
-        return;
+        </div>${doneHtml}`;
     }
     // Grouped by the rule that fired, the same way the ask is — one dismissal is
     // an anecdote, three of one code is a rule to go and fix, and a flat list of
@@ -72839,7 +73089,7 @@ function renderListingHealthTool() {
     // ⚠️ THE COPY BUTTON IS THE FIRST THING IN THE TOOL. What sent Ethan here was
     // a card he could not act on; putting the action under a scroll of evidence
     // would reproduce that one level down.
-    body.innerHTML = `
+    return `
       <div class="lh-tool-h">Title Quality</div>
       <div class="lt-ask-bar">
         <span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Title Check Was Wrong${
@@ -72863,7 +73113,7 @@ function renderListingHealthTool() {
              things. The count carries its own noun and pluralises with it. -->
         <button class="lh-tool-done-btn" onclick="lhToolDone()">Clear ${n} Note${n === 1 ? '' : 's'}</button>
       </div>
-      ${doneHtml}${_lhToolPqHtml()}${_lhToolDtHtml()}${_lhToolCatHtml()}`;
+      ${doneHtml}`;
 }
 
 // Copies, then marks these notes read so the next ask carries only new ones.

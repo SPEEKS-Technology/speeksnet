@@ -445,6 +445,29 @@ async function applyProducts(store: string, todo: Proposal[], who: string) {
 
 // --- the panel --------------------------------------------------------------
 
+
+// The listing's photos as they are now, for a note on Listing Health Notes
+// (Ethan, 2026-12-01: "I need to see more information on these notes to know
+// if what the user said is actually correct"). Small and large, in order, so
+// "photo 4" in a note can be looked at. Best-effort: a failure shows no photos.
+async function notePhotos(store: string, ids: string[]): Promise<Map<string, { thumb: string; url: string }[]>> {
+  const out = new Map<string, { thumb: string; url: string }[]>();
+  if (!ids.length) return out;
+  try {
+    const { shop, token } = await shopFor(store);
+    for (let i = 0; i < ids.length; i += 25) {
+      const d = await shopifyGql(shop, token, `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product { id
+          media(first: 30) { nodes { ... on MediaImage { image {
+            thumb: url(transform: { maxWidth: 240, maxHeight: 240 })
+            big: url(transform: { maxWidth: 1200, maxHeight: 1200 }) } } } } } } }`, { ids: ids.slice(i, i + 25) });
+      for (const p of (d?.nodes || []).filter(Boolean)) {
+        out.set(p.id, (p.media?.nodes || []).filter((n: any) => n?.image).map((n: any) => ({ thumb: n.image.thumb, url: n.image.big })));
+      }
+    }
+  } catch (_) { /* no photos rather than no notes */ }
+  return out;
+}
+
 // --- the notes, for Listing Health Notes (0221, Ethan 2026-12-01) ---------------
 // Every Not Wrong on a category — a skip WITH a reason — not yet cleared, across
 // the reader's stores, grouped by what the check had said. Same shape as the
@@ -464,11 +487,16 @@ async function feedbackView(scope: Scope, days: number) {
       if (!cat.has(`${st}|${c.product_id}`)) cat.set(`${st}|${c.product_id}`, c);
     }
   }
+  const pics = new Map<string, { thumb: string; url: string }[]>();
+  for (const st of [...new Set(open.map((r: any) => r.store_code))] as string[]) {
+    for (const [id, p] of await notePhotos(st, open.filter((r: any) => r.store_code === st).map((r: any) => r.product_id))) pics.set(`${st}|${id}`, p);
+  }
   const items = open.map((r: any) => {
     const c = cat.get(`${r.store_code}|${r.product_id}`) || {};
     return { store: r.store_code, productId: r.product_id, sku: c.sku || null, title: c.title || null,
       note: String(r.reason).trim(), by: r.skipped_by, at: r.created_at, said: r.said || null,
-      in: (c.collections || []).filter((h: string) => h !== "newly-listed-devices").map((h: string) => titles[h] || h) };
+      in: (c.collections || []).filter((h: string) => h !== "newly-listed-devices").map((h: string) => titles[h] || h),
+      photos: pics.get(`${r.store_code}|${r.product_id}`) || [] };
   });
   const groupOf = (it: any) => !it.said ? "Older skip — what the check said was not kept"
     : it.said.startsWith("Misfiled") ? "Said it is on the wrong shelf" : it.said.startsWith("In Other, and no") ? "Said it is in Other with no rule" : "Said to file it out of Other";

@@ -2373,7 +2373,7 @@ async function feedbackView(scope: Scope, days: number) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const all: any[] = await rows(`picture_quality_reviews?status=eq.dismissed&decided_note=not.is.null`
     + `&store_code=in.(${scope.stores.join(",")})&decided_at=gte.${since}`
-    + `&select=store_code,product_id,sku,title,sheet_name,verdict,findings,reorder,decided_by,decided_at,decided_note,feedback_triaged_at`
+    + `&select=store_code,product_id,sku,title,sheet_slug,sheet_name,verdict,findings,reorder,decided_by,decided_at,decided_note,feedback_triaged_at`
     + `&order=decided_at.desc&limit=200`);
   const withNote = all.map(r => ({ ...r, ...splitNote(r.decided_note) })).filter(r => r.note);
   const open = withNote.filter(r => !r.feedback_triaged_at);
@@ -2396,14 +2396,32 @@ async function feedbackView(scope: Scope, days: number) {
     lot_not_shown: "Said a pair, set or lot is not all shown",
   };
   // Photos for the ask, read live — the note is about what the manager saw.
+  // ⚠️ AND THE PANEL SHOWS THEM (Ethan, 2026-12-01: "I need to see more
+  // information on these notes to know if what the user said is actually
+  // correct. not showing me pictures … tells me nothing"). Each row carries the
+  // listing's photos as they are now, the guide sheet it was checked against
+  // with each slot's example, and the shots the check called missing — so the
+  // DM can judge the note by looking, the same way Claude is asked to.
   const photosFor = new Map<string, string[]>();
+  const thumbsFor = new Map<string, { thumb: string; url: string }[]>();
+  const gone = new Set<string>();
   for (const st of [...new Set(open.map(r => r.store_code))]) {
     const { shop, token } = await shopFor(st);
     const ids = open.filter(r => r.store_code === st).map(r => r.product_id);
     for (let i = 0; i < ids.length; i += 50) {
-      for (const l of await fetchListings(shop, token, ids.slice(i, i + 50))) photosFor.set(l.id, l.photos.map(p => p.src));
+      const got = await fetchListings(shop, token, ids.slice(i, i + 50));
+      for (const l of got) {
+        photosFor.set(l.id, l.photos.map(p => p.src));
+        thumbsFor.set(l.id, l.photos.map(p => ({ thumb: p.thumb, url: p.url || p.src })));
+      }
+      for (const id of ids.slice(i, i + 50)) if (!got.some(l => l.id === id)) gone.add(id);
     }
   }
+  const sheets = open.length ? await loadSheets() : [];
+  const guideOf = (slug: string | null, name: string | null) => {
+    const sh = sheets.find(x => x.slug === slug) || sheets.find(x => x.name === name);
+    return sh ? sh.shots.map(x => ({ label: x.label, cond: x.cond, img: x.img ? guideUrl(x.img) : null })) : [];
+  };
   const lines: string[] = [
     "SPEEKS Picture Quality — rule feedback from the review queue",
     `${scope.stores.join(", ")} · last ${days} days · ${open.length} dismissal${open.length === 1 ? "" : "s"} with a note`,
@@ -2436,8 +2454,15 @@ async function feedbackView(scope: Scope, days: number) {
   return {
     total: open.length,
     groups: Object.entries(groups).map(([kind, list]) => ({ code: kind, label: KIND[kind] || kind, n: list.length,
-      rows: list.map(r => ({ store: r.store_code, sku: r.sku, title: r.title, note: r.note, by: r.decided_by,
-                             findings: (r.findings || []).map((f: any) => f.text), productId: r.product_id })) })),
+      rows: list.map(r => ({ store: r.store_code, sku: r.sku, title: r.title, note: r.note, by: r.decided_by, at: r.decided_at,
+                             findings: (r.findings || []).map((f: any) => f.text), productId: r.product_id,
+                             as: r.as || "fine", verdict: r.verdict, sheet: r.sheet_name || null,
+                             photos: thumbsFor.get(r.product_id) || [], gone: gone.has(r.product_id),
+                             guide: guideOf(r.sheet_slug, r.sheet_name),
+                             missing: [...new Set((r.findings || []).filter((f: any) => f?.code === "missing_shot")
+                               .map((f: any) => String(f.shot || String(f.text || "").replace(/^Missing:\s*/i, "").split(/\s+—\s+/)[0]).replace(/\.$/, "").trim()).filter(Boolean))],
+                             order: r.reorder?.suggested ? { current: r.reorder.current || [], suggested: r.reorder.suggested, why: r.reorder.why || [] } : null,
+                           })) })),
     keys: open.map(r => ({ store: r.store_code, productId: r.product_id })),
     done, stores: scope.stores, ask: lines.join("\n"),
   };

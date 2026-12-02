@@ -37,6 +37,7 @@ function fqSetup(open, waiting, noPhotos) {
 function tdSetup() {
     _spErr = null; _tdNotes = 4;
     _tdData = { day: '2026-11-18', fullLeft: 3, fullMissed: 1, fullPassed: 2, confirm: 1, spotNotes: 2,
+        spotTotal: 10, spotLeft: 7, spotKinds: { photos: 3, title: 3, details: 2, category: 2 },
         stores: [{ store: 'WSP', toFix: 13, fixedToday: 4, sentBack: 1, fullLeft: 3, fullMissed: 1, fullPassed: 2 }],
         listers: [{ week: '2026-11-16', store: 'WSP', lister: 'Josiah Dixon', listed: 17, checkerFlags: 14, ethanSendBacks: 0, rate: 82 }],
         checkers: { photos: { checked: 22, misses: 1 } } };
@@ -211,7 +212,9 @@ t('Today has the two jobs, a tile per store, the listers and the notes', functio
     if (h.indexOf("frOpen('WSP')") < 0 || !/lr-store-n"[^>]*>WSP <b>3<\/b>/.test(h)) return 'no per-store ready count';
     if (h.indexOf('Missed From Earlier') >= 0 || h.indexOf('Passed The Photo Check') >= 0) return 'the line under the store counts is back';
     if (h.indexOf('frClearMissed(true)') < 0 || h.indexOf('Clear 1 Missed') < 0) return 'no Clear Missed on Today';
-    if (h.indexOf('Spot Check</span>') >= 0 || h.indexOf("lrSetMode('spot')") >= 0) return 'the Spot Check card is back';
+    // The Spot Check is back, mixed (2026-12-01): ten a day in all, from every check.
+    if (h.indexOf('Spot Check</span>') < 0 || h.indexOf("lrSetMode('spot')") < 0) return 'no Spot Check card';
+    if (h.indexOf('7 Of 10 Left') < 0 || h.indexOf('3 Photos · 3 Title · 2 Details · 2 Category') < 0) return 'Spot Check card does not say how many are left, by check';
     if (/lr-line"><span>Reviews Ready<\/span><b>3<\/b>/.test(h) === false) return 'store tile does not say Reviews Ready';
     if (h.indexOf('1 Fix To Confirm') < 0) return 'confirm job wrong';
     if (h.indexOf("lrOpenStore('WSP')") < 0) return 'no store tile';
@@ -222,16 +225,22 @@ t('Today has the two jobs, a tile per store, the listers and the notes', functio
     } finally { _FR_PAUSED = true; }
 });
 
-t('the Spot Check is gone: no screen, no handlers', function () {
-    // Full Listing Review is paused (2026-11-30); this pins how it works when on.
-    _FR_PAUSED = false; try {
-    fqAs('District Manager'); tdSetup(); _lrMode = 'spot';
-    var h = _dmHtml();
-    _lrMode = 'today';
-    if (h.indexOf('Reviews Ready For You') < 0) return 'a stale spot mode did not fall back to Today';
-    var gone = ['spOpen', 'spTick', 'spAgree', 'spGrade', 'spPickPhoto', '_spScreenHtml'].filter(function (n) { return typeof window[n] !== 'undefined'; });
-    return !gone.length || 'still defined: ' + gone.join(', ');
-    } finally { _FR_PAUSED = true; }
+t('the Spot Check is back, mixed: one card per pass, which check passed it, answered ones last', function () {
+    fqAs('District Manager'); tdSetup(); _lrMode = 'spot'; _spListErr = null;
+    _spData = { day: '2026-12-02', shops: {}, items: [
+        { id: 2, rank: 2, store: 'LEE', kind: 'category', result: 'agree', title: 'Done One', said: 'Filed under Car Electronics', photos: [] },
+        { id: 1, rank: 1, store: 'WSP', kind: 'title', result: 'pending', title: 'Open One', said: 'The title check found nothing to change', photos: [] }] };
+    try {
+        var h = _dmHtml();
+        if (h.indexOf('The Title Check') < 0 || h.indexOf('The Category Check') < 0) return 'does not say which check passed it';
+        if (h.indexOf('spAgree(1)') < 0 || h.indexOf('spMiss(1)') < 0) return 'no Agree / Should Have Flagged on the open one';
+        if (h.indexOf('spAgree(2)') >= 0) return 'an answered one still has buttons';
+        if (h.indexOf('Open One') > h.indexOf('Done One')) return 'answered ones are not last';
+        if (h.indexOf('1 of 2 left') < 0) return 'no count left';
+        // The old per-photo grading is not back.
+        var gone = ['spOpen', 'spTick', 'spGrade', 'spPickPhoto'].filter(function (n) { return typeof window[n] !== 'undefined'; });
+        return !gone.length || 'still defined: ' + gone.join(', ');
+    } finally { _lrMode = 'today'; _spData = null; }
 });
 
 t('Confirm Fixes is its own screen', function () {
@@ -757,4 +766,47 @@ t('confirm fixes shows the guide to compare against', function () {
         if (!_cfScreenHtml().includes('No picture guide matched')) return 'no fallback when guide is empty';
         return true;
     } finally { _cfData = was; }
+});
+
+// ⚠️ ONE-CLICK FIXES SAVE IN THE BACKGROUND (Ethan, 2026-12-01: "can it go away
+// after clicking confirm/approve and load in the background"). The work below
+// never resolves, so the listing stays mid-save for the whole assertion.
+t('a one-click fix saves in the background: its box says Saving, the rest stay usable', function () {
+    fqAs('Manager');
+    var a = fqCard(1, 100, [FQ_TITLE, FQ_CAT]), b = fqCard(2, 90, [FQ_PHOTO]);
+    fqSetup([a, b]); _fqSel = a.productId; _fqSaving.clear();
+    _fqRun(a.productId, function () { return new Promise(function () {}); }, false, 'title');
+    try {
+        if (_fqSel !== a.productId) return 'moved on while the category box was still open';
+        var h = _fqDetailHtml(_fqCard(a.productId), 'WSP');
+        if (h.indexOf('Saving In The Background') < 0) return 'the title box does not say it is saving';
+        if (h.indexOf('fqApproveTitle(') >= 0) return 'the title box still has its buttons';
+        // FQ_CAT has a target, so Move It must be live while the title saves.
+        if (h.indexOf('fqApproveCategory(') < 0) return 'the category box lost its button';
+        if (/<button[^>]*disabled[^>]*fqApproveCategory/.test(h)) return 'the category box was disabled by the title save';
+        return _fqRowHtml(a).indexOf('Saving…') >= 0 || 'the list row does not say Saving…';
+    } finally { _fqSaving.clear(); }
+});
+t('a one-click fix on the last open box opens the next listing at once', function () {
+    fqAs('Manager');
+    var a = fqCard(1, 100, [FQ_TITLE]), b = fqCard(2, 90, [FQ_PHOTO]);
+    fqSetup([a, b]); _fqSel = a.productId; _fqSaving.clear();
+    _fqRun(a.productId, function () { return new Promise(function () {}); }, false, 'title');
+    try { return _fqSel === b.productId || 'stayed on the listing while it saved'; }
+    finally { _fqSaving.clear(); }
+});
+// Photo Not Wrong notes were saved but only READ for the parked Picture Quality
+// key (2026-12-01). A Fix Queue holder must read them.
+t('Listing Health Notes reads the photo and category notes for a Fix Queue holder', function () {
+    var was = window._jumpFeatureVisible;
+    window._jumpFeatureVisible = function (k) { return k === 'ec-view-fix-queue'; };
+    try { return (_lhMayPq() && _lhMayCat()) || 'a Fix Queue holder does not get the photo / category notes'; }
+    finally { window._jumpFeatureVisible = was; }
+});
+t('a title with no ready fix offers I Fixed It — Recheck It', function () {
+    fqAs('Manager');
+    var l = Object.assign({}, FQ_TITLE, { suggested: null });
+    var c = fqCard(3, 80, [l]); fqSetup([c]);
+    var h = _fqFixHtml(c, l, 'WSP');
+    return (h.indexOf("fqRecheckTitle('WSP'") >= 0 && h.indexOf('fqApproveTitle(') < 0) || 'no Recheck It on a hand-fix title';
 });

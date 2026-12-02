@@ -6876,6 +6876,102 @@ input.vr-up-input[type="file"] {
     user-select: none;
 }
 
+/* One-calendar range picker (2026-12-01) — replaced the two native pickers
+   above in the Variance Replies upload panel. The .vr-daterange pill is reused
+   as the trigger so the field looks the same at rest. */
+.vr-rangepick { position: relative; display: inline-block; }
+.vr-rangepick-btn {
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--slate-charcoal);
+    white-space: nowrap;
+}
+.vr-rangepick-btn svg { color: #64748b; flex: 0 0 auto; }
+.vr-rangepick-empty { color: #94a3b8; }
+.vr-rangepick-pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 50;
+    width: 268px;
+    max-width: calc(100vw - 32px);
+    box-sizing: border-box;
+    padding: 10px;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+}
+.vr-cal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--slate-charcoal);
+    margin-bottom: 6px;
+}
+.vr-cal-nav {
+    width: 28px; height: 28px;
+    border: none; border-radius: 8px;
+    background: transparent;
+    font-size: 18px; font-weight: 800; line-height: 1;
+    color: #475569;
+    cursor: pointer;
+}
+.vr-cal-nav:hover { background: #f1f5f9; }
+.vr-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px 0; }
+.vr-cal-dow span {
+    text-align: center;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #94a3b8;
+    padding: 2px 0 4px;
+}
+.vr-cal-day {
+    height: 32px;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+    cursor: pointer;
+    border-radius: 8px;
+}
+.vr-cal-day:hover { background: #f1f5f9; }
+.vr-cal-day.is-today { box-shadow: inset 0 0 0 1.5px #cbd5e1; }
+.vr-cal-day.is-in { background: #eff6ff; color: #1d4ed8; border-radius: 0; }
+.vr-cal-day.is-start,
+.vr-cal-day.is-end { background: #2563eb; color: #fff; }
+.vr-cal-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #f1f5f9;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #94a3b8;
+}
+.vr-cal-chip {
+    border: 1.5px solid #e2e8f0;
+    background: #fff;
+    border-radius: 7px;
+    padding: 3px 8px;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #475569;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.vr-cal-chip:hover { border-color: #93c5fd; color: #1d4ed8; }
+
 /* Parsed-file chip — replaces the file input once a file is loaded */
 .vr-file-chip {
     display: inline-flex;
@@ -19053,6 +19149,22 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
 /* The no-photos alarm, visible from whichever tab is open. */
 .lh-tab-bad { background: #d1443b; color: #fff; }
 
+/* LISTING HEALTH NOTES, ONE TAB PER TOOL (2026-12-01). Same tabs as the page's;
+   a tab with nothing waiting is grayed out and cannot be picked. Four of them
+   share the row equally, and the tab already names the tool, so the section's
+   own heading and its top rule step aside. */
+#listingHealthToolBody .lh-tabs { position: sticky; top: 0; z-index: 2; background: var(--cb-card, #fff); }
+#listingHealthToolBody .lh-tab { flex: 1 1 0; min-width: 120px; }
+.lh-tab.lh-tab-empty { color: var(--cb-faint, #8a94a3); opacity: .55; }
+.lh-tab.lh-tab-empty:disabled { cursor: default; }
+.lh-tab.lh-tab-empty:disabled:hover { color: var(--cb-faint, #8a94a3); }
+.lh-tab-body > .lh-tool-h, .lh-tab-body > .lh-tool-pq > .lh-tool-h { display: none; }
+.lh-tab-body > .lh-tool-pq { margin-top: 0; padding-top: 0; border-top: 0; }
+/* A note's evidence: the photos now, the guide, the order wanted. */
+.lh-ev { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--cb-line, #e3e8ee); min-width: 0; }
+.lh-ev .lr-strip, .lh-ev .lr-guide-strip { max-width: 100%; overflow-x: auto; }
+.lh-ev-k { margin-top: 2px; }
+
 /* ALL CLEAR IS ONE LINE. This section is an alarm whose correct reading is
    zero, and it is directly above a working queue — given a full-height empty
    state it would push the actual work off the screen every single day for the
@@ -28307,7 +28419,9 @@ html.arc-landing body::after{content:"";position:fixed;inset:0;background:#0E121
 .lr-today-h { display: flex; align-items: baseline; gap: 12px; }
 .lr-today-h h2, .lr-screen-h h2 { margin: 0; font-size: 22px; font-weight: 800; color: var(--cb-ink); }
 .lr-today-h span { font-size: 13.5px; color: var(--cb-muted); }
-.lr-jobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+/* One row, one equal column per job (Ethan, 2026-12-01: "one row and 3 columns
+   instead of 2 rows 2 columns") — however many jobs the reader holds. */
+.lr-jobs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; }
 .lr-job { display: flex; gap: 18px; align-items: center; padding: 18px 20px; border: 1px solid var(--cb-line); border-radius: 14px; background: var(--cb-card); }
 .lr-job-go { background: #f6fbf8; border-color: #bfe3cc; }
 .lr-job-t { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
@@ -28415,6 +28529,7 @@ html.arc-landing body::after{content:"";position:fixed;inset:0;background:#0E121
     .lr-one-main { border-right: 0; border-bottom: 1px solid var(--cb-line); }
     .lr-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .lr-jobs, .lr-bottom { grid-template-columns: 1fr; }
+    .lr-jobs { grid-auto-flow: row; }
 }
 
 /* The photo viewer's ‹ › and count, shown only when it was opened on a set
