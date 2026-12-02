@@ -3686,7 +3686,7 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
 }
 
 async function sweep(store: string, limit: number, wantMarket: boolean, save: boolean,
-                     wantNames = false, wantLlm = false, only: Row[] | null = null) {
+                     wantNames = false, wantLlm = false, only: Row[] | null = null, by: string | null = null) {
   // `only`: exactly these rows (the store's Recheck It, 2026-12-01) instead of
   // the oldest-first walk.
   const cands = only || await candidatesFor(store, limit, wantMarket, wantLlm);
@@ -3719,7 +3719,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
   // trusted while current_title still matches.
   const priorRows: any[] = await allRows(
     `listing_title_reviews?store_code=eq.${store}`
-    + `&select=product_id,current_title,suggested_title,findings,basis,confidence,comps`
+    + `&select=product_id,current_title,suggested_title,findings,basis,confidence,comps,severity`
     + `,asked_title,asked_at,status,ebay_title,decided_at`
     + `&order=product_id`);
   const prior = new Map(priorRows.map(r => [r.product_id, r]));
@@ -4172,6 +4172,43 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
         body: JSON.stringify(batch),
       });
+    }
+
+    // ⚠️ A TITLE THE STORE REWROTE BY HAND, AND THAT NOW PASSES, GOES TO THE DM'S
+    // CONFIRM FIXES (Ethan, 2026-12-01: "make sure in the confirm fixes, you show
+    // me enough detail to understand what we wanted changed and what got changed
+    // and passed after recheck"). The rules only look for certain mistakes, so a
+    // hand rewrite they pass can still be wrong ("…256GB SSD 1943 Read"). A
+    // one-click Use This Title never lands here: its row is "applied", not open,
+    // and it wrote exactly what was suggested. The card carries the whole story
+    // in `regrade`: the title we flagged, why, what we suggested, what it was
+    // changed to, and when the check passed it. A listing already holding an
+    // unfinished card (photos, a send-back) is left to that card.
+    const handFixed = clean.filter(c => {
+      const p = prior.get(c.product_id);
+      return p && p.status === "open" && p.current_title !== c.title && (p.findings || []).length;
+    });
+    if (handFixed.length) {
+      const have: any[] = await rows(`listing_review_cards?store_code=eq.${store}&product_id=in.(${handFixed.map(c => `"${c.product_id}"`).join(",")})&select=product_id,status`).catch(() => []);
+      const busy = new Set(have.filter((h: any) => h.status !== "done").map((h: any) => h.product_id));
+      const cards = handFixed.filter(c => !busy.has(c.product_id)).map(c => {
+        const p = prior.get(c.product_id);
+        return {
+          store_code: store, product_id: c.product_id, sku: c.sku, title: c.title, price: c.price,
+          lister_tag: listerFrom(extras[c.product_id]?.tags, listerIx, store)?.tag ?? null,
+          status: "confirm", round: 0, ticks: null,
+          returned_kind: null, returned_note: null, returned_by: null, returned_at: null,
+          fixed_by: by, fixed_at: stampedAt, regrade_batch: null,
+          regrade: { kind: "title", was: p.current_title, now: c.title, severity: p.severity ?? null,
+                     suggested: p.suggested_title || null, findings: p.findings || [], passedAt: stampedAt,
+                     how: by ? "recheck" : "sweep" },
+          regraded_at: stampedAt, confirmed_by: null, confirmed_at: null,
+          assigned_to: null, assignee_seen_at: null, updated_at: stampedAt,
+        };
+      });
+      if (cards.length) await sb("listing_review_cards?on_conflict=store_code,product_id", {
+        method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(cards) });
     }
   }
 
@@ -5787,7 +5824,7 @@ async function handlePost(req: Request, scope: Scope) {
     await sweep(store, 1, false, true, false, false, [{
       store_code: store, product_id: productId, sku: String(v.sku || ""), title,
       product_handle: p.handle || null, price: v.price == null ? null : Number(v.price),
-      quantity: Number(p.totalInventory || 0) }]);
+      quantity: Number(p.totalInventory || 0) }], scope.name);
     const now = (await rows(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
       + `&select=current_title,status,severity,findings,suggested_title&limit=1`))[0] || {};
     // Any open row is a line on the store's list (Could Be Better included).

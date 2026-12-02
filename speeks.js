@@ -70785,15 +70785,23 @@ function _fqDetailHtml(c, store, allClear) {
 
 function _fqWaitingHtml(store) {
     const list = (_fqData?.waiting || []);
-    const said = s => s === 'fixed' || s === 'regrading' ? 'Being Rechecked' : 'Passed — Ethan Confirms';
+    // Every tool's recheck, not just photos (Ethan, 2026-12-01: "The titles and
+    // other tools that need recheck, should also show in the Being rechecked
+    // tab"). A title changed in Shopify waits here, old → new, until the title
+    // check looks again — or Recheck Now does it on the spot (free, rules only).
+    const said = s => s === 'title-recheck' ? 'Title Changed In Shopify — Waiting On The Title Check'
+        : s === 'fixed' || s === 'regrading' ? 'Being Rechecked' : 'Passed — Ethan Confirms';
+    const titleNow = c => { const l = (c.lines || []).find(x => x.rechecking); return l ? `<span class="lr-meta lr-wait-was">Was: ${_ecEsc(l.was || '')}</span>` : ''; };
     return `<div class="lr-detail-in">
       <div class="lr-head"><div class="lr-head-t"><h3>Being Rechecked</h3>
-        <span class="lr-meta">Marked fixed. The photo check grades them again within about 15 minutes of the last change; anything still wrong comes back to the top of the list.</span></div></div>
+        <span class="lr-meta">Marked fixed, or changed in Shopify. Photos are graded again within about 15 minutes of the last change, details on the next check, and a changed title on the title check’s next pass (or press Recheck Now). Anything still wrong comes back to the top of the list.</span></div></div>
       ${_fqData?.regradeOn ? '' : '<div class="lr-off">The photo recheck is not switched on yet — these wait here until it is.</div>'}
       ${list.length ? list.map(c => `<div class="lr-wait">
           <span class="lr-thumb">${c.photos && c.photos[0] ? `<img src="${_ecEsc(c.photos[0].thumb)}" alt="" loading="lazy">` : ''}</span>
           <span class="lr-row-mid"><span class="lr-row-t">${_ecEsc(c.title || '')}</span>
-            <span class="lr-meta">${said(c.card.status)}${c.card.fixedBy ? ` · ${_ecEsc(c.card.fixedBy)}` : ''}</span></span>
+            <span class="lr-meta">${said(c.card.status)}${c.card.fixedBy ? ` · ${_ecEsc(c.card.fixedBy)}` : ''}</span>${titleNow(c)}</span>
+          ${c.card.status === 'title-recheck' ? `<button type="button" class="lr-btn lr-btn-ghost" ${_fqBusy.has(c.productId) ? 'disabled' : ''}
+              onclick="fqRecheckWaiting('${_ecEsc(store)}','${_ecEsc(c.productId)}')">Recheck Now</button>` : ''}
           ${c.card.status === 'fixed' ? `<button type="button" class="lr-btn lr-btn-ghost" ${_fqBusy.has(c.productId) ? 'disabled' : ''}
               onclick="fqUndoFixed('${_ecEsc(store)}','${_ecEsc(c.productId)}')">Undo</button>` : ''}
           ${c.card.status === 'fixed' || c.card.status === 'regrading' ? `<button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${_fqBusy.has(c.productId) ? 'disabled' : ''}
@@ -71050,6 +71058,16 @@ async function fqRecheckTitle(store, pid) {
         `“${out.title}” — ${(out.findings || []).map(f => f.says).filter(Boolean).join(' ') || 'the title check still has something to change.'}`, 'warn', 'Listing Fixes');
 }
 window.fqRecheckTitle = fqRecheckTitle;
+// Recheck Now, from Being Rechecked: a title changed in Shopify, checked on the
+// spot instead of on the title check's next pass.
+async function fqRecheckWaiting(store, pid) {
+    const c = (_fqData?.waiting || []).find(x => x.productId === pid);
+    let out = null;
+    await _fqRun(pid, async () => { const r = await _ltPost({ action: 'recheck', store, productId: pid }); out = r.body; return r; }, false, '*');
+    if (out && out.ok && !out.passed) await _ltTell('Still Flagged',
+        `“${out.title || c?.title || ''}” — ${(out.findings || []).map(f => f.says).filter(Boolean).join(' ') || 'the title check still has something to change.'} It is back on the list.`, 'warn', 'Listing Fixes');
+}
+window.fqRecheckWaiting = fqRecheckWaiting;
 async function fqDismissTitle(store, pid) {
     const l = _fqLine(pid, ['title', 'label']);
     if (!l) return;
@@ -71177,7 +71195,7 @@ function _tdHtml() {
         ${_lrMayFull() ? _tdFullJob(t) : ''}
         <div class="lr-job${t.confirm ? '' : ' lr-job-off'}"><div class="lr-job-t"><span class="lr-k">Confirm Fixes</span>
             <b>${t.confirm} Fix${t.confirm === 1 ? '' : 'es'} To Confirm</b>
-            <span>Stores fixed these — some passed the photo recheck, the rest are yours to check by eye. Confirm, or send back.</span></div>
+            <span>Stores fixed these — photos and hand-written titles that passed their recheck, and anything you sent back. Confirm, or send back.</span></div>
           <button type="button" class="lr-btn lr-btn-ghost lr-btn-lg" ${t.confirm ? '' : 'disabled'} onclick="lrSetMode('confirm')">Review</button></div>
       </div>
       <div class="lr-tiles">${tiles}</div>
@@ -71255,6 +71273,34 @@ function _lrGuideMarkStrip(guide, mark) {
     }).join('')}</div>`;
 }
 
+// A TITLE THE STORE REWROTE BY HAND, PASSED BY THE TITLE CHECK (listing-titles,
+// 2026-12-01). Ethan: "show me enough detail to understand what we wanted
+// changed and what got changed and passed after recheck". Three boxes in that
+// order — what we flagged (the old title, the check's own reasons, what we
+// suggested), what it was changed to (old vs new, the edit marked), and the
+// recheck that passed it — then the photos, so a title can be read against them.
+function _cfTitleHtml(it, shop) {
+    const rg = it.regrade || {};
+    const head = rg.severity === 3 ? 'The Title Was Wrong' : rg.severity === 2 ? 'The Title Was Hard To Find' : 'The Title Could Have Been Better';
+    const when = t => { const d = t ? new Date(t) : null; return d && !isNaN(d) ? d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+    const sameAsSuggested = rg.suggested && rg.suggested === rg.now;
+    return `<span class="lr-k lr-k-go">Passed The Title Recheck · ${_ecEsc(it.store)}</span>
+      <div class="lr-head"><div class="lr-head-t"><h3>${_ecEsc(rg.now || it.title || '')}</h3>
+        <span class="lr-meta">${_ecEsc(it.sku || '—')}${it.fixedBy ? ` · Fixed by ${_ecEsc(it.fixedBy)}` : ' · Changed in Shopify'}${it.lister ? ` · Listed by ${_ecEsc(it.lister)}` : ''}</span></div>
+        <div class="lr-head-r"><span class="lr-price">${_fqMoney(it.price)}</span>${_lrLinks(shop, it.productId, it.handle, it.store)}</div></div>
+      <div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-bad">1 · What We Wanted Changed</span><b>${head}</b></div>
+        <div class="lt-now"><span class="lt-lab">Title Then</span><span class="lt-cur">${_ecEsc(rg.was || '')}</span></div>
+        <ul class="lt-why lr-why">${_ltWhy(rg.findings || [])}</ul>
+        <div class="lt-new"><span class="lt-lab">We Suggested</span>${rg.suggested
+            ? `<span class="lt-sug">${_ltDiff(rg.was || '', rg.suggested)}</span>` : '<span class="lt-nosug">No ready title — the store was asked to fix it by hand.</span>'}</div></div>
+      <div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-ti">2 · What It Was Changed To</span>${sameAsSuggested ? '<b>Exactly what we suggested</b>' : ''}</div>
+        <div class="lt-now"><span class="lt-lab">Before</span><span class="lt-cur">${_ltGone(rg.was || '', rg.now || '')}</span></div>
+        <div class="lt-new"><span class="lt-lab">After</span><span class="lt-sug">${_ltDiff(rg.was || '', rg.now || '')}</span></div></div>
+      <div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-de">3 · Rechecked</span><b>Passed</b></div>
+        <p class="lr-say">The title check ran on the new title ${_ecEsc(when(rg.passedAt || it.regradedAt))}${rg.how === 'recheck' ? ' when the store pressed Recheck It' : ' on its regular pass'} and found nothing left to change. It only looks for certain mistakes — read the new title against the photos before you confirm.</p></div>
+      <span class="lr-k">Photos Now</span>${_lrPhotos(it.photos, [], false)}`;
+}
+
 function _cfScreenHtml() {
     if (!_cfData) { _spEnsure(); return '<div class="status-message">Loading…</div>'; }
     const items = _cfData.items || [];
@@ -71265,9 +71311,10 @@ function _cfScreenHtml() {
     const said = _fqTicksSaid(it.ticks);
     const shop = (_cfData.shops || {})[it.store] || '';
     const busy = _fqBusy.has('cf' + it.productId) ? 'disabled' : '';
+    const rg = it.regrade || {};
     return head + `<div class="lr-one">
       <section class="lr-one-main">
-        ${it.manualOnly
+        ${rg.kind === 'title' ? _cfTitleHtml(it, shop) : `${it.manualOnly
             // A by-eye send-back (and every full listing review) skips the paid recheck,
             // so nothing "passed" — it is simply waiting on Ethan (2026-11-24).
             ? `<span class="lr-k">Fixed By The Store — Ready For Your Check · ${_ecEsc(it.store)}</span>`
@@ -71285,7 +71332,7 @@ function _cfScreenHtml() {
             // No "Missing" tags here: the shot was sent back as missing, but the
             // store says it is fixed now — the Was Wrong box names it.
             ? `<span class="lr-k">What The Guide Shows</span>${_lrGuideStrip(it.guide, null)}`
-            : '<span class="lr-k">What The Guide Shows</span><div class="lr-dim">No picture guide matched this listing.</div>'}
+            : '<span class="lr-k">What The Guide Shows</span><div class="lr-dim">No picture guide matched this listing.</div>'}`}
       </section>
       <aside class="lr-one-side">
         <b class="lr-ask">Is It Fixed?</b>
@@ -71378,13 +71425,17 @@ async function _spListLoad() {
     _spListBusy = false;
     ecRender();
 }
+// THE SAME CARD AS CONFIRM FIXES (Ethan, 2026-12-01: "Gray out spot check when I
+// have none to do. Make it the same style as the fixes to confirm so they both
+// look and act the same"): the count is what is LEFT, grayed and disabled at 0.
 function _tdSpotJob(t) {
-    const total = t.spotTotal || 0, left = t.spotLeft || 0;
+    const left = t.spotLeft || 0, total = t.spotTotal || 0;
     const kinds = Object.entries(t.spotKinds || {}).map(([k, n]) => `${n} ${(_SP_KIND[k] || [k])[0]}`).join(' · ');
     return `<div class="lr-job${left ? '' : ' lr-job-off'}"><div class="lr-job-t"><span class="lr-k">Spot Check</span>
-        <b>${total ? (left ? `${left} Of ${total} Left` : `All ${total} Done`) : 'None Picked Yet'}</b>
-        <span>${total ? `Passes from every check, mixed — ${_ecEsc(kinds)}. Agree, or say what the check missed.` : 'Ten passes, mixed across the checks and the stores, arrive at 6am.'}</span></div>
-      <button type="button" class="lr-btn ${left ? 'lr-btn-go' : 'lr-btn-ghost'} lr-btn-lg" ${total ? '' : 'disabled'} onclick="lrSetMode('spot')">${left ? 'Start' : 'Open'}</button></div>`;
+        <b>${left} Listing${left === 1 ? '' : 's'} To Spot Check</b>
+        <span>${left ? `Passes from every check, mixed — ${_ecEsc(kinds)}. Agree, or say what the check missed.`
+          : total ? `All ${total} done for today. The next ten arrive at 6am.` : 'Ten passes, mixed across the checks and the stores, arrive at 6am.'}</span></div>
+      <button type="button" class="lr-btn lr-btn-ghost lr-btn-lg" ${left ? '' : 'disabled'} onclick="lrSetMode('spot')">Review</button></div>`;
 }
 function _spCardHtml(it) {
     const k = _SP_KIND[it.kind] || _SP_KIND.photos;
@@ -72875,8 +72926,8 @@ async function lhToolPqDone() {
     const n = fb.total;
     const said = await _ltAsk({
         kind: 'warn', eyebrow: 'Listing Health', title: `Clear ${n} Picture Note${n === 1 ? '' : 's'}?`,
-        body: `<p class="lt-ask-say">Do this once Claude has been through them. The notes are kept
-                under <b>Cleared</b>; nothing on any listing changes.</p>`,
+        body: `<p class="lt-ask-say">Do this once Claude has been through them. The notes leave this list;
+                nothing on any listing changes.</p>`,
         go: 'Clear Them', cancel: 'Not Yet' });
     if (!said) return;
     await _pqPost({ action: 'triaged', keys: fb.keys || [] });
@@ -72949,7 +73000,11 @@ window.openListingHealthTool = openListingHealthTool;
 // the reader cannot read (no access) is not drawn; one that failed to load
 // stays clickable, so the error can be read.
 let _lhnTab = null, _lhnPicked = false;
-function lhToolTab(k) { _lhnTab = k; _lhnPicked = true; renderListingHealthTool(); }
+function lhToolTab(k) {
+    _lhnTab = k; _lhnPicked = true; renderListingHealthTool();
+    // A new tab starts at its top, not wherever the last one was scrolled to.
+    const b = document.getElementById('listingHealthToolBody'); if (b) b.scrollTop = 0;
+}
 window.lhToolTab = lhToolTab;
 function renderListingHealthTool() {
     const body = document.getElementById('listingHealthToolBody');
@@ -73152,9 +73207,8 @@ async function lhToolDone() {
         kind: 'warn', eyebrow: 'Listing Health',
         title: `Clear ${n} Note${n === 1 ? '' : 's'}?`,
         body: `<p class="lt-ask-say">Do this once Claude has been through them —
-                it clears the reminder. The notes are kept and stay readable
-                under <b>Cleared</b>; nothing on any listing changes
-                either way.</p>`,
+                it clears the reminder. The notes leave this list;
+                nothing on any listing changes either way.</p>`,
         go: 'Clear Them', cancel: 'Not Yet' });
     if (!said) return;
     await _ltPost({ action: 'triaged', store: (fb.stores || [])[0] || '', keys: fb.keys || [] });

@@ -214,7 +214,7 @@ t('Today has the two jobs, a tile per store, the listers and the notes', functio
     if (h.indexOf('frClearMissed(true)') < 0 || h.indexOf('Clear 1 Missed') < 0) return 'no Clear Missed on Today';
     // The Spot Check is back, mixed (2026-12-01): ten a day in all, from every check.
     if (h.indexOf('Spot Check</span>') < 0 || h.indexOf("lrSetMode('spot')") < 0) return 'no Spot Check card';
-    if (h.indexOf('7 Of 10 Left') < 0 || h.indexOf('3 Photos · 3 Title · 2 Details · 2 Category') < 0) return 'Spot Check card does not say how many are left, by check';
+    if (h.indexOf('7 Listings To Spot Check') < 0 || h.indexOf('3 Photos · 3 Title · 2 Details · 2 Category') < 0) return 'Spot Check card does not say how many are left, by check';
     if (/lr-line"><span>Reviews Ready<\/span><b>3<\/b>/.test(h) === false) return 'store tile does not say Reviews Ready';
     if (h.indexOf('1 Fix To Confirm') < 0) return 'confirm job wrong';
     if (h.indexOf("lrOpenStore('WSP')") < 0) return 'no store tile';
@@ -809,4 +809,120 @@ t('a title with no ready fix offers I Fixed It — Recheck It', function () {
     var c = fqCard(3, 80, [l]); fqSetup([c]);
     var h = _fqFixHtml(c, l, 'WSP');
     return (h.indexOf("fqRecheckTitle('WSP'") >= 0 && h.indexOf('fqApproveTitle(') < 0) || 'no Recheck It on a hand-fix title';
+});
+
+// Same card as Confirm Fixes: grayed and disabled with nothing left (2026-12-01).
+t('the Spot Check card grays out like Confirm Fixes when nothing is left', function () {
+    fqAs('District Manager'); tdSetup(); _tdData.spotLeft = 0; _tdData.spotTotal = 10;
+    var h = _tdSpotJob(_tdData);
+    if (h.indexOf('lr-job lr-job-off') < 0) return 'not grayed';
+    if (!/<button[^>]*disabled[^>]*lrSetMode\('spot'\)/.test(h)) return 'Review is not disabled';
+    return h.indexOf('0 Listings To Spot Check') >= 0 || 'does not say 0 to do';
+});
+// A title changed in Shopify shows under Being Rechecked (2026-12-01).
+t('Being Rechecked lists a title changed in Shopify, with the old title and Recheck Now', function () {
+    fqAs('Manager');
+    var w = fqCard(9, 50, [{ kind: 'title', rechecking: true, severity: 3, was: 'Old Title', current: 'New Title', suggested: null, findings: [] }],
+        { status: 'title-recheck', round: 1 });
+    fqSetup([], [w]);
+    var h = _fqWaitingHtml('WSP');
+    if (h.indexOf('Title Changed In Shopify') < 0) return 'no title-recheck wording';
+    if (h.indexOf('Was: Old Title') < 0) return 'no old title';
+    return h.indexOf("fqRecheckWaiting('WSP'") >= 0 || 'no Recheck Now';
+});
+// LISTING HEALTH NOTES, ONE TAB PER TOOL (2026-12-01): four tabs, an empty one
+// grayed and unclickable, and the open tab's own Copy The Ask.
+t('Listing Health Notes has four tabs, grays the empty ones, and copies one tool at a time', function () {
+    var was = window._jumpFeatureVisible;
+    window._jumpFeatureVisible = function () { return true; };
+    fqAs('District Manager');
+    try {
+        _lhToolEl();
+        _lhToolFb = { total: 0, groups: [], done: [] };
+        _lhToolPq = { total: 2, groups: [{ code: 'missing_shot', label: 'Said a guide shot was missing', n: 2, rows: [
+            { store: 'LEE', sku: 'MO01-1', title: 'Game', note: 'No case', by: 'A', findings: ['Missing: Opened Case With Disk.'],
+              photos: [{ thumb: 'a.jpg', url: 'a.jpg' }], missing: ['Opened Case With Disk'], sheet: 'Games',
+              guide: [{ label: 'Opened Case With Disk', img: 'g.jpg', cond: null }] }] }], ask: 'x', keys: [] };
+        _lhToolDt = { total: 0, groups: [] };
+        _lhToolCat = { total: 1, groups: [{ label: 'Said to file it out of Other', n: 1, rows: [{ store: 'OVL', title: 'Dock', note: 'kit', photos: [] }] }], ask: 'y', keys: [] };
+        _lhnTab = null; _lhnPicked = false;
+        renderListingHealthTool();
+        var b = document.getElementById('listingHealthToolBody');
+        var tabs = [].slice.call(b.querySelectorAll('.lh-tab'));
+        if (tabs.length !== 4) return 'expected 4 tabs, got ' + tabs.length;
+        var names = tabs.map(function (x) { return x.textContent.replace(/\d+/g, '').trim(); }).join(',');
+        if (names !== 'Titles,Photos,Details,Categories') return 'tabs are ' + names;
+        if (!tabs[0].disabled || !tabs[2].disabled) return 'empty tabs are not grayed out';
+        if (!tabs[1].classList.contains('lh-tab-on')) return 'did not open on the first tab with notes';
+        if (b.querySelectorAll('.lt-ask-btn').length !== 1) return 'more than one Copy on a tab';
+        if (!b.querySelector('.lh-ev .lr-strip') || !b.querySelector('.lh-ev .lr-guide-strip')) return 'photo note has no photos or guide';
+        lhToolTab('categories');
+        return (b.querySelector('.lt-ask-btn') || {}).getAttribute('onclick') === 'lhToolCatCopy(this)' || 'Categories tab copies the wrong ask';
+    } finally { window._jumpFeatureVisible = was; _lhToolFb = _lhToolPq = _lhToolDt = _lhToolCat = null; }
+});
+// ⚠️ THE TABS MUST NOT BE SQUEEZED AWAY (2026-12-01). The notes body is a
+// fixed-height flex column; the tab strip once shrank to its 1px border there.
+t('Listing Health Notes tabs keep their height inside the fixed-height notes box, and no Cleared drawer shows', function () {
+    var was = window._jumpFeatureVisible;
+    window._jumpFeatureVisible = function () { return true; };
+    fqAs('District Manager');
+    var b;
+    try {
+        _lhToolEl();
+        b = document.getElementById('listingHealthToolBody');
+        var row = { store: 'LEE', sku: 'MO01-1', title: 'Game', note: 'No case', by: 'A', findings: [], photos: [], missing: [], guide: [] };
+        var many = []; for (var i = 0; i < 40; i++) many.push(row);
+        _lhToolFb = { total: 0, groups: [], done: [{ sku: 'X', note: 'old', takenAt: '2026-11-20' }] };
+        _lhToolPq = { total: 40, groups: [{ code: 'x', label: 'Lots', n: 40, rows: many }], ask: 'x', keys: [], done: [{ sku: 'Y', note: 'old' }] };
+        _lhToolDt = { total: 0, groups: [] }; _lhToolCat = { total: 0, groups: [] };
+        _lhnTab = null; _lhnPicked = false;
+        b.style.cssText = 'display:flex;flex-direction:column;height:300px;overflow-y:auto;visibility:visible;position:fixed;left:0;top:0;width:1100px';
+        renderListingHealthTool();
+        var bar = b.querySelector('.lh-tabs').getBoundingClientRect().height;
+        if (bar < 30) return 'tab strip squeezed to ' + bar + 'px';
+        var d = b.querySelector('.lh-tool-done');
+        return !d || getComputedStyle(d).display === 'none' || 'a Cleared drawer still shows';
+    } finally { window._jumpFeatureVisible = was; if (b) b.style.cssText = ''; _lhToolFb = _lhToolPq = _lhToolDt = _lhToolCat = null; }
+});
+// NO JUMP BETWEEN TABS (2026-12-01): a long tab and a short one draw at the same
+// width and the same box height.
+t('Listing Health Notes: switching between a long and a short tab does not move the layout', function () {
+    var was = window._jumpFeatureVisible;
+    window._jumpFeatureVisible = function () { return true; };
+    fqAs('District Manager');
+    var b;
+    try {
+        _lhToolEl();
+        b = document.getElementById('listingHealthToolBody');
+        var row = { store: 'LEE', sku: 'MO01-1', title: 'Game', note: 'No case', by: 'A', findings: [], photos: [], missing: [], guide: [] };
+        var many = []; for (var i = 0; i < 40; i++) many.push(row);
+        _lhToolFb = { total: 0, groups: [], done: [] };
+        _lhToolPq = { total: 40, groups: [{ code: 'x', label: 'Lots', n: 40, rows: many }], ask: 'x', keys: [] };
+        _lhToolDt = { total: 0, groups: [] };
+        _lhToolCat = { total: 1, groups: [{ label: 'One', n: 1, rows: [row] }], ask: 'y', keys: [] };
+        b.style.cssText = 'display:flex;flex-direction:column;max-height:500px;overflow-y:auto;visibility:visible;position:fixed;left:0;top:0;width:1100px';
+        _lhnTab = 'photos'; _lhnPicked = true; renderListingHealthTool();
+        var w1 = b.querySelector('.lh-tabs').getBoundingClientRect().width, h1 = b.getBoundingClientRect().height;
+        lhToolTab('categories');
+        var w2 = b.querySelector('.lh-tabs').getBoundingClientRect().width, h2 = b.getBoundingClientRect().height;
+        if (Math.abs(w1 - w2) > 0.5) return 'tab strip width moved ' + w1 + ' → ' + w2;
+        return Math.abs(h1 - h2) < 0.5 || 'box height moved ' + h1 + ' → ' + h2;
+    } finally { window._jumpFeatureVisible = was; if (b) b.style.cssText = ''; _lhToolFb = _lhToolPq = _lhToolDt = _lhToolCat = null; }
+});
+// A hand-written title that passed its recheck, in Confirm Fixes (2026-12-01):
+// what we wanted, what it became, and that it passed.
+t('Confirm Fixes shows a hand-fixed title: what we wanted, what it became, and the recheck', function () {
+    fqAs('District Manager'); tdSetup(); _cfSkipped.clear();
+    _cfData = { shops: {}, items: [{ store: 'MPL', productId: 'gid://shopify/Product/7', sku: 'MO04-7', title: 'Surface Go 256GB', price: 199,
+        fixedBy: 'Nick H', photos: [], regradedAt: '2026-12-01T20:00:00Z',
+        regrade: { kind: 'title', was: 'Microsoft Surface Go 256GB SSD', now: 'Microsoft Surface Go 1 12.4" 256GB SSD', severity: 2,
+                   suggested: null, findings: [{ code: 'missing-size', says: 'The title does not say the screen size.' }], passedAt: '2026-12-01T20:00:00Z', how: 'recheck' } }] };
+    var h = _cfScreenHtml();
+    if (h.indexOf('Passed The Title Recheck') < 0) return 'not drawn as a title card';
+    if (h.indexOf('What We Wanted Changed') < 0 || h.indexOf('The title does not say the screen size.') < 0) return 'no reasons for the flag';
+    if (h.indexOf('Microsoft Surface Go 256GB SSD') < 0) return 'no old title';
+    if (h.indexOf('What It Was Changed To') < 0 || h.indexOf('12.4') < 0) return 'no new title';
+    if (h.indexOf('when the store pressed Recheck It') < 0) return 'no recheck line';
+    if (h.indexOf('Passed The Photo Recheck') >= 0 || h.indexOf('What The Guide Shows') >= 0) return 'photo wording on a title card';
+    return h.indexOf("cfConfirm('MPL'") >= 0 || 'no Confirm button';
 });

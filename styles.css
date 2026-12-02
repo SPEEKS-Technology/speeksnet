@@ -19153,7 +19153,20 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
    a tab with nothing waiting is grayed out and cannot be picked. Four of them
    share the row equally, and the tab already names the tool, so the section's
    own heading and its top rule step aside. */
-#listingHealthToolBody .lh-tabs { position: sticky; top: 0; z-index: 2; background: var(--cb-card, #fff); }
+/* ⚠️ flex-shrink: 0. The notes body is a fixed-height flex COLUMN, and a flex
+   item with overflow-x:auto may shrink to nothing — the tab strip was being
+   squeezed to its 1px border, so the tabs were there and nobody could see them
+   (Ethan, 2026-12-01: "I am not seeing the 4 tabs"). */
+#listingHealthToolBody .lh-tabs { position: sticky; top: 0; z-index: 2; background: var(--cb-card, #fff); flex-shrink: 0; min-height: 40px; }
+#listingHealthToolBody .lh-tab-body { flex-shrink: 0; }
+/* NO JUMP BETWEEN TABS (Ethan, 2026-12-01: "It glitches when switching tabs
+   that have and don't have a scroll bar"). The scrollbar's room is always kept,
+   so a short tab is as wide as a long one, and the box keeps one height
+   whichever tab is open. */
+#listingHealthToolBody { scrollbar-gutter: stable; min-height: min(72vh, 680px); }
+/* No Cleared drawer in the notes (Ethan, 2026-12-01: "I don't need the cleared
+   tab in listing health notes"). Cleared notes are still kept in the tables. */
+#listingHealthToolBody .lh-tool-done { display: none; }
 #listingHealthToolBody .lh-tab { flex: 1 1 0; min-width: 120px; }
 .lh-tab.lh-tab-empty { color: var(--cb-faint, #8a94a3); opacity: .55; }
 .lh-tab.lh-tab-empty:disabled { cursor: default; }
@@ -29178,3 +29191,5 @@ div.lr-part-note { margin-top: 6px; }
     #schPrintSheet .sch-grid tr.sch-me td, #schPrintSheet .sch-grid tr.sch-me .sch-who { background: none; box-shadow: none; }
     #schPrintSheet thead th, #schPrintSheet tfoot td, #schPrintSheet tfoot th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+/* Being Rechecked: a title changed in Shopify shows what it was (2026-12-01). */
+.lr-wait .lr-wait-was { display: block; margin-top: 2px; }

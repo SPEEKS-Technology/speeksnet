@@ -524,6 +524,29 @@ function linesFor(pid: string, pq: any, lt: any, cat: any, card: any, dt: any = 
 
 // --- views ---------------------------------------------------------------------------------
 
+// TITLES BEING RECHECKED (Ethan, 2026-12-01: "The titles and other tools that
+// need recheck, should also show in the Being rechecked tab"). A title the store
+// changed in Shopify leaves listing_title_queue the moment the catalogue sees the
+// new title (the view only shows a row while its title is the one reviewed), and
+// until the title check's next pass nothing had said so anywhere. These are
+// those rows: open, in stock, and the catalogue's title is not the one we
+// reviewed. They show under Being Rechecked with the old and the new title.
+async function titleRechecking(store: string): Promise<any[]> {
+  const open = await rows(`listing_title_reviews?store_code=eq.${store}&status=eq.open&select=product_id,sku,current_title,severity,price,lister_tag&limit=1000`).catch(() => []);
+  const out: any[] = [];
+  for (let i = 0; i < open.length; i += 150) {
+    const part = open.slice(i, i + 150);
+    const cat = await rows(`ebay_catalog?store_code=eq.${store}&quantity=gt.0&product_id=in.${inList(part.map((r: any) => r.product_id))}&select=product_id,title`).catch(() => []);
+    const now = new Map<string, string>();
+    for (const c of cat) if (!now.has(c.product_id)) now.set(c.product_id, String(c.title || ""));
+    for (const r of part) {
+      const t = now.get(r.product_id);
+      if (t && t !== r.current_title) out.push({ ...r, now: t });
+    }
+  }
+  return out;
+}
+
 async function queueView(scope: Scope, asked: string) {
   const store = scope.stores.includes(asked) ? asked : scope.stores[0];
   const [pq, lt, cat, cardsRaw, noPhotos, dt] = await Promise.all([
@@ -532,8 +555,9 @@ async function queueView(scope: Scope, asked: string) {
     rows(`listing_no_photos?store_code=eq.${store}&select=product_id,sku,title,price,product_handle,product_created_at&order=product_created_at.desc&limit=200`).catch(() => []),
     detailLines(store, scope),
   ]);
+  const titleRe = scope.test ? [] : await titleRechecking(store);
   const cards = new Map<string, any>(cardsRaw.filter((c: any) => !fullHidden(scope, c)).map((c: any) => [c.product_id, c]));
-  const ids = [...new Set([...pq.keys(), ...lt.keys(), ...cat.keys(), ...cards.keys(), ...dt.keys()])];
+  const ids = [...new Set([...pq.keys(), ...lt.keys(), ...cat.keys(), ...cards.keys(), ...dt.keys(), ...titleRe.map((r: any) => r.product_id)])];
   const shop = await minis(store, ids).catch(() => new Map<string, Mini>());
   const ix = await loadListerIx();
   const open: any[] = [], waiting: any[] = [];
@@ -564,6 +588,20 @@ async function queueView(scope: Scope, asked: string) {
                      regrade: card.regrade, assignedTo: card.assigned_to || null, assigneeSeenAt: card.assignee_seen_at || null } : null,
     };
     (waitingNow ? waiting : open).push(c);
+  }
+  // Titles changed in Shopify, waiting on the title check (see titleRechecking).
+  // A listing already on either list keeps its card; this only adds the rest.
+  const listed = new Set([...open, ...waiting].map(c => c.productId));
+  for (const r of titleRe) {
+    if (listed.has(r.product_id)) continue;
+    const m = shop.get(r.product_id);
+    const lister = m ? listerFrom(m.tags, ix, store) : null;
+    waiting.push({ productId: r.product_id, sku: m?.sku || r.sku || "", title: m?.title || r.now, price: m?.price ?? r.price ?? null,
+      handle: m?.handle || "", createdAt: m?.createdAt || null,
+      lister: lister?.name || (m ? rawListerTag(m.tags) : null) || r.lister_tag || null, photos: m?.photos || [],
+      lines: [{ kind: "title", rechecking: true, severity: r.severity, was: r.current_title, current: r.now, suggested: null, findings: [] }],
+      card: { status: "title-recheck", round: 1, returnedKind: null, returnedNote: null, returnedBy: null, returnedAt: null,
+              fixedBy: null, fixedAt: null, regrade: null, assignedTo: null, assigneeSeenAt: null } });
   }
   // THE WHOLE GUIDE under a photo fix, as the example to shoot against (Ethan,
   // 2026-11-20: "show the whole guide underneath as an example for the user,
@@ -782,7 +820,10 @@ const SPOT_KIND_SAY: Record<string, string> = {
 
 // The latest mixed day's picks (rank > 0 — a full review's own row is rank 0).
 async function spotLatest(stores: string[]): Promise<any[]> {
-  const recent = await rows(`listing_spot_checks?store_code=in.(${stores.join(",")})&rank=gt.0`
+  // Mixed picks only (`said` is set by pickSpotMixed): the retired per-store
+  // photo picks of 11-30 and before never count (Ethan, 2026-12-01: "Start me
+  // off at 0 for today and have it give me my first 10 tomorrow").
+  const recent = await rows(`listing_spot_checks?store_code=in.(${stores.join(",")})&rank=gt.0&said=not.is.null`
     + `&day=gte.${ctDay(new Date(Date.now() - 6 * 86400000))}&select=*&order=day.desc,rank.asc&limit=200`);
   const day = recent[0]?.day;
   return day ? recent.filter((p: any) => p.day === day) : [];
@@ -1532,7 +1573,9 @@ async function handlePost(req: Request, scope: Scope) {
     // lister: it is still the same flag.
     await patchCard(store, pid, { status: "open", round: (card.round || 0) + 1, returned_kind: "confirm", assignee_seen_at: null,
       returned_note: note, returned_by: scope.name, returned_at: now, fixed_by: null, fixed_at: null,
-      ticks: card.ticks || { missing: [], order: false, title: false, category: false, fields: [] } }, T);
+      // A hand-fixed TITLE card (listing-titles, 2026-12-01) has no ticks of its
+      // own; marking the title wrong is what puts it back on the store's list.
+      ticks: card.ticks || { missing: [], order: false, title: card.regrade?.kind === "title", category: false, fields: [] } }, T);
     return json({ ok: true });
   }
   return json({ error: `unknown action: ${action}` }, 400);
