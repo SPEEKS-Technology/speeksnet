@@ -9,7 +9,7 @@
        styles.css (loaded next) restores their display:flex + off-canvas positioning. */
     .goals-side-panel, .checklist-side-panel { display: none; }
   </style>
-  <link rel="stylesheet" href="styles.css?v=20261201a">
+  <link rel="stylesheet" href="styles.css?v=20261201d">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <!-- Home-screen app + phone alerts (Alerts Hub, 2026-11-20). iOS reads the apple-* tags, Android the manifest. -->
   <link rel="manifest" href="manifest.json">
@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SPEEKSNET">
-  <script src="speeks.js?v=20261201b" defer></script>
+  <script src="speeks.js?v=20261201d" defer></script>
 </head>
 <body class="preload">
 
@@ -1293,7 +1293,8 @@
       <a class="tools-item dynamic-module-flex role-district-manager" data-mobile="hide" data-feature="tool-performance-metrics" onclick="_closeToolsPanel(); toggleManageAlerts();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></span>Performance Metrics</a>
       <a class="tools-item dynamic-module-flex role-district-manager" data-mobile="hide" data-feature="tool-company-records" onclick="_closeToolsPanel(); toggleManageRecords();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></span>Company Records</a>
       <a class="tools-item dynamic-module-flex role-district-manager" data-mobile="hide" data-feature="tool-manage-policies" onclick="_closeToolsPanel(); toggleManageDocs();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></span>Manage Policies</a>
-      <a class="tools-item dynamic-module-flex role-district-manager" data-mobile="hide" data-feature="tool-monthly-awards" onclick="_closeToolsPanel(); toggleManageAwards();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></span>Monthly Awards</a>
+      <!-- Monthly Awards PAUSED 2026-12-01 (see AWARDS_PAUSED in speeks.js) — un-comment to restore:
+      <a class="tools-item dynamic-module-flex role-district-manager" data-mobile="hide" data-feature="tool-monthly-awards" onclick="_closeToolsPanel(); toggleManageAwards();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></span>Monthly Awards</a> -->
     </div>
 
     <div class="tools-group dynamic-module-block role-district-manager">

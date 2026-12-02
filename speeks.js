@@ -11321,6 +11321,18 @@ function switchLeaderboardMetric(metric) {
     
     if (revBtn && gpBtn) {
         revBtn.classList.toggle('active', metric === 'Revenue');
+//
+// ⚠️ AWARDS ARE PAUSED (Ethan, 2026-12-01: "we don't use awards anymore right
+// now ... don't delete them because we may come back to it"). Hidden, not
+// removed — every awards function, the manage modal markup and the data stay.
+// What is switched off, all of it, to bring it back:
+//   1. AWARDS_PAUSED below → false (the Stats page view, and the QuickPortal
+//      Stats & Awards card's Awards tab via _QP_WSPEC.stats.has).
+//   2. stats.html: un-comment the #ssv-awards button.
+//   3. FEATURE_CATALOG: restore the 'tool-monthly-awards' line.
+//   4. Every page's Tools panel: un-comment the Monthly Awards link
+//      (applyRoleBasedUI never reads the catalog, so step 3 alone hides nothing).
+const AWARDS_PAUSED = true;
         revBtn.style.color = metric === 'Revenue' ? 'var(--slate-charcoal)' : '#a0aab2';
         
         // The id is still lb-tab-gp so the markup did not have to change shape;
@@ -11328,6 +11340,7 @@ function switchLeaderboardMetric(metric) {
         gpBtn.classList.toggle('active', metric !== 'Revenue');
         gpBtn.style.color = metric !== 'Revenue' ? 'var(--slate-charcoal)' : '#a0aab2';
     }
+    if (AWARDS_PAUSED && name === 'awards') name = 'champions';
     
     drawLeaderboard(); 
 }
@@ -45652,7 +45665,10 @@ const FEATURE_CATALOG = [
     { key: 'tool-performance-metrics', label: 'Performance Metrics',           tab: 'tools', group: 'Admin', def: ['district-manager'] },
     { key: 'tool-company-records',     label: 'Company Records',               tab: 'tools', group: 'Admin', def: ['district-manager'] },
     { key: 'tool-manage-policies',     label: 'Manage Policies',               tab: 'tools', group: 'Admin', def: ['district-manager'] },
-    { key: 'tool-monthly-awards',      label: 'Monthly Awards',                tab: 'tools', group: 'Admin', def: ['district-manager'] },
+    // Monthly Awards — PAUSED (2026-12-01), see AWARDS_PAUSED. Absent from the
+    // catalog for the same reason as Aging Inventory below: no one can switch it
+    // back on from Feature Access. Restore this line to bring it back:
+    // { key: 'tool-monthly-awards',      label: 'Monthly Awards',                tab: 'tools', group: 'Admin', def: ['district-manager'] },
     { key: 'tool-system-hotkeys',      label: 'System Hotkeys',                tab: 'tools', group: 'System', def: ['district-manager'] },
     // ---- Widgets & side panels (ASM inherits employee defaults; mirrored here) ----
     { key: 'widget-goals-panel',       label: 'Goals & Initiatives (Sidebar)', tab: 'widgets', group: 'Side Panels', def: ['manager', 'owner-manager', 'employee', 'assistant-manager'] },
@@ -53926,7 +53942,9 @@ function _qpWidgetCard(el, rows, id) {
     _qpWLoad(id, false);
     const st = _qpWState(id);
     const key = _qpKey(el);
-    const order = spec.tabs.map(t => t[0]);
+    // Only the tabs this person has (spec.has) — the fallback below would
+    // otherwise bring back one the layout already dropped.
+    const order = spec.tabs.map(t => t[0]).filter(p => !spec.has || spec.has(p));
     const mine = _qpCardPieces(main, rows || _qpCurrentRows(main), key)
         .sort((a, b) => order.indexOf(a) - order.indexOf(b));
     const pieces = mine.length ? mine : order;
@@ -54325,6 +54343,10 @@ const _QP_WSPEC = {
         },
         off: d => (d.stores || []).length ? '' : 'Claims &amp; Disputes isn\'t switched on for '
             + escapeHtml(_claimsDueScope().join(' and ') || 'your store') + ' yet.',
+        // Awards paused (AWARDS_PAUSED, 2026-12-01): no Awards marker is laid
+        // down, so a saved layout's Awards tab or split-out Awards card drops
+        // out when the layout is reconciled.
+        has: t => !(AWARDS_PAUSED && t === 'awards'),
         model: function (d, tab) {
             if (!d._split) d._split = _qpClaimsSplit(d);
             const it = d._split[tab];
