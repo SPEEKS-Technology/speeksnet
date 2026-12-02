@@ -89,9 +89,23 @@ t('header button: shown to a dev-tracker holder, hidden from everyone else', fun
 window.DEV_NO_BOOT = true;
 var DV_SENT = [];
 var DV_FAIL = false;
+// merge_branch's answers (SN-1005): a preview without confirm, a merge with it.
+// The Merge checks swap this per scenario; it's read at call time.
+function dvPreview(extra) {
+    var p = { success: true, preview: true, branch: 'feat/b2b-sort', ahead: 2, behind: 3,
+        pr: { number: 612, url: 'https://github.com/x/pull/612', title: 'B2B sort by brand', mergeable: true },
+        ships: ['SN-1003 Sort the B2B list by brand', 'SN-1004 <b>Expense</b> export'], next_update_id: 14,
+        blockers: [], warnings: ['Deploy the notify function', '<img src=x onerror=alert(1)>'], confirm: 'merge feat/b2b-sort into pre-release' };
+    for (var k in extra) p[k] = extra[k];
+    return p;
+}
+var DV_MERGE = function (b) {
+    return Promise.resolve(b.confirm ? { success: true, merged: b.branch, pr: 612, url: 'https://github.com/x/pull/612', moved: [1003, 1004] } : dvPreview());
+};
 Dev.stub(function (url, body) {
     if (body === undefined) return new Promise(function () {});
     DV_SENT.push({ url: url, body: body });
+    if (body.action === 'merge_branch') return DV_MERGE(body);
     if (DV_FAIL) return Promise.reject(new Error('the server said no'));
     return Promise.resolve({ success: true, branch: body.action === 'start_branch' ? body.prefix + '/' + body.slug : undefined,
         key: body.action === 'mcp_key_create' ? 'sndev_FAKEFAKEFAKEFAKEFAKEFAKE1234' : undefined,
@@ -1100,4 +1114,192 @@ t('P6 branch menu: a name with # ? % is encoded in its GitHub links', function (
     if (!/\/tree\/feat\/a%23b%3Fc%25d$/.test(tree)) return 'tree link: ' + tree;
     var cmp = hrefs.filter(function (h) { return /\/compare\//.test(h); })[0] || '';
     return /pre-release\.\.\.feat\/a%23b%3Fc%25d\?expand=1$/.test(cmp) || 'compare link: ' + cmp;
+});
+
+// ============================================================================
+// MERGE INTO PRE-RELEASE (SN-1005, Nick 2026-12-01: "I should have a button to
+// do that if i want"). The connector's two steps — preview, then the exact
+// confirm phrase — behind a button, through the same github-webhook action.
+// Merging SHIPS, so: offered only where there's something to merge and only to
+// a real account; opens on Cancel; Enter presses only the focused button; a
+// blocker turns the merge off; the confirm is sent once, with the phrase the
+// preview returned and nothing else.
+// ============================================================================
+t('merge: a Merge button on a branch with work on it — not on a merged one, not for a test account', function () {
+    dvStage();
+    if (!lane('feat/b2b-sort') || !lane('feat/b2b-sort').querySelector('[data-bmerge="feat/b2b-sort"]')) return 'no Merge on feat/b2b-sort (2 ahead, PR open)';
+    if (!lane(BR).querySelector('[data-bmerge]')) return 'no Merge on ' + BR + ' (17 ahead)';
+    var merged = lane('feat/projects-completion-signoff');
+    if (!merged) return 'the merged branch with a ticket on it has no column';
+    if (merged.querySelector('[data-bmerge]')) return 'Merge offered on a branch whose PR already merged';
+    dvStage({ test: true });
+    var any = document.querySelectorAll('[data-bmerge]').length;
+    dvStage();
+    return !any || 'a test account was offered Merge ' + any + ' times';
+});
+t('merge: the branch menu offers it on the same terms, and never for main or pre-release', function () {
+    dvStage();
+    Dev.branchMenu('feat/b2b-sort', document.getElementById('dvLanes'));
+    var on = !!optText(/Merge into pre-release/);
+    Dev.closePop();
+    Dev.branchMenu('feat/projects-completion-signoff', document.getElementById('dvLanes'));
+    var off = !optText(/Merge into pre-release/);
+    Dev.closePop();
+    if (!on) return 'not in feat/b2b-sort\'s menu';
+    if (!off) return 'offered for a merged branch';
+    var base = ['main', 'pre-release'].filter(function (n) { return Dev.canMerge({ name: n, kind: 'base', ahead: 6, behind: 0 }); });
+    return !base.length || 'canMerge says yes to ' + base.join(', ');
+});
+var MERGE_RUN = (function () {
+    var tick = function (ms) { return new Promise(function (r) { setTimeout(r, ms || 0); }); };
+    var sent = function (from) { return DV_SENT.slice(from).filter(function (x) { return x.body && x.body.action === 'merge_branch'; }).map(function (x) { return x.body; }); };
+    var dlg = function () { return document.querySelector('.dv-merge'); };
+    var R = {};
+    // After every other check's own async tail: these restage the board.
+    return tick(150).then(async function () {
+        // A. The preview, then Cancel.
+        dvStage();
+        var from = DV_SENT.length;
+        Dev.onClick({ target: lane('feat/b2b-sort').querySelector('[data-bmerge]'), stopPropagation: function () {} });
+        var d = dlg();
+        R.aOpen = !!d;
+        if (!d) return R;
+        var yes = d.querySelector('[data-yes]'), no = d.querySelector('[data-no]');
+        R.aFocusCancel = document.activeElement === no;
+        R.aOffWhileChecking = yes.disabled && /Checking the branch/.test(d.textContent);
+        await tick();
+        R.aPreview = sent(from);
+        R.aText = d.textContent;
+        R.aEscaped = !d.querySelector('.dv-merge-ships b') && !d.querySelector('img');
+        R.aOn = !yes.disabled;
+        R.aLabel = yes.textContent;
+        R.aStillCancel = document.activeElement === no;
+        no.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        var h = d.querySelector('h2');
+        var ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        h.dispatchEvent(ev);
+        R.aEnterElsewhereStopped = ev.defaultPrevented;
+        R.aOpenAfterEnter = !!dlg();
+        no.click();
+        R.aClosed = !dlg();
+        await tick();
+        R.aNoConfirm = !sent(from).some(function (b) { return b.confirm; });
+
+        // B. A blocker: the merge is off, and pressing it sends nothing.
+        dvStage();
+        DV_MERGE = function (b) { return Promise.resolve(dvPreview({ blockers: ['0192 is already used in the database by 0192_dev_github_sync'] })); };
+        from = DV_SENT.length;
+        Dev.mergeBranch('feat/b2b-sort');
+        await tick();
+        d = dlg(); yes = d.querySelector('[data-yes]');
+        R.bOff = yes.disabled;
+        R.bSays = /can't be merged until the blockers are fixed/.test(d.textContent) && /0192 is already used/.test(d.textContent);
+        yes.disabled = false; yes.click();   // forced on: a blocked preview still sends no confirm
+        await tick();
+        R.bConfirms = sent(from).filter(function (b) { return b.confirm; }).length;
+        Dev.closeModal();
+
+        // C. The merge: once, with the preview's own phrase; then the board.
+        dvStage();
+        DV_MERGE = function (b) { return Promise.resolve(b.confirm ? { success: true, merged: b.branch, pr: 612, url: 'https://github.com/x/pull/612' } : dvPreview()); };
+        from = DV_SENT.length;
+        Dev.mergeBranch('feat/b2b-sort');
+        await tick();
+        d = dlg(); yes = d.querySelector('[data-yes]'); no = d.querySelector('[data-no]');
+        yes.click(); yes.click();
+        R.cBusy = yes.textContent === 'Merging…' && no.disabled;
+        await tick();
+        R.cConfirms = sent(from).filter(function (b) { return b.confirm; }).map(function (b) { return b.confirm + ' @' + b.branch; });
+        R.cClosed = !dlg();
+        R.cLanded = Dev.S.landed.has(1003) && Dev.S.landed.has(1004);
+        R.cToast = document.getElementById('dvToasts').textContent;
+
+        // D. GitHub refuses the merge: said in the dialog, merge stays off.
+        dvStage();
+        DV_MERGE = function (b) { return b.confirm ? Promise.reject(new Error('GitHub refused: the branch moved since the preview — preview it again.')) : Promise.resolve(dvPreview()); };
+        Dev.mergeBranch('feat/b2b-sort');
+        await tick();
+        d = dlg(); yes = d.querySelector('[data-yes]'); no = d.querySelector('[data-no]');
+        yes.click();
+        await tick();
+        R.dOpen = !!dlg();
+        R.dSays = /Not merged — GitHub refused/.test(d.textContent);
+        R.dOff = yes.disabled && !no.disabled && document.activeElement === no;
+        R.dLanded = Dev.S.landed.size;
+        Dev.closeModal();
+
+        // E. The preview itself is refused (nothing to merge, no permission …).
+        dvStage();
+        DV_MERGE = function () { return Promise.reject(new Error('feat/b2b-sort has nothing that isn\'t already on pre-release.')); };
+        Dev.mergeBranch('feat/b2b-sort');
+        await tick();
+        d = dlg(); yes = d.querySelector('[data-yes]');
+        R.eSays = /nothing that isn't already on pre-release/.test(d.textContent);
+        R.eOff = yes.disabled;
+        Dev.closeModal();
+        DV_MERGE = function (b) { return Promise.resolve(b.confirm ? { success: true } : dvPreview()); };
+        return R;
+    });
+})();
+t('merge: opens on Cancel, checking — the merge is off until GitHub has answered', function () {
+    return MERGE_RUN.then(function (R) {
+        if (!R.aOpen) return 'no dialog';
+        if (!R.aFocusCancel) return 'did not open on Cancel';
+        return R.aOffWhileChecking || 'Merge was on (or no "Checking") before the preview came back';
+    });
+});
+t('merge: the preview is one call with no confirm, and says what ships, where, and what to watch', function () {
+    return MERGE_RUN.then(function (R) {
+        if (!R.aPreview || R.aPreview.length !== 1) return 'preview calls: ' + JSON.stringify(R.aPreview);
+        var p = R.aPreview[0];
+        if (p.confirm || p.branch !== 'feat/b2b-sort') return 'preview sent ' + JSON.stringify(p);
+        var need = ['Merging ships it', 'v3.13.0', 'SN-1003 Sort the B2B list by brand', 'SN-1004 <b>Expense</b> export', 'PR #612', 'Deploy the notify function', '3 behind'];
+        var miss = need.filter(function (s) { return R.aText.indexOf(s) < 0; });
+        if (miss.length) return 'missing: ' + miss.join(' | ');
+        return R.aEscaped || 'a title or warning was drawn as HTML';
+    });
+});
+t('merge: once checked, Merge names the version, and the focus stays on Cancel', function () {
+    return MERGE_RUN.then(function (R) {
+        if (!R.aOn) return 'Merge still off with a clean preview';
+        if (!/Merge and ship in v3\.13\.0/.test(R.aLabel)) return 'button reads ' + JSON.stringify(R.aLabel);
+        return R.aStillCancel || 'the preview moved the focus off Cancel';
+    });
+});
+t('merge: Enter merges nothing — not on Cancel, not elsewhere in the dialog — and Cancel sends no confirm', function () {
+    return MERGE_RUN.then(function (R) {
+        if (!R.aOpenAfterEnter) return 'Enter closed the dialog';
+        if (!R.aEnterElsewhereStopped) return 'Enter off a button was not stopped';
+        if (!R.aClosed) return 'Cancel left it open';
+        return R.aNoConfirm || 'a confirm was sent';
+    });
+});
+t('merge: a blocker turns the merge off and says why', function () {
+    return MERGE_RUN.then(function (R) {
+        if (!R.bOff) return 'Merge on with a blocker';
+        return R.bSays || 'the blocker or the "can\'t be merged" line is missing';
+    });
+});
+t('merge: forced on anyway, a blocked preview still sends no confirm', function () {
+    return MERGE_RUN.then(function (R) { return R.bConfirms === 0 || R.bConfirms + ' confirm(s) sent'; });
+});
+t('merge: the confirm goes once, with the preview\'s exact phrase, then closes and lands the tickets', function () {
+    return MERGE_RUN.then(function (R) {
+        if (!R.cBusy) return 'no "Merging…" with Cancel locked while it ran';
+        if (JSON.stringify(R.cConfirms) !== JSON.stringify(['merge feat/b2b-sort into pre-release @feat/b2b-sort'])) return 'confirms: ' + JSON.stringify(R.cConfirms);
+        if (!R.cClosed) return 'dialog still open';
+        if (!R.cLanded) return 'SN-1003 / SN-1004 not marked as landed';
+        return /Merged feat\/b2b-sort — SN-1003, SN-1004 ship in v3\.13\.0/.test(R.cToast) || 'toast: ' + R.cToast;
+    });
+});
+t('merge: refused by GitHub, the dialog stays, says so, and keeps the merge off', function () {
+    return MERGE_RUN.then(function (R) {
+        if (!R.dOpen) return 'dialog closed';
+        if (!R.dSays) return 'no "Not merged — …"';
+        if (!R.dOff) return 'Merge back on, Cancel locked, or the focus left Cancel';
+        return R.dLanded === 0 || 'tickets marked as landed';
+    });
+});
+t('merge: a refused preview is said in the dialog, with the merge off', function () {
+    return MERGE_RUN.then(function (R) { return (R.eSays && R.eOff) || 'says ' + R.eSays + ', off ' + R.eOff; });
 });
