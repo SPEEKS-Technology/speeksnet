@@ -20399,6 +20399,7 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
     box-shadow: 0 0 0 3px rgba(31, 157, 87, .12);
 }
 .lt-ask-hint { font-size: 11px; font-weight: 650; color: var(--lta-faint); line-height: 1.45; }
+.lt-ask-hint.lt-ask-hint-warn { color: #a5660f; }
 
 /* --- actions --- */
 /* ⚠️ THE BUTTONS ARE ONE WIDTH — the widest label's (Ethan, 2026-09-30: "make

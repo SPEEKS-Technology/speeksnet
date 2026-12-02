@@ -268,7 +268,10 @@ t('All Listers opens on this week through yesterday, one card per store', functi
     if (h.indexOf('82%') < 0) return 'this week not shown';
     if (h.indexOf('20%') >= 0) return 'two weeks on one page';
     if (/Send-Backs/.test(h)) return 'the send-backs column is back';
-    if (h.indexOf('Unknown') >= 0) return 'Unknown is shown';
+    // Ethan 2026-12-02: no lister tag shows as its own row, last, and counts in the store total.
+    if (h.indexOf('Unknown — No Lister Tag') < 0) return 'Unknown listers are hidden';
+    if (h.indexOf('Unknown — No Lister Tag') < h.indexOf('Josiah Dixon')) return 'Unknown should sit last';
+    if (h.indexOf('20 Listed') < 0) return 'Unknown not counted in the store total';
     if (/spot check|Listed =/.test(h)) return 'the explanation block is back';
     return (h.match(/class="fl-card"/g) || []).length === 1 || 'not one card per store';
 });

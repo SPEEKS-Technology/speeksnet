@@ -163,6 +163,15 @@ async function featureSays(key: string, role: string, name: string): Promise<boo
 
 // A TEST ACCOUNT (0160) may read with its own role and store; every write from
 // one is refused (`test` on the scope), the same as everywhere else.
+// ⚠️ A REASON IS A SENTENCE (Ethan, 2026-12-02): a Not Wrong reading "ACCURATE"
+// can't be checked, so it can't change a rule or clear a flag. The same test in
+// every tool and in the browser (_reasonOk in speeks.js).
+function reasonProblem(s: unknown): string | null {
+  const t = String(s || "").trim();
+  const words = t.split(/\s+/).filter(w => /[a-z0-9]/i.test(w));
+  return t.length < 15 || words.length < 3
+    ? "Write a real reason — a short sentence (3 words or more) saying what the photo or the item shows. One-word answers like “Accurate” can’t be checked." : null;
+}
 async function scopeFor(pin: string): Promise<Scope | null> {
   if (!pin) return null;
   let test = false;
@@ -518,9 +527,10 @@ function linesFor(pid: string, pq: any, lt: any, cat: any, card: any, dt: any = 
   // A Details card being rechecked (0219: a manual fix waiting for its re-grade)
   // rides along as a line too, so a listing with other open boxes still shows it.
   if (dt) out.push(dt.kind === "relist"
-    ? { kind: "relist", relist: dt.findings?.relist || null, waiting: dt.status === "waiting", test: !!dt.test }
+    ? { kind: "relist", relist: dt.findings?.relist || null, waiting: dt.status === "waiting", test: !!dt.test,
+        returned: dt.decisions?.returned || null, returnedBy: dt.decisions?.returnedBy || null }
     : { kind: "details", findings: dt.findings || {}, test: !!dt.test, recheck: dt.status === "fixed", clean: dt.status === "clean",
-        returned: dt.decisions?.returned || null, fixedBy: dt.decided_by || null, fixedAt: dt.decided_at || null });
+        returned: dt.decisions?.returned || null, returnedBy: dt.decisions?.returnedBy || null, fixedBy: dt.decided_by || null, fixedAt: dt.decided_at || null });
   return out;
 }
 
@@ -1346,6 +1356,8 @@ async function handlePost(req: Request, scope: Scope) {
     if (!scope.stores.includes(store) || !pid) return json({ error: "forbidden" }, 403);
     const note = String(body.reason || "").trim().slice(0, 300);
     if (!note) return json({ error: "reason required", detail: "Say why the photos are fine — that note is how a wrong rule gets fixed." }, 400);
+    const bad = reasonProblem(note);
+    if (bad) return json({ error: "reason too short", detail: bad }, 400);
     const r = (await rows(`picture_quality_reviews?store_code=eq.${store}&product_id=eq.${enc(pid)}&status=eq.open`
       + `&verdict=in.(retake,fix,reorder)&select=verdict,lister_name&limit=1`))?.[0];
     if (!r) return json({ error: "conflict", detail: "Nothing on this listing's photos is waiting on a fix any more." }, 409);

@@ -14,8 +14,16 @@
 // Designed with Ethan over two photo tests and a clickable demo
 // (prototypes/details-check-demo.html). What he decided, and where it lives:
 //   - the card goes to the MANAGER and ASM only — never assigned to the lister.
-//     A saved card with at least one real change counts as a flag (listing_flags
-//     source 'details' / 'relist'); a card marked Not Wrong does not.
+//   - ⚠️ THE FLAG LANDS WHEN THE CHECK FINDS IT (Ethan, 2026-12-02: "this should
+//     be flagged when the system flags it and not wrong has the same system as
+//     the other tools"). Until then a card left alone until the item sold was
+//     never a flag — ignoring it was the cheapest answer. Now: the check writes
+//     listing_flags (source 'details' / 'relist') at once; a Not Wrong (the whole
+//     box, or every flag-worthy row unticked on Save) marks it dismissed, which
+//     un-counts it while the DM reads the note; the DM's Send Back (send-back)
+//     reopens the card with the note and the flag counts again. If the store was
+//     right, the rule changes and the flag stays off — the photo tool's system.
+//     A found UPC / FCC ID, a warranty or a second drive is a card, never a flag.
 //   - the store's Save makes every change, everywhere the listing says it — the
 //     title, the spec-table cell, the attribute lists, the field's own
 //     metafield, the Items Included line, the condition section. Nobody edits
@@ -48,6 +56,7 @@
 //   GET  ?view=feedback&days=30   (PIN) Listing Health Notes — the Not Wrong notes
 //   GET  ?view=counts              (PIN) how many notes are waiting
 //   POST {action:"save"|"not-wrong"|"relisted"|"triaged"|"reopen"} (PIN)
+//   POST {action:"send-back", store, productId, keys[], note}  (DM) a Not Wrong overruled
 //   GET  ?run=1&store=X            (secret, cron) check new listings — PAID
 //   GET  ?check=1&store=X&ids=a,b[&test=1][&dry=1]  (secret) check these — PAID
 //   GET  ?settle=1                 (secret, cron) close re-lists / sold cards — free
@@ -723,6 +732,16 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
   return out;
 }
 const rowCount = (f: any) => (f.wrong?.length || 0) + (f.blanks?.length || 0) + (f.cond?.length || 0) + (f.items?.length || 0) + (f.self?.length || 0);
+// Blank rows that are housekeeping, not a lister's miss (Ethan, 2026-12-02: a
+// UPC or FCC ID read off the photos must be put in, but "I'm good with the no
+// flag"). Warranty and a second drive follow the same rule they do for N/A.
+const NO_FLAG_BLANK = /^upc$|fcc|warranty|applecare|storage( type)? ?2|secondary/i;
+const flagBlank = (b: any) => !NO_FLAG_BLANK.test(String(b?.field || ""));
+// Does this card count against the lister at all?
+const flagWorthy = (f: any) => (f.wrong?.length || 0) + (f.blanks || []).filter(flagBlank).length + (f.cond?.length || 0)
+  + (f.items?.length || 0) + (f.self?.length || 0) > 0;
+// Is the row behind a Save key (w0, b2, c0, i1, s0) one that counts?
+const keyFlags = (f: any, k: string) => k[0] !== "b" || flagBlank((f.blanks || [])[Number(k.slice(1))]);
 
 // --- writing it to Shopify ---------------------------------------------------------------
 
@@ -864,6 +883,19 @@ async function addFlag(store: string, pid: string, source: string, lister: strin
     method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ week: ctMonday(createdAt || new Date()), store_code: store, product_id: pid, lister_tag: lister, source, dismissed: false }) });
 }
+// Not Wrong un-counts a flag; a Send Back counts it again. Never deletes the row.
+async function setFlagDismissed(store: string, pid: string, dismissed: boolean) {
+  await sb(`listing_flags?store_code=eq.${store}&product_id=eq.${enc(pid)}&source=in.(details,relist)`, {
+    method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ dismissed }) });
+}
+// ⚠️ A REASON IS A SENTENCE (Ethan, 2026-12-02): a Not Wrong reading "ACCURATE"
+// can't be checked, so it can't change a rule. Same test in every tool.
+function reasonProblem(s: unknown): string | null {
+  const t = String(s || "").trim();
+  const words = t.split(/\s+/).filter(w => /[a-z0-9]/i.test(w));
+  return t.length < 15 || words.length < 3
+    ? "Write a real reason — a short sentence (3 words or more) saying what the photo or the item shows. One-word answers like “Accurate” can’t be checked." : null;
+}
 const NOT_A_PERSON = /^(ebay|inv|market|pickuponly|pendingoffer|b2b|rcy|new|used|sale|read|no|yes|local|shipped|hold|checkout)$/i;
 const listerTag = (tags: string[]) => tags.find(t => /^[A-Z][a-z]*[A-Z][A-Za-z]+$/.test(t) && !NOT_A_PERSON.test(t)) || null;
 
@@ -898,6 +930,9 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
       if (!opts.dry) {
         await sb("listing_details?on_conflict=store_code,product_id", { method: "POST",
           headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(row) });
+        // The flag, now — not when (or if) the store answers. See the header.
+        if (!opts.test && (kind === "relist" || (kind === "details" && flagWorthy(f))))
+          await addFlag(store, l.id, kind === "relist" ? "relist" : "details", row.lister_tag, l.createdAt);
         // ⚠️ THE AUTOMATIC N/As ARE WRITTEN WITH NO CARD (his rule), on real
         // rows only, and only while DETAILS_AUTOFILL_ON=1.
         if (opts.autofill && !opts.test && f.auto.length) {
@@ -1076,7 +1111,10 @@ async function handlePost(req: Request, scope: Scope) {
   if (b.action === "not-wrong") {
     const note = String(b.note || "").trim();
     if (!note) return json({ error: "a note is required — it goes to Listing Health Notes" }, 400);
+    const bad = reasonProblem(note);
+    if (bad) return json({ error: bad }, 400);
     await patch({ status: "dismissed", note, ...stamp });
+    if (!r.test) await setFlagDismissed(store, pid, true);
     return json({ ok: true, did: [`Marked Not Wrong: "${note}" → Listing Health Notes`], dry: !!r.test });
   }
   if (b.action === "relisted") {
@@ -1086,6 +1124,11 @@ async function handlePost(req: Request, scope: Scope) {
   }
   if (b.action === "save") {
     const rowsIn = (b.rows && typeof b.rows === "object") ? b.rows : {};
+    for (const [k, v] of Object.entries(rowsIn) as [string, any][]) {
+      if (v?.action !== "not_wrong") continue;
+      const bad = reasonProblem(v.note);
+      if (bad) return json({ error: bad }, 400);
+    }
     const { shop, token } = await shopFor(store);
     const l = await readListing(shop, token, pid);
     if (!l) return json({ error: "the listing is gone from Shopify" }, 404);
@@ -1099,9 +1142,45 @@ async function handlePost(req: Request, scope: Scope) {
     // Rechecked until ?recheck=1 sees the condition on the listing.
     const manual = (r.findings?.cond || []).length > 0;
     await patch({ status: manual ? "fixed" : "done", decisions: { rows: rowsIn, did: plan.did, skipped: plan.skipped }, ...stamp });
-    if (!r.test && applied && !manual) await addFlag(store, pid, "details", r.lister_tag, l.createdAt);
+    // Changed anything that counts → the flag stands (written at check time;
+    // re-asserted for cards checked before 2026-12-02). Every counting row
+    // answered Not Wrong → un-counted until the DM reads the notes.
+    const countedFix = manual || Object.entries(rowsIn).some(([k, v]: any) => v?.action === "apply" && keyFlags(r.findings || {}, k));
+    if (!r.test) {
+      if (countedFix) await addFlag(store, pid, "details", r.lister_tag, l.createdAt);
+      else await setFlagDismissed(store, pid, true);
+    }
     return json({ ok: true, dry: !!r.test, recheck: manual, did: plan.did, skipped: plan.skipped,
                   notWrong: Object.entries(rowsIn).filter(([, v]: any) => v?.action === "not_wrong").map(([k, v]: any) => ({ row: k, note: v.note })) });
+  }
+  // SEND BACK, FROM A DETAILS NOTE (Ethan, 2026-12-02) — the store's Not Wrong
+  // is overruled: the card reopens on the store's list carrying only the rows
+  // sent back and the DM's note, and the flag counts again. The note leaves
+  // Listing Health Notes (the card is open, not answered).
+  if (b.action === "send-back") {
+    if (!scope.corp || scope.test) return json({ error: "only the DM can send a note back" }, 403);
+    const note = String(b.note || "").trim().slice(0, 500);
+    if (!note) return json({ error: "say what still needs fixing — the store reads it on the card" }, 400);
+    if (!["done", "dismissed"].includes(r.status)) return json({ error: "this card is not answered — nothing to send back" }, 409);
+    const f = r.findings || {};
+    let findings = f;
+    const keys: string[] = (Array.isArray(b.keys) ? b.keys : []).map((k: any) => String(k).split("|").pop() || "");
+    if (r.status === "done") {
+      // Just the rows the store said were right; the rows it changed are done.
+      const pick = (t: string, arr: any[]) => (arr || []).filter((_: any, i: number) => keys.includes(t + i));
+      findings = { ...f, wrong: pick("w", f.wrong), blanks: pick("b", f.blanks), items: pick("i", f.items),
+                   cond: [], self: [], auto: [] };
+      if (!rowCount(findings)) return json({ error: "none of those rows were answered Not Wrong" }, 400);
+    }
+    await patch({ status: "open", findings, note: null,
+      decisions: { prev: r.decisions || null, prevNote: r.note || null, returned: note, returnedBy: scope.name, returnedAt: new Date().toISOString() },
+      decided_by: null, decided_at: null, triaged_at: new Date().toISOString(), triaged_by: scope.name });
+    if (!r.test) {
+      const { shop, token } = await shopFor(store);
+      const l = await readListing(shop, token, pid).catch(() => null);
+      await addFlag(store, pid, r.kind === "relist" ? "relist" : "details", r.lister_tag, l?.createdAt || r.checked_at);
+    }
+    return json({ ok: true });
   }
   return json({ error: "unknown action" }, 400);
 }

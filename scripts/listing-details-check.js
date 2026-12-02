@@ -195,3 +195,23 @@ t('when everything is done: All Clear and every tab grey', function () {
     // (the Whole Team / Just Mine switch keeps its own lit pill)
     return !/lr-filter lr-filter-on[^"]*" [^>]*fqFilter\(/.test(h) || 'no kind tab should be lit';
 });
+
+t('a Not Wrong reason must be a sentence (Ethan 2026-12-02)', function () {
+    if (_reasonOk('ACCURATE')) return 'one word accepted';
+    if (_reasonOk('not new')) return 'two words accepted';
+    if (!_reasonOk('not new condition')) return 'a short real reason refused';
+    return _reasonOk('PICTURES 5 AND 6 ARE NOT IN THE WRONG ORDER.') || 'a real sentence refused';
+});
+t('a Details card sent back by the DM says who sent it', function () {
+    var h = _dtBackHtml({ returned: 'Photo 4 shows ILCE-7M2.', returnedBy: 'Ethan Kushnir' });
+    if (h.indexOf('Sent Back By Ethan Kushnir') < 0) return 'no Sent Back By line';
+    if (_dtBackHtml({ returned: 'still missing' }).indexOf('Rechecked') < 0) return 'recheck wording lost';
+    return _dtBackHtml({}) === '' || 'banner on a card nobody sent back';
+});
+t('Details notes carry a Send Back button', function () {
+    var keep = _lhToolDt;
+    _lhToolDt = { total: 1, keys: ['WSP|gid://shopify/Product/1|w0'], groups: [{ code: 'wrong', label: 'Said A Detail Was Wrong', n: 1,
+        rows: [{ key: 'WSP|gid://shopify/Product/1|w0', store: 'WSP', sku: 'X1', productId: 'gid://shopify/Product/1', note: 'the label says A6000 on it', said: ['Model'] }] }] };
+    var h = _lhToolDtHtml(); _lhToolDt = keep;
+    return h.indexOf('lhToolDtSendBack(this)') >= 0 || 'no Send Back on a Details note';
+});

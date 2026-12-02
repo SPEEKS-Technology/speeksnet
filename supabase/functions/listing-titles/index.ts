@@ -5943,6 +5943,13 @@ async function handlePost(req: Request, scope: Scope) {
     if (decidedAs === "not-a-problem" && !String(body.reason || "").trim()) {
       return json({ error: "reason required", detail: "Say why the title is fine — that note is how a wrong rule gets fixed." }, 400);
     }
+    // ⚠️ A REASON IS A SENTENCE (Ethan, 2026-12-02) — same test as every tool
+    // (reasonProblem in picture-quality / listing-review / listing-details).
+    if (decidedAs === "not-a-problem") {
+      const t = String(body.reason || "").trim();
+      if (t.length < 15 || t.split(/\s+/).filter(w => /[a-z0-9]/i.test(w)).length < 3)
+        return json({ error: "reason too short", detail: "Write a real reason — a short sentence (3 words or more) saying what the photo or the item shows. One-word answers like “Accurate” can’t be checked." }, 400);
+    }
     await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`, {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({

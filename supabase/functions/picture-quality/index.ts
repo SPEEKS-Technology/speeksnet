@@ -1315,7 +1315,28 @@ async function quickCandidates(store: string, shop: string, token: string) {
   const sold = new Set<string>((await rows(`picture_quality_reviews?store_code=eq.${store}&status=eq.sold`
     + `&sold_at=gte.${new Date(Date.now() - SOLD_WATCH_DAYS * 86400000).toISOString()}&select=product_id&order=sold_at.desc&limit=250`))
     .map((r: any) => String(r.product_id)));
-  const missing = [...sold].filter(id => !byId.has(id));
+  // ⚠️ NEVER GRADED SINCE LAUNCH (Ethan, 2026-12-02: "from when we went live with
+  // the photo check, it should have been able to check every new listing made").
+  // The two reads above only see a listing in its first 3 days (or a re-shoot in
+  // the last 6 hours), so one that went live or came back in stock on day 4 —
+  // six did between Nov 27 and Dec 2 — was never graded at all. Once an hour
+  // (the first run past the hour, to keep the reads light), every in-stock
+  // listing made since PQ_QUICK_FROM and older than the window, with no grade
+  // row, is read back by id like a restock and graded whatever its age.
+  const caughtUp = new Set<string>();
+  if (new Date().getUTCMinutes() < 5 && quickFrom() < from0) {
+    const cat = (await allRows(`ebay_catalog?store_code=eq.${store}&quantity=gt.0`
+      + `&product_created_at=gte.${encodeURIComponent(new Date(quickFrom()).toISOString())}`
+      + `&product_created_at=lt.${encodeURIComponent(new Date(from0).toISOString())}&select=product_id&order=product_id`))
+      .map((r: any) => String(r.product_id)).filter(id => id.startsWith("gid://") && !byId.has(id));
+    const graded = new Set<string>();
+    for (let i = 0; i < cat.length; i += 100) {
+      for (const r of await rows(`picture_quality_reviews?store_code=eq.${store}&product_id=in.(${quoteIds(cat.slice(i, i + 100))})&select=product_id`))
+        graded.add(String(r.product_id));
+    }
+    for (const id of cat) if (!graded.has(id)) caughtUp.add(id);
+  }
+  const missing = [...new Set([...sold, ...caughtUp])].filter(id => !byId.has(id));
   for (let i = 0; i < missing.length; i += 100) {
     const got = await gql(shop, token, `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product {
         id createdAt updatedAt totalInventory onlineStoreUrl status variants(first: 1) { nodes { sku } } } } }`, { ids: missing.slice(i, i + 100) });
@@ -1337,7 +1358,7 @@ async function quickCandidates(store: string, shop: string, token: string) {
   // ~37% of new in-stock listings were on the online store (11-25 dry run).
   const onEbay = new Set<string>((await allRows(`ebay_live?store_code=eq.${store}&select=sku&order=sku`))
     .map((r: any) => String(r.sku || "").trim()).filter(Boolean));
-  const c = { seen: nodes.length, notLive: 0, liveOnEbayOnly: 0, outOfStock: 0, stillEditing: 0, older: 0, beforeStart: 0, from: new Date(from).toISOString(),
+  const c = { seen: nodes.length, notLive: 0, liveOnEbayOnly: 0, outOfStock: 0, stillEditing: 0, older: 0, beforeStart: 0, caughtUp: caughtUp.size, from: new Date(from).toISOString(),
               ids: [] as string[], restocked: [] as string[] };
   for (const n of nodes) {
     const sku = String(n.variants?.nodes?.[0]?.sku || "").trim();
@@ -1348,7 +1369,7 @@ async function quickCandidates(store: string, shop: string, token: string) {
     if (Date.parse(n.createdAt) < from) { c.beforeStart++; continue; }
     if (Date.parse(n.updatedAt) > settled) { c.stillEditing++; continue; }
     if (sold.has(String(n.id))) { c.restocked.push(String(n.id)); c.ids.push(String(n.id)); continue; }
-    if (Date.parse(n.createdAt) < fresh && !open.has(String(n.id))) { c.older++; continue; }
+    if (Date.parse(n.createdAt) < fresh && !open.has(String(n.id)) && !caughtUp.has(String(n.id))) { c.older++; continue; }
     c.ids.push(String(n.id));
   }
   return c;
@@ -2705,6 +2726,15 @@ async function applyDeletion(scope: Scope, store: string, productId: string) {
   return json({ ok: true, deleted: nums, via });
 }
 
+// ⚠️ A REASON IS A SENTENCE (Ethan, 2026-12-02): a Not Wrong reading "ACCURATE"
+// can't be checked, so it can't change a rule or clear a flag. The same test in
+// every tool and in the browser (_reasonOk in speeks.js).
+function reasonProblem(s: unknown): string | null {
+  const t = String(s || "").trim();
+  const words = t.split(/\s+/).filter(w => /[a-z0-9]/i.test(w));
+  return t.length < 15 || words.length < 3
+    ? "Write a real reason — a short sentence (3 words or more) saying what the photo or the item shows. One-word answers like “Accurate” can’t be checked." : null;
+}
 async function handlePost(req: Request, scope: Scope) {
   const body = await req.json().catch(() => ({}));
   const action = String(body.action || "");
@@ -2747,6 +2777,8 @@ async function handlePost(req: Request, scope: Scope) {
     const note = String(body.reason || "").trim().slice(0, 300);
     // Required (Ethan, 2026-09-30): a dismissal with no why gives nothing to fix.
     if (!note) return json({ error: "reason required", detail: "Say why the photos are fine — that note is how a wrong rule gets fixed." }, 400);
+    const bad = reasonProblem(note);
+    if (bad) return json({ error: "reason too short", detail: bad }, 400);
     await sb(`picture_quality_reviews?${key}&status=eq.open`, {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ status: "dismissed", decided_by: scope.name, decided_at: new Date().toISOString(),

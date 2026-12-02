@@ -69989,7 +69989,7 @@ async function pqDismiss(pid, isReorder) {
         kind: 'warn', eyebrow: 'Picture Quality',
         title: isReorder ? 'Keep The Current Photo Order?' : 'Are These Photos Fine As They Are?',
         body: `<p class="lt-ask-say">${_ecEsc(row.title || '')}</p>`,
-        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true,
+        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: isReorder ? 'e.g. the box shot first is deliberate here' : 'e.g. the serial is under the battery cover',
                 hint: 'Required — this note is how we find out a rule is wrong. Nothing on the listing changes.' },
         go: 'Not Wrong', cancel: 'Cancel' });
@@ -70016,7 +70016,7 @@ async function pqShouldFlag(pid) {
     const said = await _ltAsk({
         kind: 'warn', eyebrow: 'Picture Quality', title: 'Should This Have Been Flagged?',
         body: `<p class="lt-ask-say">${_ecEsc(row.title || '')}</p>`,
-        note: { label: 'What Did The Check Miss?', required: true,
+        note: { label: 'What Did The Check Miss?', required: true, sentence: true,
                 placeholder: 'e.g. photos 6 and 7 are crooked',
                 hint: 'Required — this note is how a missed rule gets fixed. Nothing on the listing changes.' },
         go: 'Send It', cancel: 'Cancel' });
@@ -70507,10 +70507,18 @@ function _fqDtHtml(c, l, store, ro) {
     const acts = ro ? '' : `<div class="lr-acts"><button type="button" class="lr-btn ${posOnly ? 'lr-btn-main' : 'lr-btn-go'}" ${busy} onclick="fqDtSave('${st}','${id}')">${posOnly ? 'I Fixed It — Recheck It' : 'Save These Changes'}</button>
         <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqDtNotWrong('${st}','${id}')">Not Wrong…</button></div>`;
     return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-de">Details</span><b>${n} ${n === 1 ? 'Detail' : 'Details'} To Fix</b>${l.test ? '<span class="dtk-test">Test Run</span>' : ''}</div>
-      ${l.returned ? `<div class="lr-back"><b>⟲ Rechecked</b><span>${_ecEsc(l.returned)}</span></div>` : ''}
+      ${_dtBackHtml(l)}
       <span class="lr-from-who">For the manager and ASM. Not sent to the person who listed it.</span>
       <p class="lr-say">Check each one and save — we make the change everywhere the listing says it, the same way Use This Title does. Nothing to edit in Shopify.${l.test ? ' <b>This is a test run: Save shows what it would write and changes nothing.</b>' : ''}</p>
       ${secs}${err ? `<p class="dtk-err">${_ecEsc(err.msg)}</p>` : ''}${acts}</div>`;
+}
+// A Details or Re-List card that came back: from the POS recheck ("still
+// missing"), or from the DM's Send Back on a Not Wrong note (Ethan, 2026-12-02).
+function _dtBackHtml(l) {
+    if (!l.returned) return '';
+    return l.returnedBy
+        ? `<div class="lr-back"><b>⟲ Sent Back By ${_ecEsc(l.returnedBy)}</b><span>${_ecEsc(l.returned)}</span></div>`
+        : `<div class="lr-back"><b>⟲ Rechecked</b><span>${_ecEsc(l.returned)}</span></div>`;
 }
 function _fqRlHtml(c, l, store, ro) {
     const r = l.relist || {}, id = _ecEsc(c.productId), st = _ecEsc(store), busy = _fqBusy.has(c.productId) ? 'disabled' : '';
@@ -70518,6 +70526,7 @@ function _fqRlHtml(c, l, store, ro) {
     if (l.waiting) return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-rl">Re-List</span><b>Waiting For The Old Listing To Come Down</b></div>
       <p class="lr-say">Re-listed under <b>${name(r.to)}</b>. This closes by itself once the old listing is off sale (checked through the day). If it is still live tomorrow, it stays here.</p></div>`;
     return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-rl">Re-List</span><b>Listed Under The Wrong Collection</b>${l.test ? '<span class="dtk-test">Test Run</span>' : ''}</div>
+      ${_dtBackHtml(l)}
       <span class="lr-from-who">For the manager and ASM. Not sent to the person who listed it.</span>
       <p class="lr-say">This can’t be fixed in place — the collection decides which spec fields PayMore builds. Re-list it in PayMore under the right collection, then end this listing.</p>
       <div class="dtk-relist"><div class="dtk-coll"><small>Listed Under</small><span class="dtk-coll-was">${name(r.from)}</span></div><div class="dtk-arrow">→</div>
@@ -70548,7 +70557,7 @@ async function fqDtSave(store, pid) {
     const askNote = async (title, pairs) => {
         const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title,
             body: `<div class="lt-ask-pair">${pairs.map(([a, b]) => `<div class="lt-now"><span class="lt-lab">${_ecEsc(a)}</span><span class="lt-cur">${_ecEsc(b)}</span></div>`).join('')}</div>`,
-            note: { label: 'Why Is It Right?', required: true, placeholder: 'e.g. the photo shows a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
+            note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: 'e.g. the photo shows a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
             go: 'Not Wrong', cancel: 'Cancel' });
         return said && said.note ? said.note : null;
     };
@@ -70583,7 +70592,7 @@ async function fqDtNotWrong(store, pid, relist) {
         body: relist && l && l.relist ? `<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Listed Under</span><span class="lt-cur">${_ecEsc((l.relist.from || []).filter(Boolean).join(' › '))}</span></div>
                 <div class="lt-now"><span class="lt-lab">The Check Said</span><span class="lt-cur">${_ecEsc((l.relist.to || []).join(' › '))}</span></div></div>`
             : `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p><p class="lt-ask-say">Every row on the Details box stays as it is. To keep some changes and refuse others, untick just those rows and press Save instead. The Photos, Title and Category boxes are not touched.</p>`,
-        note: { label: 'Why Is It Right?', required: true, placeholder: relist ? 'e.g. it is a kit, not just a dock' : 'e.g. the photos are of a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
+        note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: relist ? 'e.g. it is a kit, not just a dock' : 'e.g. the photos are of a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
     await _fqRun(pid, () => _ldPost({ action: 'not-wrong', store, productId: pid, note: said.note }), false, relist ? 'relist' : 'details');
@@ -70612,7 +70621,11 @@ function _lhToolDtHtml() {
         <div class="lh-tool-meta"><span class="lh-sku">${_ecEsc(r.sku || '—')}</span><span>${_ecEsc(r.store || '')}</span><span>${_ecEsc(r.by || '')}</span></div>
         <div class="lh-tool-ttl"><span class="lt-lab">Listing</span><span>${_ecEsc(r.title || '')}</span></div>
         ${(r.said || []).map(t => `<div class="lh-tool-ttl"><span class="lt-lab">We Said</span><span>${_ecEsc(t)}</span></div>`).join('')}
-        ${_lhNoteEvidence(r, false)}</div>`).join('')}</div>`).join('');
+        ${_lhNoteEvidence(r, false)}
+        ${!r.gone ? `<div class="lh-tool-send">
+          <button type="button" class="lh-tool-send-btn" data-store="${_ecEsc(r.store || '')}" data-pid="${_ecEsc(r.productId || '')}"
+                  data-sku="${_ecEsc(r.sku || '')}" data-key="${_ecEsc(r.key || '')}" title="The Details Check was right. The card goes back on the store's list with your note — the flag counts again."
+                  onclick="lhToolDtSendBack(this)">Send Back To The Store</button></div>` : ''}</div>`).join('')}</div>`).join('');
     return `<div class="lh-tool-pq"><div class="lh-tool-h">Details Check</div>
       <div class="lt-ask-bar"><span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Details Check Was Wrong</span>
         <button class="lt-ask-btn" onclick="lhToolDtCopy(this)">Copy The Ask For Claude</button></div>
@@ -70635,7 +70648,38 @@ async function lhToolDtDone() {
     try { _lhToolDt = await _ldFetch('?view=feedback&days=30'); } catch (_) { _lhToolDt = { total: 0, groups: [] }; }
     renderListingHealthTool();
 }
-Object.assign(window, { lhToolDtCopy, lhToolDtDone });
+// ⚠️ SEND BACK, FROM A DETAILS NOTE (Ethan, 2026-12-02: "not wrong has the same
+// system as the other tools"): the store's Not Wrong is overruled. The card goes
+// back on its list with only the rows this note covers (every note on the same
+// listing is sent together) and the flag counts against whoever listed it again.
+async function lhToolDtSendBack(btn) {
+    const store = btn.dataset.store, productId = btn.dataset.pid, sku = btn.dataset.sku;
+    if (!store || !productId) return;
+    const keys = ((_lhToolDt && _lhToolDt.groups) || []).flatMap(g => g.rows || [])
+        .filter(r => r.store === store && r.productId === productId).map(r => r.key).filter(Boolean);
+    const said = await _ltAsk({
+        kind: 'warn', eyebrow: 'Listing Health', title: `Send ${sku || 'This Listing'} Back To ${store}?`,
+        body: `<p class="lt-ask-say">The Details card goes back on ${_ecEsc(store)}’s list on SPEEKS Connect with your note, holding just the
+               rows the store said were right. The details flag <b>counts</b> against whoever listed it — the check was right — and
+               this note leaves the list.</p>`,
+        note: { label: 'What Still Needs Fixing?', required: true,
+                placeholder: 'e.g. Photo 4 shows the label: the model is ILCE-7M2 (an A7 II), not an A6000.',
+                hint: 'The store reads this on the card. Paste the Send Back note Claude wrote.' },
+        go: 'Send It Back', cancel: 'Not Yet' });
+    if (!said || !said.note) return;
+    btn.disabled = true;
+    const res = await _ldPost({ action: 'send-back', store, productId, keys, note: said.note });
+    if (!res.ok) {
+        btn.disabled = false;
+        await _ltAsk({ kind: 'warn', eyebrow: 'Listing Health', title: 'Not Sent Back',
+            body: `<p class="lt-ask-say">${_ecEsc((res.body && (res.body.detail || res.body.error)) || 'The request failed.')}</p>`,
+            go: 'OK', cancel: null });
+        return;
+    }
+    try { _lhToolDt = await _ldFetch('?view=feedback&days=30'); } catch (_) {}
+    renderListingHealthTool();
+}
+Object.assign(window, { lhToolDtCopy, lhToolDtDone, lhToolDtSendBack });
 
 // One fix box per line. Each says what to do in plain words first, then the
 // button that does it (or where to do it), then "Not Wrong…".
@@ -71045,7 +71089,7 @@ async function fqDismissPhotos(store, pid, isReorder) {
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'Listing Fixes',
         title: isReorder ? 'Keep The Current Photo Order?' : 'Are These Photos Fine As They Are?',
         body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p>`,
-        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true,
+        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: 'e.g. the serial is under the battery cover',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
@@ -71095,7 +71139,7 @@ async function fqDismissTitle(store, pid) {
     const kind = _ltDenyKind(l);
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title: 'Is This Title Fine As It Is?',
         body: `<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Title</span><span class="lt-cur">${_ecEsc(l.current || '')}</span></div></div>`,
-        note: { label: 'Why Is It Fine?', required: true, placeholder: 'e.g. the model name really does repeat on the box',
+        note: { label: 'Why Is It Fine?', required: true, sentence: true, placeholder: 'e.g. the model name really does repeat on the box',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
@@ -71124,7 +71168,7 @@ async function fqDismissCategory(store, pid) {
     const l = _fqLine(pid, ['category']);
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title: 'Is The Category Right As It Is?',
         body: `<p class="lt-ask-say">${_ecEsc(l?.title || '')}</p>`,
-        note: { label: 'Why Is It Right?', required: true, placeholder: 'e.g. a dashcam belongs on Car Electronics',
+        note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: 'e.g. a dashcam belongs on Car Electronics',
                 hint: 'Required — kept with the skip, so the rule that raised it can be fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
@@ -71399,7 +71443,12 @@ function _flHtml(o = {}) {
         <span class="fl-thru${wk === current ? '' : ' fl-thru-off'}">Through Yesterday</span>
       </div>`;
     // Embedded beside a store's list: that store only, even for the DM.
-    const rows = (_flData.rows || []).filter(r => r.week === wk && r.lister !== 'Unknown' && (!o.store || r.store === o.store));
+    // ⚠️ UNKNOWN STAYS IN (Ethan, 2026-12-02: "the no lister tags can be flagged as
+    // unknown. Still good data for the manager"). A listing with no lister tag is
+    // the store's flag all the same — it counts in the store total and sits last
+    // as its own row, so leaving the tag off is never a way out of the numbers.
+    const rows = (_flData.rows || []).filter(r => r.week === wk && (!o.store || r.store === o.store))
+        .sort((a, b) => (a.lister === 'Unknown') - (b.lister === 'Unknown'));
     const tone = r => r == null ? '' : r >= 50 ? 'fl-bad' : r >= 25 ? 'fl-warn' : 'fl-good';
     const cards = _LR_STORES.filter(st => rows.some(r => r.store === st)).map(st => {
         const mine = rows.filter(r => r.store === st);
@@ -71415,7 +71464,7 @@ function _flHtml(o = {}) {
             <tbody>${mine.map(r => {
                 const f = r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks;
                 return `<tr${r.lister === 'Unknown' ? ' class="fl-unknown"' : ''}>
-                  <td>${_ecEsc(r.lister)}</td><td>${r.listed}</td><td>${f}</td><td class="fl-dim">${r.dismissed}</td>
+                  <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td><td>${f}</td><td class="fl-dim">${r.dismissed}</td>
                   <td><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
                     <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span></td></tr>`;
             }).join('')}</tbody></table>
@@ -72267,7 +72316,7 @@ async function mfNotWrong(pid) {
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'My Listing Corrections',
         title: isReorder ? 'Keep The Current Photo Order?' : 'Are These Photos Fine As They Are?',
         body: `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p>`,
-        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true,
+        note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: 'e.g. the serial is under the battery cover',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
         go: 'Not Wrong', cancel: 'Cancel' });
@@ -73825,6 +73874,14 @@ function _ltAskKey(e) {
     }
 }
 
+// ⚠️ A NOT WRONG REASON IS A SENTENCE (Ethan, 2026-12-02): "ACCURATE" can't be
+// checked, so it can't fix a rule or clear a flag. 15+ characters and 3+ words —
+// the same test the edge functions apply (reasonProblem), so the button and the
+// server never disagree. note.sentence: true turns it on for a dialog.
+function _reasonOk(v) {
+    const t = String(v || '').trim();
+    return t.length >= 15 && t.split(/\s+/).filter(w => /[a-z0-9]/i.test(w)).length >= 3;
+}
 function _ltAsk(o) {
     if (_ltAskDone) _ltAskClose(null);
     const el = _ltAskEnsure();
@@ -73834,7 +73891,7 @@ function _ltAsk(o) {
              <label for="ltAskNote">${_ecEsc(o.note.label || 'Note')}</label>
              <input id="ltAskNote" class="lt-ask-input" type="text" maxlength="300"
                     autocomplete="off" placeholder="${_ecEsc(o.note.placeholder || '')}">
-             ${o.note.hint ? `<span class="lt-ask-hint">${_ecEsc(o.note.hint)}</span>` : ''}
+             ${o.note.hint || o.note.sentence ? `<span class="lt-ask-hint">${_ecEsc([o.note.hint, o.note.sentence ? 'Write a short sentence saying what the photo or item shows — one-word answers are not accepted.' : ''].filter(Boolean).join(' '))}</span>` : ''}
            </div>`
         : '';
     el.innerHTML = `
@@ -73868,6 +73925,7 @@ function _ltAsk(o) {
     el.querySelector('.lt-ask-go').onclick = () => {
         const box = el.querySelector('#ltAskNote');
         if (o.note && o.note.required && !(box && box.value.trim())) return;
+        if (o.note && o.note.sentence && !_reasonOk(box && box.value)) return;
         _ltAskClose({ note: box ? box.value.trim() : '' });
     };
     // ⚠️ A REQUIRED NOTE HOLDS THE BUTTON until something is typed. Ethan
@@ -73876,7 +73934,11 @@ function _ltAsk(o) {
     // already refused on a disabled button (_ltAskKey).
     if (o.note && o.note.required) {
         const box = el.querySelector('#ltAskNote'), go = el.querySelector('.lt-ask-go');
-        box.addEventListener('input', () => { go.disabled = !box.value.trim(); });
+        const hint = el.querySelector('.lt-ask-hint');
+        box.addEventListener('input', () => {
+            go.disabled = o.note.sentence ? !_reasonOk(box.value) : !box.value.trim();
+            if (hint && o.note.sentence) hint.classList.toggle('lt-ask-hint-warn', !!box.value.trim() && !_reasonOk(box.value));
+        });
     }
     // The field first when there is one — the question has already been read by
     // then, and the answer is what we are waiting for.
@@ -74064,7 +74126,7 @@ async function ltDeny(pid) {
             body: `<div class="lt-ask-pair"><div class="lt-now">
                      <span class="lt-lab">Title</span>
                      <span class="lt-cur">${_ecEsc(row.current || '')}</span></div></div>`,
-            note: { label: 'Why Is It Fine?', required: true,
+            note: { label: 'Why Is It Fine?', required: true, sentence: true,
                     placeholder: 'e.g. the model name really does repeat on the box',
                     hint: 'Required — shown in Confirmed Correct on this tab, and it is how we find'
                         + ' out a rule is wrong. Four of these on one rule is a rule to go and fix.' },
