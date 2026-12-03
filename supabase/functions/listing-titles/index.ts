@@ -2512,9 +2512,55 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     const shared = wa.filter(w => wb.has(w)).length;
     return Math.round(100 * shared / Math.max(wa.length, wb.size));
   };
+  // ⚠️ AN 81-CHARACTER SHOPIFY TITLE IS NOT DRIFT — IT IS EBAY'S 80-CHARACTER CAP.
+  // Shopify stores any length; Marketplace Connect sends the title on and eBay
+  // keeps the first 80, so eBay's copy is simply OUR title with the tail cut
+  // off. Read as drift it said "one of the two is wrong, check which is the real
+  // item" — a question with no answer, because both are the same item. Ethan,
+  // 2026-12-03, on OVL's "…8GB RAM GeForce GTX 950" vs eBay's "…GeForce GTX":
+  // "Wouldn't this have just been due to eBay's 80 character limit?" It was, and
+  // so were 3 more of the 5 over-80 drift rows that day (the 5th had different
+  // wording, so it stays drift).
+  //
+  // The errand is ours and it is precise: shorten the Shopify title so the
+  // words eBay drops come back. Those words are quoted, because sometimes they
+  // are the whole point — OVL's Mercury board lost "NO POWER" on eBay, which is
+  // a condition disclosure a buyer never saw, and that is why it is severity 3
+  // when the lost words describe condition and 2 when they are just detail.
+  // Ready titles drop ONE plain word (no digits — never a spec or part number,
+  // never the brand, never a condition word, never a PRODUCT_NOUNS word) and are offered for the reviewer to
+  // pick; nothing here edits the listing on its own.
+  const cutOff = !!row.ebay_title && original.length > EBAY_TITLE_MAX
+    && norm(row.ebay_title).length < norm(original).length
+    && norm(original).startsWith(norm(row.ebay_title));
+  if (cutOff) {
+    const shown = row.ebay_title!.replace(/\s+/g, " ").trim();
+    const lost = original.replace(/\s+/g, " ").slice(shown.length).replace(/^[\s,\-–—]+/, "").trim();
+    const over = original.length - EBAY_TITLE_MAX;
+    const CONDITION = /\b(no|not|broken|parts|repair|cracked|damaged|untested|read|as-?is|locked|unclaimed|power|missing|only|new|used|refurbished|sealed)\b/i;
+    const words = original.split(/\s+/);
+    const ready: string[] = [];
+    for (let i = 1; i < words.length && ready.length < 3; i++) {
+      const w = words[i];
+      // Never the word saying what the thing IS — "Siemens … Ethernet Unclaimed"
+      // was the first draft's ready title for a switch.
+      if (/\d/.test(w) || CONDITION.test(w) || w.replace(/[^A-Za-z]/g, "").length < 3
+          || PRODUCT_NOUNS.includes(w.toLowerCase().replace(/[^a-z]/g, ""))) continue;
+      const t = words.filter((_, j) => j !== i).join(" ").replace(/\s+,/g, ",").trim();
+      if (t.length <= EBAY_TITLE_MAX && !ready.includes(t)) ready.push(t);
+    }
+    findings.push({
+      code: "ebay-cut-off",
+      says: `This title is ${original.length} characters and eBay only takes ${EBAY_TITLE_MAX}, so on eBay it ends "…${shown.split(" ").slice(-3).join(" ")}" and buyers never see "${lost}". Nothing is wrong with the item — the Shopify title just needs ${over} character${over === 1 ? "" : "s"} taken out so all of it fits.`
+        + (ready.length
+          ? ` Ready title${ready.length === 1 ? "" : "s"} (pick one): ${ready.map(t => `"${t}"`).join(" or ")}.`
+          : ` No single plain word frees enough room, so it needs shortening by hand.`),
+      severity: CONDITION.test(lost) ? 3 : 2, fixable: false,
+    });
+  }
   const sameItem = row.ebay_title
     ? driftOverlap(original, row.ebay_title) >= 65 : false;
-  if (row.ebay_title && norm(row.ebay_title) !== norm(original) && sameItem) {
+  if (!cutOff && row.ebay_title && norm(row.ebay_title) !== norm(original) && sameItem) {
     // ⚠️ THIS IS THE ONE FINDING THAT DOES NOT READ LIVE DATA, and it has to say
     // so. `ebay_live` is filled by the five `ebay-live-sweep-*` crons, which are
     // PAUSED (see [[ebay-exposure-false-positives]]) — 73 hours stale when this
@@ -4237,7 +4283,8 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
       category_id: row.category_id, category_name: row.category_name,
       price: row.price, quantity: row.quantity,
       // Only stored when it actually disagrees — the column IS the finding.
-      ebay_title: a.findings.some(f => f.code === "title-drift" || f.code === "ebay-not-synced")
+      ebay_title: a.findings.some(f => f.code === "title-drift" || f.code === "ebay-not-synced"
+                                    || f.code === "ebay-cut-off")
         ? row.ebay_title : null,
       severity: Math.max(...a.findings.map(f => f.severity)),
       status: deniedStill(row.product_id, row.title,
@@ -4576,6 +4623,7 @@ const CODE_LABEL: Record<string, string> = {
   "repeated-phrase": "A phrase repeated in the title",
   "title-drift": "Shopify and eBay disagree",
   "ebay-not-synced": "eBay has not picked up our fix",
+  "ebay-cut-off": "Too long for eBay's 80 characters",
   "missing-noun": "No noun saying what the thing is",
   "truncated-title": "Title cut off mid-word",
   "lazy-title": "Specs in the listing but not the title",
