@@ -3998,7 +3998,11 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     const now = DETAILS_TAKES_OVER() ? [] : disputed.slice(0, PHOTO_MAX);
     // ⚠️ OVER THE CAP IS NOT "NO PHOTOS". Those rows keep their old stamp (see
     // askedCols), so tomorrow asks about them again and looks this time.
-    for (const c of disputed.slice(PHOTO_MAX)) photoDeferred.add(c.product_id);
+    // ⚠️ NOT WHILE THE DETAILS CHECK HAS TAKEN OVER (2026-12-02): no look will
+    // ever come, so a held-back row kept no stamp and was re-asked (and billed)
+    // every night for good — 95 titles found that way on 12-02. The name
+    // verdict stands as it is; the Details check reads the photos instead.
+    if (!DETAILS_TAKES_OVER()) for (const c of disputed.slice(PHOTO_MAX)) photoDeferred.add(c.product_id);
     photoUsage.deferred = disputed.length - now.length;
     const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
     let urls: Record<string, string[]> = {};
@@ -4064,7 +4068,8 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     // through one run on 2026-11-04; at ~15s a look, all of them would not fit
     // the 150s wall beside the name pass. The re-ask costs the name check again
     // (~$0.002 a title), which is cheaper than a sweep that dies mid-save.
-    for (const c of due.slice(LABEL_MAX)) photoDeferred.add(c.product_id);
+    // Not while the Details check has taken over — see the tiebreak's note above.
+    if (!DETAILS_TAKES_OVER()) for (const c of due.slice(LABEL_MAX)) photoDeferred.add(c.product_id);
     labelUsage.deferred = due.length - now.length;
     const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
     const client = apiKey ? new Anthropic({ apiKey }) : null;
