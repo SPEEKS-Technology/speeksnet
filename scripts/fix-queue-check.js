@@ -239,23 +239,44 @@ t('Today has the two jobs, a tile per store, the listers and the notes', functio
     } finally { _FR_PAUSED = true; }
 });
 
-t('the Spot Check is back, mixed: one card per pass, which check passed it, answered ones last', function () {
+t('the Spot Check is back, mixed: one card per pass, which check passed it, answered ones gone', function () {
     fqAs('District Manager'); tdSetup(); _lrMode = 'spot'; _spListErr = null;
     _spData = { day: '2026-12-02', shops: {}, items: [
         { id: 2, rank: 2, store: 'LEE', kind: 'category', result: 'agree', title: 'Done One', said: 'Filed under Car Electronics', photos: [] },
+        { id: 3, rank: 3, store: 'OVL', kind: 'photos', result: 'pending', title: 'Other Open', said: 'Passed', photos: [] },
         { id: 1, rank: 1, store: 'WSP', kind: 'title', result: 'pending', title: 'Open One', said: 'The title check found nothing to change', photos: [] }] };
     try {
         var h = _dmHtml();
-        if (h.indexOf('The Title Check') < 0 || h.indexOf('The Category Check') < 0) return 'does not say which check passed it';
+        if (h.indexOf('The Title Check') < 0 || h.indexOf('The Photo Check') < 0) return 'does not say which check passed it';
         if (h.indexOf('spAgree(1)') < 0 || h.indexOf('spMiss(1)') < 0) return 'no Agree / Should Have Flagged on the open one';
-        if (h.indexOf('spAgree(2)') >= 0) return 'an answered one still has buttons';
-        if (h.indexOf('Open One') > h.indexOf('Done One')) return 'answered ones are not last';
-        if (h.indexOf('1 of 2 left') < 0) return 'no count left';
+        // Ethan 2026-12-02: answered listings leave the screen.
+        if (h.indexOf('Done One') >= 0) return 'an answered listing is still on screen';
+        if (h.indexOf('2 of 3 left') < 0) return 'no count left';
         // The old per-photo grading is not back.
         var gone = ['spOpen', 'spTick', 'spGrade', 'spPickPhoto'].filter(function (n) { return typeof window[n] !== 'undefined'; });
         return !gone.length || 'still defined: ' + gone.join(', ');
     } finally { _lrMode = 'today'; _spData = null; }
 });
+
+t('the last Spot Check answer clears the screen and goes back to Today', function () {
+    fqAs('District Manager'); tdSetup(); _lrMode = 'spot'; _spListErr = null;
+    _spData = { day: '2026-12-02', shops: {}, items: [
+        { id: 2, rank: 2, store: 'LEE', kind: 'category', result: 'agree', title: 'Done One', photos: [] },
+        { id: 1, rank: 1, store: 'WSP', kind: 'title', result: 'graded', title: 'Done Two', photos: [] }] };
+    var went = null, was = window.lrSetMode, keepTimeout = window.setTimeout;
+    window.setTimeout = function (fn) { fn(); return 0; };
+    lrSetMode = function (m) { went = m; };
+    try {
+        _spSaving = 1;   // a save still in flight: wait, do not go home yet
+        var h = _dmHtml();
+        if (h.indexOf('Done One') >= 0 || h.indexOf('Done Two') >= 0) return 'answered listings still drawn';
+        if (went) return 'went home before the last answer saved';
+        _spSaving = 0; _dmHtml();
+        if (went !== 'today') return 'did not go back to Today after the last answer';
+        var card = _tdSpotJob({ spotLeft: 0, spotTotal: 10, spotKinds: {} });
+        return (card.indexOf('lr-job-off') >= 0 && card.indexOf('disabled') >= 0) || 'Spot Check card is not greyed out at 0';
+    } finally { lrSetMode = was; window.setTimeout = keepTimeout; _spSaving = 0; _lrMode = 'today'; _spData = null; }
+});
 
 t('Confirm Fixes is its own screen', function () {
     fqAs('District Manager'); tdSetup(); _lrMode = 'confirm';

@@ -72102,26 +72102,40 @@ function _spScreenHtml() {
     const head = `<div class="lr-screen-h">${_LR_BACK}<h2>Spot Check</h2></div>`;
     if (_spListErr) return head + `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load The Spot Check</span><span class="lh-why">${_ecEsc(_spListErr)}</span></div>`;
     if (!_spData) { _spListLoad(); return head + '<div class="status-message">Loading…</div>'; }
-    const items = (_spData.items || []).slice().sort((a, b) => (a.result === 'pending' ? 0 : 1) - (b.result === 'pending' ? 0 : 1) || a.rank - b.rank);
+    const items = (_spData.items || []).slice().sort((a, b) => a.rank - b.rank);
     if (!items.length) return head + '<div class="lh-clear">Nothing picked yet — ten passes, mixed across the checks and the stores, arrive at 6am.</div>';
-    const left = items.filter(i => i.result === 'pending').length;
+    // ⚠️ ANSWERED LISTINGS LEAVE THE SCREEN, AND THE LAST ONE TAKES YOU HOME
+    // (Ethan, 2026-12-02: "Spot check doesn't need to keep all the passed ones and
+    // then once I finish it should clear and kick me back to the main page with
+    // spot check grayed out"). Only what is still to answer is drawn; when none
+    // is left — and every answer has SAVED, so Today's count reads 0 and the card
+    // greys out — it goes back to Today. A failed save puts its listing back.
+    const pending = items.filter(i => i.result === 'pending');
+    if (!pending.length) {
+        if (!_spSaving) setTimeout(() => { if (_lrMode === 'spot') { _tdData = null; lrSetMode('today'); } }, 0);
+        return head + '<div class="status-message">All Done — Back To Today…</div>';
+    }
     const day = _spData.day ? new Date(_spData.day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
-    return head + `<p class="lr-sp-intro">${_ecEsc(day)} · ${left ? `${left} of ${items.length} left` : `All ${items.length} done`}. Each listing here PASSED one check. Agree, or say what it missed — that goes back to the store and to Claude.</p>
-      <div class="lr-sp-list">${items.map(_spCardHtml).join('')}</div>`;
+    return head + `<p class="lr-sp-intro">${_ecEsc(day)} · ${pending.length} of ${items.length} left. Each listing here PASSED one check. Agree, or say what it missed — that goes back to the store and to Claude.</p>
+      <div class="lr-sp-list">${pending.map(_spCardHtml).join('')}</div>`;
 }
 // Both answers land on screen at once and save behind it; a failure says so
 // and puts the row back.
+let _spSaving = 0;   // answers still saving — the screen waits for them before going home
 async function _spAnswer(id, payload, local) {
     const it = (_spData?.items || []).find(i => Number(i.id) === Number(id));
     if (!it) return;
     const was = { result: it.result, note: it.note };
+    _spSaving++;
     Object.assign(it, local); ecRender();
-    const res = await _lrPost(payload);
+    let res;
+    try { res = await _lrPost(payload); } finally { _spSaving--; }
     if (!res.ok) {
         Object.assign(it, was); ecRender();
         await _ltTell('Not Saved', `${it.title || 'This listing'}: ${(res.body && (res.body.detail || res.body.error)) || 'The request failed.'}`, null, 'Spot Check');
     }
     _tdData = null;   // Today's counts redraw from the server next time
+    if (_lrMode === 'spot') ecRender();   // the last save done: the screen can go home now
 }
 async function spAgree(id) { await _spAnswer(id, { action: 'spot-agree', id }, { result: 'agree', note: null }); }
 async function spMiss(id) {
