@@ -44182,8 +44182,9 @@ async function fetchMyRecycleRequests() {
         const fresh = _recycleMine.filter(r => {
             const seen = _recycleSeenBefore[r.id];
             return isReviewer
-                ? (getT(r.created_at) > seen || getT(r.mgr_reply_at) > seen || getT(r.delete_requested_at) > seen)
-                : (getT(r.reviewed_at) > seen || getT(r.dm_note_at) > seen);
+                ? (getT(r.created_at) > seen || getT(r.mgr_reply_at) > seen || getT(r.delete_requested_at) > seen
+                   || getT(r.edit_requested_at) > seen || getT(r.last_edited_at) > seen)
+                : (getT(r.reviewed_at) > seen || getT(r.dm_note_at) > seen || getT(r.last_edited_at) > seen);
         });
         if (fresh.length) {
             fetch(RECYCLE_URL, {
@@ -44256,6 +44257,226 @@ function _buildRecycleViewFilters(stores) {
 function _recycleCanReview() {
     const role = (sessionStorage.getItem('speeksUserRole') || '').toLowerCase().trim();
     return role === 'ceo' || role === 'district manager';
+}
+
+// ---- Editing a line (0225) ---------------------------------------------------
+// Ethan, 2026-12-02: every line can be edited, in any month. While the line's
+// month is open the change goes straight in. Once it has ENDED, its totals have
+// been reported, so anyone but the DM sends the change as a request the DM
+// approves or denies — the same gate as a delete request. The DM's own edits
+// always go straight in. CEO included in the gate on purpose: "the only role
+// that doesn't need the approval gate is DM".
+//
+// The edge function decides all of this again from x-user-pin and Central-time
+// months; what's here only picks the button label and the banner. A role edited
+// into sessionStorage gets a label that lies and a request anyway.
+const RECYCLE_EDIT_FIELDS = [
+    { key: 'sku',         label: 'SKU' },
+    { key: 'reason',      label: 'Reason' },
+    { key: 'description', label: 'Description' },
+    { key: 'quantity',    label: 'Qty' },
+    { key: 'cost',        label: 'Unit cost' },
+    { key: 'value',       label: 'Value' },
+];
+let _recycleEditOpen = new Set(); // line ids with the edit form expanded
+
+function _recycleIsDM() {
+    return (sessionStorage.getItem('speeksUserRole') || '').toLowerCase().trim() === 'district manager';
+}
+
+// 'YYYY-MM' in Central time — month end is a Central-time event for the stores,
+// and the server judges it the same way.
+function _recycleCentralMonth(d) {
+    try {
+        const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit' }).formatToParts(new Date(d));
+        return `${p.find(x => x.type === 'year').value}-${p.find(x => x.type === 'month').value}`;
+    } catch (e) { return _recycleMonthKey(d); }
+}
+const _recycleMonthClosed = r => !!r && _recycleCentralMonth(r.created_at) < _recycleCentralMonth(new Date());
+const _recycleEditGated = r => _recycleMonthClosed(r) && !_recycleIsDM();
+
+// Is the pending edit request on this line the viewer's own? By users.id when
+// the server stored one, by name otherwise.
+function _recycleEditIsMine(r) {
+    const me = (sessionStorage.getItem('speeksUserName') || '').trim().toLowerCase();
+    return !!me && String(r.edit_requested_by || '').trim().toLowerCase() === me;
+}
+
+function _recycleEditFmt(key, v) {
+    if (v == null || v === '') return 'blank';
+    if (key === 'cost' || key === 'value') return _fmtRecycleMoney(v);
+    if (key === 'reason') return _recycleReasonLabel(v) || String(v);
+    return String(v);
+}
+
+// {field: [old, new]} → "Qty 1 → 2 · Unit cost $5.00 → $6.00", HTML-escaped.
+// A description is prose and can be long, so it shows the new text in quotes
+// rather than both versions side by side.
+function _recycleDescribeChanges(changes) {
+    return Object.keys(changes || {}).map(k => {
+        const f = RECYCLE_EDIT_FIELDS.find(x => x.key === k);
+        const [a, b] = changes[k] || [];
+        if (k === 'description') return `Description → “${escapeHtml(String(b == null ? '' : b))}”`;
+        return `${escapeHtml(f ? f.label : k)} ${escapeHtml(_recycleEditFmt(k, a))} → <b>${escapeHtml(_recycleEditFmt(k, b))}</b>`;
+    }).join(' · ');
+}
+
+// A pending request holds only the new values; pair each with the line's
+// current one for display.
+function _recyclePendingChanges(r) {
+    const req = r && r.edit_request && typeof r.edit_request === 'object' ? r.edit_request : {};
+    const out = {};
+    Object.keys(req).forEach(k => { out[k] = [r[k], req[k]]; });
+    return out;
+}
+
+// The edit actions are the one place this tool sends the PIN: the server
+// resolves who is asking from it, so the gate can't be talked round.
+async function _recycleEditPost(payload) {
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    if (!pin) throw new Error('Your session has expired — sign in again.');
+    const res = await fetch(RECYCLE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user-pin': pin },
+        body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.success === false) throw new Error(json.error || 'Save failed');
+    return json;
+}
+
+function _recycleApplyRow(id, data) {
+    const row = _recycleMine.find(r => r.id === id);
+    if (row && data && typeof data === 'object') Object.assign(row, data);
+}
+
+function toggleRecycleEdit(id) {
+    if (_recycleEditOpen.has(id)) _recycleEditOpen.delete(id); else _recycleEditOpen.add(id);
+    renderMyRecycleTable();
+}
+window.toggleRecycleEdit = toggleRecycleEdit;
+
+async function saveRecycleEdit(id, btn) {
+    const row = _recycleMine.find(r => r.id === id);
+    if (!row) return;
+    const val = k => { const el = document.getElementById(`recycle-edit-${k}-${id}`); return el ? el.value : undefined; };
+    const sku = String(val('sku') || '').trim();
+    const description = String(val('description') || '').trim();
+    const reason = val('reason') || '';
+    const qty = Math.floor(Number(val('quantity')));
+    const costRaw = String(val('cost') == null ? '' : val('cost')).trim();
+    const valueRaw = String(val('value') == null ? '' : val('value')).trim();
+    if (!sku) { alert('The SKU can’t be blank.'); return; }
+    if (!Number.isFinite(qty) || qty < 1) { alert('Quantity must be at least 1.'); return; }
+    if (costRaw === '' || !Number.isFinite(Number(costRaw))) { alert('Enter the unit cost.'); return; }
+    if (!RECYCLE_REASONS.some(x => x.key === reason)) { alert('Pick a reason.'); return; }
+    if (!description) { alert('The description can’t be blank.'); return; }
+    const changes = {
+        sku, description, reason, quantity: qty, cost: Number(costRaw),
+        value: valueRaw === '' ? null : Number(valueRaw),
+    };
+    const old = btn ? btn.innerText : '';
+    if (btn) { btn.disabled = true; btn.innerText = 'Saving…'; }
+    try {
+        const json = await _recycleEditPost({ action: 'edit_line', id, changes });
+        _recycleApplyRow(id, json.data);
+        _recycleEditOpen.delete(id);
+        renderMyRecycleTable();
+        if (json.pending) alert('Sent to the DM. The line keeps its current details until the change is approved.');
+        else if (json.unchanged) { /* nothing differed — just close the form */ }
+    } catch (e) {
+        if (btn) { btn.disabled = false; btn.innerText = old; }
+        alert('Could not save: ' + (e.message || e));
+    }
+}
+window.saveRecycleEdit = saveRecycleEdit;
+
+async function _recycleEditDecide(action, id, confirmText) {
+    if (confirmText && !confirm(confirmText)) return;
+    try {
+        const json = await _recycleEditPost({ action, id });
+        _recycleApplyRow(id, json.data);
+        renderMyRecycleTable();
+        if (typeof checkRecycleReminders === 'function') checkRecycleReminders();
+    } catch (e) {
+        alert('Could not save: ' + (e.message || e));
+    }
+}
+function approveRecycleEdit(id) { _recycleEditDecide('approve_edit', id, null); }
+function denyRecycleEdit(id) { _recycleEditDecide('deny_edit', id, null); }
+function cancelRecycleEditRequest(id) {
+    _recycleEditDecide('cancel_edit', id, 'Cancel your change request? The line stays as it is.');
+}
+window.approveRecycleEdit = approveRecycleEdit;
+window.denyRecycleEdit = denyRecycleEdit;
+window.cancelRecycleEditRequest = cancelRecycleEditRequest;
+
+// The inline form, one row under the line it edits (same shape as the note row).
+function _recycleEditFormRow(r, colCount) {
+    const gated = _recycleEditGated(r);
+    const id = r.id;
+    const inp = (k, v, extra) => `<input id="recycle-edit-${k}-${id}" value="${escapeHtml(v == null ? '' : String(v))}" ${extra || ''} class="recycle-edit-input">`;
+    const reasonOpts = RECYCLE_REASONS.map(x => `<option value="${x.key}"${r.reason === x.key ? ' selected' : ''}>${x.label}</option>`).join('');
+    const banner = gated
+        ? `<div class="recycle-edit-banner">${escapeHtml(_recycleMonthLabel(_recycleCentralMonth(r.created_at)))} has closed, so this change goes to the DM for approval. The line keeps its current details until then.</div>`
+        : '';
+    return `<tr class="recycle-edit-row"><td colspan="${colCount}">
+        ${banner}
+        <div class="recycle-edit-grid">
+            <label>SKU${inp('sku', r.sku, '')}</label>
+            <label>Reason<select id="recycle-edit-reason-${id}" class="recycle-edit-input"><option value="">— Select a reason —</option>${reasonOpts}</select></label>
+            <label>Qty${inp('quantity', Number(r.quantity) || 1, 'inputmode="numeric" oninput="recycleInvSanitizeInt(this)"')}</label>
+            <label>Unit Cost${inp('cost', r.cost, 'inputmode="decimal" oninput="recycleInvSanitizeMoney(this)"')}</label>
+            <label>Value${inp('value', r.value, 'inputmode="decimal" oninput="recycleInvSanitizeMoney(this)" placeholder="Optional"')}</label>
+            <label class="recycle-edit-wide">Description<textarea id="recycle-edit-description-${id}" rows="2" class="recycle-edit-input">${escapeHtml(r.description || '')}</textarea></label>
+        </div>
+        <div class="recycle-edit-actions">
+            <button class="kpi-cancel-btn" onclick="toggleRecycleEdit('${id}')">Cancel</button>
+            <button class="btn-primary" onclick="saveRecycleEdit('${id}', this)">${gated ? 'Send For Approval' : 'Save Changes'}</button>
+        </div>
+    </td></tr>`;
+}
+
+// Every edit that landed, oldest first, plus a pending request — under the
+// description, so a closed month's numbers can always be traced to what was
+// first filed.
+function _recycleEditLogHtml(r, fmtDate) {
+    const hist = Array.isArray(r.edit_history) ? r.edit_history : [];
+    let html = hist.map(h => `<div class="recycle-edit-log">✏️ ${_recycleDescribeChanges(h.changes)}
+        <span class="site-note-by">— ${escapeHtml(h.by || 'Unknown')}${h.approved_by ? ` · approved by ${escapeHtml(h.approved_by)}` : ''}${h.at ? ' · ' + fmtDate(h.at) : ''}</span></div>`).join('');
+    if (r.edit_request) {
+        html += `<div class="recycle-edit-log is-pending">⏳ Waiting on the DM: ${_recycleDescribeChanges(_recyclePendingChanges(r))}
+            <span class="site-note-by">— ${escapeHtml(r.edit_requested_by || 'Unknown')}${r.edit_requested_at ? ' · ' + fmtDate(r.edit_requested_at) : ''}</span></div>`;
+    }
+    return html;
+}
+
+// Pending edit requests, across every fetched month (a request mustn't hide
+// behind the month filter) — the twin of _recycleDeleteReqPanel. Approve/Deny
+// for the DM only; the CEO sees the queue but the decision is the DM's.
+function _recycleEditReqPanel(canReview) {
+    if (!canReview) return '';
+    const reqs = _recycleMine.filter(r => r.edit_request && !r.delete_requested_at)
+        .sort((a, b) => new Date(a.edit_requested_at) - new Date(b.edit_requested_at));
+    if (!reqs.length) return '';
+    const dm = _recycleIsDM();
+    return `<div class="recycle-editreq-panel">
+        <div class="recycle-editreq-title">✏️ Edit Requests (${reqs.length}) — Approval Needed</div>
+        <div style="display:flex; flex-direction:column; gap:8px;">` +
+        reqs.map(r => `<div class="recycle-editreq-item">
+            <div style="font-size:12.5px; color:var(--slate-charcoal); min-width:0;">
+                <span style="font-weight:800;">${escapeHtml(r.store || '')}</span>
+                · <span style="font-weight:700;">${escapeHtml(r.sku || '')}</span>${siteCopyBtn(r.sku, 'SKU')}
+                <span style="color:#94a3b8;"> · ${_recycleMonthLabel(_recycleCentralMonth(r.created_at))}</span>
+                <div style="margin-top:3px;">${_recycleDescribeChanges(_recyclePendingChanges(r))}</div>
+                <div style="color:#1d4ed8; font-weight:700; font-size:11.5px; margin-top:2px;">Requested by ${escapeHtml(r.edit_requested_by || 'Unknown')}</div>
+            </div>
+            ${dm ? `<div style="display:flex; gap:8px;">
+                <button onclick="approveRecycleEdit('${r.id}')" class="recycle-editreq-approve">Approve Change</button>
+                <button onclick="denyRecycleEdit('${r.id}')" class="recycle-editreq-deny">Deny</button>
+            </div>` : `<span style="font-size:11px; font-weight:800; color:#64748b;">Waiting on the DM</span>`}
+        </div>`).join('') +
+        `</div></div>`;
 }
 
 // The search box over My Requests. Held here rather than read off the input at
@@ -44363,7 +44584,7 @@ function renderMyRecycleTable() {
         } else {
             emptyMsg = `Nothing matches “${escapeHtml(q)}”.`;
         }
-        wrap.innerHTML = `${emptyBtns}${_recycleDeleteReqPanel(canReview)}<div style="padding:28px 20px; text-align:center; color:#94a3b8; font-weight:600; line-height:1.6;">${emptyMsg}</div>`;
+        wrap.innerHTML = `${emptyBtns}${_recycleDeleteReqPanel(canReview)}${_recycleEditReqPanel(canReview)}<div style="padding:28px 20px; text-align:center; color:#94a3b8; font-weight:600; line-height:1.6;">${emptyMsg}</div>`;
         return;
     }
     rows = [...rows].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -44406,6 +44627,7 @@ function renderMyRecycleTable() {
         </div>`
         : '';
     html += _recycleDeleteReqPanel(canReview);
+    html += _recycleEditReqPanel(canReview);
     const colCount = 9 + (showStore ? 1 : 0);
     // width:100% on Description makes it the column that absorbs all slack, so
     // every other column settles at its own min-content width. A SKU is an
@@ -44454,7 +44676,26 @@ function renderMyRecycleTable() {
         const seenB = _recycleSeenBefore[r.id] || 0;
         const tOf = v => (v ? new Date(v).getTime() : 0);
         const NEW_DOT = '<span class="recycle-new-dot" title="New since you last looked"></span>';
-        const lineIsNew = canReview ? tOf(r.created_at) > seenB : tOf(r.reviewed_at) > seenB;
+        // An edit counts as new to whoever did NOT make it (0225).
+        const editIsNew = tOf(r.last_edited_at) > seenB
+            && String(r.last_edited_by || '').trim().toLowerCase() !== String(sessionStorage.getItem('speeksUserName') || '').trim().toLowerCase();
+        const lineIsNew = editIsNew || (canReview
+            ? (tOf(r.created_at) > seenB || tOf(r.edit_requested_at) > seenB)
+            : tOf(r.reviewed_at) > seenB);
+        // Edit button (0225). Gone while a delete request locks the line; while
+        // an edit request is pending, its asker gets Cancel and everyone else a
+        // marker — the DM decides it in the panel above.
+        let editBtn = '';
+        if (!delPending) {
+            if (r.edit_request) {
+                editBtn = _recycleEditIsMine(r) && !_recycleIsDM()
+                    ? `<button onclick="cancelRecycleEditRequest('${r.id}')" title="Waiting on the DM — click to cancel your change request" class="recycle-edit-pending is-btn">✏️ Requested — Cancel?</button>`
+                    : `<span title="A change is waiting on the DM — see Edit Requests above" class="recycle-edit-pending">✏️ Requested</span>`;
+            } else {
+                const gated = _recycleEditGated(r);
+                editBtn = `<button onclick="toggleRecycleEdit('${r.id}')" title="${gated ? 'Edit — this month has closed, so the DM approves the change' : 'Edit this line'}" class="recycle-edit-btn${_recycleEditOpen.has(r.id) ? ' is-open' : ''}">✏️</button>`;
+            }
+        }
         // "Recycled in POS" (0159) — only once the DM has ruled For or Against,
         // since that's the point the store is cleared to take it out of the
         // POS. Stamped with who ticked it so the manager and ASM can see
@@ -44534,15 +44775,18 @@ function renderMyRecycleTable() {
             ${td(`<span style="color:#94a3b8; white-space:nowrap;">${fmtDate(r.created_at)}</span>`, '', 'Date')}
             ${showStore ? td(`<span style="font-weight:800; color:var(--slate-charcoal);">${escapeHtml(r.store || '')}</span>`, '', 'Store') : ''}
             ${td(`${siteSkuSpan(r.sku || '', 'font-weight:700; color:var(--slate-charcoal);')}${siteCopyBtn(r.sku, 'SKU')}`, 'min-width:110px;', 'SKU')}
-            ${td(`${r.reason && _recycleReasonLabel(r.reason) ? `<span class="recycle-reason-chip">${escapeHtml(_recycleReasonLabel(r.reason))}</span> ` : ''}<span style="color:#64748b;">${escapeHtml(r.description || '—')}</span>${noteLine}`, '', 'Description')}
+            ${td(`${r.reason && _recycleReasonLabel(r.reason) ? `<span class="recycle-reason-chip">${escapeHtml(_recycleReasonLabel(r.reason))}</span> ` : ''}<span style="color:#64748b;">${escapeHtml(r.description || '—')}</span>${_recycleEditLogHtml(r, fmtDate)}${noteLine}`, '', 'Description')}
             ${td(`<span style="font-weight:800;">${Number(r.quantity) || 1}</span>`, 'text-align:center;', 'Qty')}
             ${td(_fmtRecycleMoney(r.cost), 'white-space:nowrap; font-weight:700; color:#64748b;', 'Unit Cost')}
             ${td(struck
                 ? `<span style="text-decoration:line-through; color:#94a3b8;" title="${struckTitle}">${_fmtRecycleMoney(_recycleLineTotal(r))}</span>`
                 : _fmtRecycleMoney(_recycleLineTotal(r)), 'white-space:nowrap; font-weight:800;', 'Total Cost')}
             ${td(`<span style="color:#94a3b8; white-space:nowrap;">${escapeHtml(r.created_by || '—')}</span>`, '', 'By')}
-            ${td(noteBtn + delBtn, 'text-align:right; white-space:nowrap;')}
+            ${td(editBtn + noteBtn + delBtn, 'text-align:right; white-space:nowrap;')}
         </tr>`;
+        if (_recycleEditOpen.has(r.id) && !delPending && !r.edit_request) {
+            html += _recycleEditFormRow(r, colCount);
+        }
         if (_recycleNoteOpen.has(r.id) && !delPending) {
             // Appends a NEW message to the thread — earlier notes are never
             // touched, so a longer back-and-forth can't override anything.
@@ -44828,6 +45072,9 @@ async function checkRecycleReminders() {
             const awaitingMgrReply = r => getT(r.dm_note_at) > getT(r.mgr_reply_at);
             const needsReview   = rows.filter(r => !r.reviewed_at && !r.delete_requested_at && !awaitingMgrReply(r));
             const pendingDelete = rows.filter(r => r.delete_requested_at);
+            // A closed-month edit waiting on the DM (0225) is the same kind of
+            // block as a delete request: state-based, cleared only by deciding it.
+            const pendingEdit = rows.filter(r => r.edit_request && !r.delete_requested_at);
 
             // ⚠️ THE CLEAR IS WRITTEN TO THE SERVER AND WAS BEING READ FROM THE
             // DEVICE. Opening the tool POSTs mark_seen, which stamps dm_seen_at on
@@ -44851,7 +45098,7 @@ async function checkRecycleReminders() {
             const replySeenOnServer = r => getT(r.dm_seen_at) >= getT(r.mgr_reply_at);
             const freshRep = rows.filter(r => getT(r.mgr_reply_at) > sRep && !replySeenOnServer(r));
 
-            if (!needsReview.length && !pendingDelete.length && !freshRep.length) {
+            if (!needsReview.length && !pendingDelete.length && !pendingEdit.length && !freshRep.length) {
                 // Nothing waiting and no new reply — drop the bubble so the feed row
                 // goes with it, rather than leaving a stale "N need your review" up.
                 const rb = document.getElementById('recycleAlertBubble');
@@ -44901,6 +45148,7 @@ async function checkRecycleReminders() {
                 ? `awaiting your review: ${needsReview.map(_rcLabel).join(', ')}`
                 : `${needsReview.length} awaiting your review from ${storeList(needsReview)}`);
             if (pendingDelete.length) parts.push(`${pendingDelete.length} delete request${pendingDelete.length > 1 ? 's' : ''} awaiting approval`);
+            if (pendingEdit.length)   parts.push(`${pendingEdit.length} edit request${pendingEdit.length > 1 ? 's' : ''} awaiting approval`);
             if (freshRep.length)      parts.push(freshRep.length <= 2
                 ? `replied to your note: ${freshRep.map(_rcReplyLabel).join(', ')}`
                 : `${freshRep.length} replies to your notes`);
@@ -44917,7 +45165,7 @@ async function checkRecycleReminders() {
             // Land on the oldest line that's actually blocking a store. Replies
             // are the fallback: they're information, not a block, so they only
             // choose the month when there's no action item to beat them to it.
-            const blocking = needsReview.concat(pendingDelete);
+            const blocking = needsReview.concat(pendingDelete, pendingEdit);
             _recycleRenderBubble('♻️', 'Recycle requests need your review', summary + '.', summary,
                 null, _recycleFocusMonth(blocking.length ? blocking : freshRep));
             // Nothing is actually blocked — this is only a manager writing back.
@@ -44933,10 +45181,16 @@ async function checkRecycleReminders() {
                 // outranks the review queue for the badge. 'only' when that is all
                 // there is (the title changes), 'mixed' when there is other work in
                 // the card too (the title stays, the badge still says Approve).
-                if (pendingDelete.length) {
+                // Edit requests (0225) ride the same flag — a store is waiting on
+                // an approval either way. delkind picks the card title when
+                // approvals are all there is.
+                if (pendingDelete.length || pendingEdit.length) {
                     rTextEl.dataset.del = (needsReview.length || freshRep.length) ? 'mixed' : 'only';
+                    rTextEl.dataset.delkind = pendingDelete.length && pendingEdit.length ? 'both'
+                        : pendingEdit.length ? 'edit' : 'delete';
                 } else {
                     delete rTextEl.dataset.del;
+                    delete rTextEl.dataset.delkind;
                 }
             }
             return;
@@ -61035,7 +61289,8 @@ function _samReminderCfg() {
         // and says Approve; a review queue is the DM's own work (amber); a bare
         // reply blocks nobody at all (grey, no deadline invented).
         { key: 'recycle', id: 'recycleAlertBubble', text: 'recycleAlertBubbleText',
-          title: _rcDel === 'only' ? 'Recycle Delete Requests'
+          title: _rcDel === 'only'
+                   ? ({ edit: 'Recycle Edit Requests', both: 'Recycle Approvals' }[(_rcT && _rcT.dataset && _rcT.dataset.delkind) || ''] || 'Recycle Delete Requests')
                : _rcReplyOnly ? 'Recycle Reply' : 'Recycle Review',
           urgency: _rcDel ? 2 : 1,
           due: _rcDel ? 'Approve' : (_rcReplyOnly ? 'Reply' : 'Review'),
