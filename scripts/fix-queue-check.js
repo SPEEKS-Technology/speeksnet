@@ -303,6 +303,8 @@ t('All Listers splits the flag rate by tool, and an old payload still renders', 
     if (h.indexOf('1 Checked') < 0 && h.indexOf('10 Checked') < 0) return 'Checked tag missing';
     if (h.indexOf('40%') < 0) return 'overall rate missing';
     if (h.indexOf('fl-scroll') < 0) return 'table not in its own scroller';
+    if (/<th>Flagged<\/th>|<th>Dismissed<\/th>/.test(h)) return 'Flagged / Dismissed columns are back';
+    if (h.indexOf('fl-n-in">4/10<') < 0) return 'total count missing from the Flag Rate cell';
     // Before the function is redeployed, rows have no tools: a dash, not 0.
     _flData = { through: '2026-11-17', rows: [{ week: '2026-11-16', store: 'OVL', lister: 'A', listed: 2, flagged: 1, checkerFlags: 1, ethanSendBacks: 0, dismissed: 0, rate: 50 }] };
     var old = _flHtml();

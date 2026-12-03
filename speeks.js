@@ -71951,6 +71951,10 @@ function _flMonday(day) {
 function _flAddDays(day, n) { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 const _flFmt = day => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
+// NO FLAGGED / DISMISSED COLUMNS (Ethan, 2026-12-02: "get rid of the dismissed
+// column and flagged column and just extend the flag rate with the total flag
+// rate"). The total's count sits inside the Flag Rate cell; the store's Flagged
+// tag in the card header stays.
 // PER TOOL (Ethan, 2026-12-02: "show flag rate per lister per tool"). Each
 // tool's share of the lister's listings it flagged; Flagged and Flag Rate stay
 // the listings ANY tool flagged, so a listing two tools flagged counts once
@@ -72003,16 +72007,16 @@ function _flHtml(o = {}) {
           <div class="fl-card-h"><b>${st}</b>
             <span class="fl-tag">${listed} Checked</span><span class="fl-tag fl-tag-bad">${flagged} Flagged</span>
             <span class="fl-pill ${tone(rate)}">${rate == null ? '—' : rate + '%'}</span></div>
-          <div class="fl-scroll"><table class="fl-table"><colgroup><col class="fl-c-name"><col><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-tool"><col><col><col class="fl-c-rate"></colgroup>
-            <thead><tr><th>Lister</th><th title="New listings at least one check looked at — POS checkout items and listings that sold before a check are left out">Checked</th>${FL_TOOLS.map(([, lab]) => `<th class="fl-th-tool">${lab}</th>`).join('')}<th>Flagged</th><th>Dismissed</th><th>Flag Rate</th></tr></thead>
+          <div class="fl-scroll"><table class="fl-table"><colgroup><col class="fl-c-name"><col><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-rate"></colgroup>
+            <thead><tr><th>Lister</th><th title="New listings at least one check looked at — POS checkout items and listings that sold before a check are left out">Checked</th>${FL_TOOLS.map(([, lab]) => `<th class="fl-th-tool">${lab}</th>`).join('')}<th title="Listings any tool flagged, out of everything checked — a listing two tools flagged counts once">Flag Rate</th></tr></thead>
             <tbody>${mine.map(r => {
                 const f = r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks;
                 return `<tr${r.lister === 'Unknown' ? ' class="fl-unknown"' : ''}>
                   <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td>
                   ${FL_TOOLS.map(([k]) => _flToolCell(r.tools ? r.tools[k] || 0 : null, r.checked ? r.checked[k] || 0 : r.listed, tone)).join('')}
-                  <td>${f}</td><td class="fl-dim">${r.dismissed}</td>
-                  <td><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
-                    <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span></td></tr>`;
+                  <td class="fl-total"><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
+                    <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span>
+                    <span class="fl-n fl-n-in">${f}/${r.listed}</span></td></tr>`;
             }).join('')}</tbody></table></div>
         </section>`;
     }).join('');

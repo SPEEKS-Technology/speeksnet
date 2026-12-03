@@ -28150,15 +28150,18 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .fl-tag-bad { background: var(--cb-red-tint); color: #b4352d; }
 .fl-pill { margin-left: auto; min-width: 44px; text-align: center; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800; background: #eef1f4; }
 .fl-pill.fl-bad { background: var(--cb-red-tint); } .fl-pill.fl-warn { background: var(--cb-gold-tint); } .fl-pill.fl-good { background: var(--cb-sage-tint); }
-/* One column per tool (2026-12-02) makes eight; below ~840px the table keeps its
+/* One column per tool (2026-12-02) makes six; below ~680px the table keeps its
    width and scrolls sideways inside the card, which clips (overflow: hidden for
    the radius) — so the scroll lives on this wrapper, never on the card. */
 .fl-scroll { overflow-x: auto; }
-.fl-table { width: 100%; min-width: 840px; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; }
-.fl-table col.fl-c-name { width: 20%; }
-.fl-table col { width: 9%; }
-.fl-table col.fl-c-tool { width: 11%; }
-.fl-table col.fl-c-rate { width: 20%; }
+.fl-table { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; }
+/* No Flagged / Dismissed columns (2026-12-02): the total Flag Rate takes their room. */
+.fl-table col.fl-c-name { width: 22%; }
+.fl-table col { width: 10%; }
+.fl-table col.fl-c-tool { width: 13%; }
+.fl-table col.fl-c-rate { width: 29%; }
+.fl-total { white-space: nowrap; }
+.fl-n-in { display: inline-block; margin-left: 8px; }
 .fl-n { display: block; font-size: 11px; font-weight: 700; color: var(--cb-faint); }
 .fl-table th { font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--cb-faint); padding: 9px 12px; border-bottom: 1px solid var(--cb-line); text-align: center; white-space: nowrap; }
 .fl-table td { padding: 9px 12px; border-bottom: 1px solid var(--cb-line-2); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
@@ -28167,7 +28170,7 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .fl-unknown td { color: var(--cb-faint); }
 .fl-dim { color: var(--cb-faint); }
 .fl-rate { font-weight: 800; display: inline-block; min-width: 38px; }
-.fl-mini { display: inline-block; vertical-align: middle; width: 90px; height: 6px; margin-left: 8px; border-radius: 3px; background: #eef1f4; overflow: hidden; }
+.fl-mini { display: inline-block; vertical-align: middle; width: 120px; height: 6px; margin-left: 8px; border-radius: 3px; background: #eef1f4; overflow: hidden; }
 .fl-mini > span { display: block; height: 100%; }
 .fl-mini > .fl-bad { background: #d1443b; } .fl-mini > .fl-warn { background: #d69e2e; } .fl-mini > .fl-good { background: var(--cb-sage); }
 .fl-good { color: #178048; } .fl-warn { color: #b7791f; } .fl-bad { color: #d1443b; }
