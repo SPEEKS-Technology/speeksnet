@@ -71765,7 +71765,7 @@ function _tdHtml() {
     // Name, store, flagged/listed, bar, rate — each its own column so the stores
     // and the numbers line up down the list (Ethan, 2026-11-24).
     const listers = (t.listers || []).map(r => `<div class="lr-lr"><b class="lr-lr-name">${_ecEsc(r.lister)}</b><span class="lr-lr-st">${_ecEsc(r.store)}</span>
-        <span class="lr-dim lr-lr-n">${r.checkerFlags + r.ethanSendBacks}/${r.listed}</span>
+        <span class="lr-dim lr-lr-n">${r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks}/${r.listed}</span>
         <span class="lr-bar"><span class="${bar(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span><b>${r.rate}%</b></div>`).join('');
     const ck = t.checkers || {};
     // One grid: the check on the left, its number right-aligned under one
@@ -71951,6 +71951,20 @@ function _flMonday(day) {
 function _flAddDays(day, n) { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 const _flFmt = day => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
+// PER TOOL (Ethan, 2026-12-02: "show flag rate per lister per tool"). Each
+// tool's share of the lister's listings it flagged; Flagged and Flag Rate stay
+// the listings ANY tool flagged, so a listing two tools flagged counts once
+// there (the tool columns can add up past Flagged — that is the overlap). The
+// label check sits under Title, Relist under Details (listing-review TOOL_OF).
+// The rate is only ever over listings in Listed: a flag on a listing listed
+// today, or one the morning list missed, waits (that was the 333%).
+const FL_TOOLS = [['photos', 'Photos'], ['title', 'Title'], ['details', 'Details']];
+function _flToolCell(n, listed, tone) {
+    if (n == null) return '<td class="fl-dim">—</td>';
+    const r = listed ? Math.round(n / listed * 100) : null;
+    return n ? `<td><span class="fl-rate ${tone(r)}">${r == null ? '—' : r + '%'}</span><span class="fl-n">${n}</span></td>`
+             : '<td class="fl-dim">0</td>';
+}
 function _flHtml(o = {}) {
     if (o.embedded && _flOwnErr && !_flData) return `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load Flag Rates</span><span class="lh-why">${_ecEsc(_flOwnErr)}</span></div>`;
     if (!_flData) { if (o.embedded) _flOwnLoad(); else _spEnsure(); return '<div class="status-message">Loading…</div>'; }
@@ -71986,15 +72000,17 @@ function _flHtml(o = {}) {
           <div class="fl-card-h"><b>${st}</b>
             <span class="fl-tag">${listed} Listed</span><span class="fl-tag fl-tag-bad">${flagged} Flagged</span>
             <span class="fl-pill ${tone(rate)}">${rate == null ? '—' : rate + '%'}</span></div>
-          <table class="fl-table"><colgroup><col class="fl-c-name"><col><col><col><col></colgroup>
-            <thead><tr><th>Lister</th><th>Listed</th><th>Flagged</th><th>Dismissed</th><th>Flag Rate</th></tr></thead>
+          <div class="fl-scroll"><table class="fl-table"><colgroup><col class="fl-c-name"><col><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-tool"><col><col><col class="fl-c-rate"></colgroup>
+            <thead><tr><th>Lister</th><th>Listed</th>${FL_TOOLS.map(([, lab]) => `<th class="fl-th-tool">${lab}</th>`).join('')}<th>Flagged</th><th>Dismissed</th><th>Flag Rate</th></tr></thead>
             <tbody>${mine.map(r => {
                 const f = r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks;
                 return `<tr${r.lister === 'Unknown' ? ' class="fl-unknown"' : ''}>
-                  <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td><td>${f}</td><td class="fl-dim">${r.dismissed}</td>
+                  <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td>
+                  ${FL_TOOLS.map(([k]) => _flToolCell(r.tools ? r.tools[k] || 0 : null, r.listed, tone)).join('')}
+                  <td>${f}</td><td class="fl-dim">${r.dismissed}</td>
                   <td><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
                     <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span></td></tr>`;
-            }).join('')}</tbody></table>
+            }).join('')}</tbody></table></div>
         </section>`;
     }).join('');
     return `<div class="lr-screen-h">${o.embedded ? '' : _LR_BACK}<h2>${o.embedded ? 'Flag Rates' : 'All Listers'}</h2>${stepper}</div>`

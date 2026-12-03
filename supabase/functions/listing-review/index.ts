@@ -1015,34 +1015,53 @@ async function flagsView(scope: Scope, weeks: number) {
   // date (yesterday)"): today's listings have not been through tonight's checks,
   // so counting them would only drag every rate down until morning.
   const until = new Date(ctMidnightIso()).getTime();
-  const late = new Set(listedAll.filter((l: any) => new Date(l.created_at).getTime() >= until).map((l: any) => `${l.store_code}|${l.product_id}`));
   const listed = listedAll.filter((l: any) => new Date(l.created_at).getTime() < until);
   const nameOf = new Map<string, string>();
   for (const l of listed) if (l.lister_tag) nameOf.set(`${l.store_code}|${l.lister_tag}`, l.lister_name || l.lister_tag);
-  // week|store|lister -> tallies. A listing counts once per bucket however many sources flagged it.
-  const key = (w: string, st: string, tag: string | null) => `${w}|${st}|${tag || ""}`;
-  const t = new Map<string, { week: string; store: string; lister: string; listed: number; flagged: Set<string>; ethan: Set<string>; dismissedOnly: Set<string> }>();
+  // ⚠️ A FLAG COUNTS ONLY ON A LISTING THAT IS IN "LISTED" (Ethan, 2026-12-02:
+  // 333% for a lister with 3 listings and 10 flags). The photo check flags a
+  // listing minutes after it goes up, from Shopify; "Listed" is the morning job's
+  // list. A flag with no listing under it — listed today (after the through
+  // date), or one the list missed — made the rate climb past 100%. So a flag is
+  // bucketed by ITS LISTING's week and lister, never by what the flag row says,
+  // and a flag on a listing that is not counted is not counted either. The rate
+  // can no longer pass 100%; a missed listing waits for the morning list.
+  const where = new Map<string, any>();
+  for (const l of listed) where.set(`${l.store_code}|${l.product_id}`, l);
+  // PER TOOL (Ethan, 2026-12-02: "show flag rate per lister per tool"). The
+  // label check reads the title's part number, so it is the title's; Relist is
+  // part of the Details check. A category is never a flag (2026-11-23).
+  const TOOL_OF: Record<string, string> = { photos: "photos", title: "title", label: "title", details: "details", relist: "details", ethan: "ethan" };
+  type Bucket = { week: string; store: string; lister: string; listed: number; tools: Record<string, Set<string>>; dismissedOnly: Set<string> };
+  const t = new Map<string, Bucket>();
   const get = (w: string, st: string, tag: string | null) => {
-    const k = key(w, st, tag);
+    const k = `${w}|${st}|${tag || ""}`;
     if (!t.has(k)) t.set(k, { week: w, store: st, lister: tag ? (nameOf.get(`${st}|${tag}`) || tag) : "Unknown",
-                              listed: 0, flagged: new Set(), ethan: new Set(), dismissedOnly: new Set() });
+                              listed: 0, tools: { photos: new Set(), title: new Set(), details: new Set(), ethan: new Set() }, dismissedOnly: new Set() });
     return t.get(k)!;
   };
   for (const l of listed) get(ctMonday(l.created_at), l.store_code, l.lister_tag).listed++;
   const live = new Set<string>();
-  for (const f of flags) if (!f.dismissed) live.add(`${f.store_code}|${f.product_id}`);
+  for (const f of flags) if (!f.dismissed && TOOL_OF[f.source]) live.add(`${f.store_code}|${f.product_id}`);
+  let unmatched = 0;
   for (const f of flags) {
-    if (late.has(`${f.store_code}|${f.product_id}`)) continue;
-    const b = get(f.week, f.store_code, f.lister_tag);
-    if (f.source === "ethan") b.ethan.add(f.product_id);
-    else if (!f.dismissed) b.flagged.add(f.product_id);
+    const tool = TOOL_OF[f.source];
+    if (!tool) continue;
+    const l = where.get(`${f.store_code}|${f.product_id}`);
+    if (!l) { if (!f.dismissed) unmatched++; continue; }
+    const b = get(ctMonday(l.created_at), l.store_code, l.lister_tag);
+    if (tool === "ethan" || !f.dismissed) b.tools[tool].add(f.product_id);
     else if (!live.has(`${f.store_code}|${f.product_id}`)) b.dismissedOnly.add(f.product_id);
   }
+  const pct = (n: number, d: number) => d ? Math.round(n / d * 100) : null;
   const out = [...t.values()].map(b => {
-    const any = new Set([...b.flagged, ...b.ethan]);
-    return { week: b.week, store: b.store, lister: b.lister, listed: b.listed, flagged: any.size, checkerFlags: b.flagged.size,
-             ethanSendBacks: b.ethan.size, dismissed: b.dismissedOnly.size,
-             rate: b.listed ? Math.round(any.size / b.listed * 100) : null };
+    const any = new Set(Object.values(b.tools).flatMap(x => [...x]));
+    const tools: Record<string, number> = {};
+    for (const [k, v] of Object.entries(b.tools)) tools[k] = v.size;
+    return { week: b.week, store: b.store, lister: b.lister, listed: b.listed, flagged: any.size,
+             checkerFlags: new Set([...b.tools.photos, ...b.tools.title, ...b.tools.details]).size,
+             ethanSendBacks: b.tools.ethan.size, dismissed: b.dismissedOnly.size, tools,
+             rate: pct(any.size, b.listed) };
   }).sort((a, b) => b.week.localeCompare(a.week) || a.store.localeCompare(b.store) || (b.rate ?? -1) - (a.rate ?? -1));
   // Checker accuracy from the spot checks: a graded pass is a miss for every
   // checker Ethan's ticks say got it wrong.
@@ -1054,7 +1073,7 @@ async function flagsView(scope: Scope, weeks: number) {
     (checkers[k] ||= { checked: 0, misses: 0 }).checked++;
     if (s.result === "graded" && missedBy(s.ticks).includes(k)) checkers[k].misses++;
   }
-  return { scope: { stores: scope.stores }, since, weeks, through: ctDay(new Date(until - 12 * 3600000)), rows: out, checkers };
+  return { scope: { stores: scope.stores }, since, weeks, through: ctDay(new Date(until - 12 * 3600000)), rows: out, checkers, unmatched };
 }
 
 // ⚠️ THE SPOT CHECK IS PICTURES ONLY, FOR NOW (Ethan, 2026-11-19: "keep that
@@ -1709,27 +1728,64 @@ async function handlePost(req: Request, scope: Scope) {
 // --- the schedule ----------------------------------------------------------------------------------
 
 // 6am CT: who listed yesterday's listings, the flag ledger, and the day's ten. Free.
-async function daily(onlyStore?: string) {
+// ⚠️ NEW LISTINGS COME FROM SHOPIFY, NOT ebay_catalog (Ethan, 2026-12-02: flag
+// rates of 333% and 147%). ebay_catalog only holds what went to eBay, so a
+// Shopify-only listing — RAM, SSDs, server memory, half of OVL's week — was never
+// "Listed", while the photo check (which reads Shopify) flagged it all the same:
+// a flag with no listing under it. Shopify is read first; the catalog still adds
+// anything Shopify's search missed. Active or archived (a sold listing archived
+// overnight still counts); never drafts — nothing grades a draft.
+async function shopifyNew(st: string, since: string): Promise<any[]> {
+  const { shop, token } = await shopFor(st);
+  const q = `query($q: String!, $after: String) { products(first: 250, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {
+      nodes { id title tags createdAt variants(first: 1) { nodes { sku price } } } pageInfo { hasNextPage endCursor } } }`;
+  const out: any[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const d: any = await gql(shop, token, q, { q: `created_at:>='${since}' (status:active OR status:archived)`, after });
+    out.push(...(d?.products?.nodes || []));
+    if (!d?.products?.pageInfo?.hasNextPage) break;
+    after = d.products.pageInfo.endCursor;
+  }
+  return out;
+}
+
+async function syncListers(st: string, ix: ListerIx, days: number): Promise<number> {
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const now = new Date().toISOString();
+  const byId = new Map<string, any>();
+  for (const p of await shopifyNew(st, since)) {
+    const hit = listerFrom(p.tags || [], ix, st);
+    byId.set(p.id, { store_code: st, product_id: p.id, sku: p.variants?.nodes?.[0]?.sku || null, title: p.title || null,
+      price: p.variants?.nodes?.[0]?.price != null ? Number(p.variants.nodes[0].price) : null,
+      lister_tag: hit?.tag || rawListerTag(p.tags || []) || null, lister_name: hit?.name || null, created_at: p.createdAt, seen_at: now });
+  }
+  // One row per PRODUCT: a product with two variants has two catalog rows (MPL,
+  // 2026-11-18), and an upsert carrying both is refused outright.
+  const cat = (await allRows(`ebay_catalog?store_code=eq.${st}&product_created_at=gte.${since}&select=product_id,sku,title,price,product_created_at&order=product_id`))
+    .filter((f: any) => !byId.has(f.product_id));
+  const extra = [...new Map(cat.map((f: any) => [f.product_id, f])).values()];
+  const m = await minis(st, extra.map((f: any) => f.product_id), false);
+  for (const f of extra) {
+    const p = m.get(f.product_id), hit = p ? listerFrom(p.tags, ix, st) : null;
+    byId.set(f.product_id, { store_code: st, product_id: f.product_id, sku: f.sku, title: f.title, price: f.price,
+      lister_tag: hit?.tag || (p ? rawListerTag(p.tags) : null), lister_name: hit?.name || null, created_at: f.product_created_at, seen_at: now });
+  }
+  const up = [...byId.values()];
+  for (let i = 0; i < up.length; i += 500) await sb("listing_listers?on_conflict=store_code,product_id", {
+    method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(up.slice(i, i + 500)) });
+  return up.length;
+}
+
+// listersOnly + days: the back-fill (?listers=1&days=N) — steps 1 and 2 only,
+// so it never re-picks a day's reviews.
+async function daily(onlyStore?: string, opt: { listersOnly?: boolean; days?: number } = {}) {
   const ix = await loadListerIx();
   const report: Record<string, unknown> = {};
-  const since = new Date(Date.now() - LISTER_DAYS * 86400000).toISOString();
   for (const st of onlyStore ? [onlyStore] : STORES) {
     const r: Record<string, unknown> = {};
     // 1. Listers for new listings.
-    const freshRaw = await rows(`ebay_catalog?store_code=eq.${st}&product_created_at=gte.${since}&select=product_id,sku,title,price,product_created_at&limit=1000`);
-    // One row per PRODUCT: a product with two variants has two catalog rows (MPL,
-    // 2026-11-18), and an upsert carrying both is refused outright.
-    const fresh = [...new Map(freshRaw.map((f: any) => [f.product_id, f])).values()];
-    const m = await minis(st, fresh.map((f: any) => f.product_id), false);
-    const up = fresh.map((f: any) => {
-      const p = m.get(f.product_id), hit = p ? listerFrom(p.tags, ix, st) : null;
-      return { store_code: st, product_id: f.product_id, sku: f.sku, title: f.title, price: f.price,
-               lister_tag: hit?.tag || (p ? rawListerTag(p.tags) : null), lister_name: hit?.name || null,
-               created_at: f.product_created_at, seen_at: new Date().toISOString() };
-    });
-    if (up.length) await sb("listing_listers?on_conflict=store_code,product_id", {
-      method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(up) });
-    r.listers = up.length;
+    r.listers = await syncListers(st, ix, opt.days || LISTER_DAYS);
 
     // 2. The flag ledger, for listings listed in the last three weeks. A source
     // is a flag once anything from it was raised; `dismissed` follows the store's
@@ -1770,6 +1826,7 @@ async function daily(onlyStore?: string) {
       method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify([...best.values()]) });
     r.flags = best.size;
+    if (opt.listersOnly) { report[st] = r; continue; }
 
     // 3. (The Spot Check's ten — RETIRED 2026-11-30. The Full Listing Review's
     // daily ten below covers the same high-priced listings, and its verdict on a
@@ -1778,6 +1835,7 @@ async function daily(onlyStore?: string) {
     r.fullPicks = FULL_PAUSED() ? "paused" : await pickFull(st, ctDay(new Date(Date.now() - 86400000)));
     report[st] = r;
   }
+  if (opt.listersOnly) return report;
   // The mixed Spot Check's ten (0221) — once, across every store.
   try { report.spot = await pickSpotMixed(ctDay()); } catch (e) { report.spot = { error: String((e as Error).message || e) }; }
   return report;
@@ -1964,6 +2022,11 @@ Deno.serve(async (req: Request) => {
     const st = (url.searchParams.get("store") || "").toUpperCase();
     if (url.searchParams.get("daily") === "1") {
       return json(await daily(STORES.includes(st) ? st : undefined));
+    }
+    // ?listers=1&days=N[&store=] — re-read who listed what from Shopify, back N days (max 21: the ledger's window).
+    if (url.searchParams.get("listers") === "1") {
+      const days = Math.min(Math.max(Number(url.searchParams.get("days") || LISTER_DAYS), 1), 21);
+      return json(await daily(STORES.includes(st) ? st : undefined, { listersOnly: true, days }));
     }
     if (url.searchParams.get("regrade") === "1") return json(await regrade());
     // ?fullpick=1&day=YYYY-MM-DD[&store=] — the daily ten for one day, by hand (a preview).

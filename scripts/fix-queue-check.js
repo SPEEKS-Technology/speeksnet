@@ -286,6 +286,27 @@ t('All Listers opens on this week through yesterday, one card per store', functi
     return (h.match(/class="fl-card"/g) || []).length === 1 || 'not one card per store';
 });
 
+t('All Listers splits the flag rate by tool, and an old payload still renders', function () {
+    fqAs('District Manager');
+    var keep = _flData;
+    _flData = { through: '2026-11-17', rows: [
+        { week: '2026-11-16', store: 'OVL', lister: 'Rorie Moore', listed: 10, flagged: 4, checkerFlags: 4, ethanSendBacks: 0, dismissed: 0, rate: 40,
+          tools: { photos: 3, title: 2, details: 0, ethan: 0 } }] };
+    _flWeek = null;
+    var h = _flHtml();
+    _flData = keep;
+    if (!/<th class="fl-th-tool">Photos<\/th><th class="fl-th-tool">Title<\/th><th class="fl-th-tool">Details<\/th>/.test(h)) return 'no tool columns';
+    if (h.indexOf('30%</span><span class="fl-n">3</span>') < 0) return 'photos rate wrong';
+    if (h.indexOf('20%</span><span class="fl-n">2</span>') < 0) return 'title rate wrong';
+    if (h.indexOf('40%') < 0) return 'overall rate missing';
+    if (h.indexOf('fl-scroll') < 0) return 'table not in its own scroller';
+    // Before the function is redeployed, rows have no tools: a dash, not 0.
+    _flData = { through: '2026-11-17', rows: [{ week: '2026-11-16', store: 'OVL', lister: 'A', listed: 2, flagged: 1, checkerFlags: 1, ethanSendBacks: 0, dismissed: 0, rate: 50 }] };
+    var old = _flHtml();
+    _flData = keep;
+    return (old.match(/<td class="fl-dim">—<\/td>/g) || []).length === 3 || 'old rows should show dashes';
+});
+
 t('All Listers steps back through the last weeks and no further', function () {
     fqAs('District Manager');
     flSetWeek('2026-11-09');
