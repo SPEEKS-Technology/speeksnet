@@ -19,7 +19,8 @@
 //     a card with only that says I Fixed It — Recheck It (0219)
 //   - a card being rechecked shows its status, not the editable box, and does
 //     not hold I Fixed It back
-//   - Today's Full Listing Review is paused: no Start button
+//   - Today's Full Listing Review (daily ten paused) is the December backfill:
+//     per-store old-listing counts that open the store's list, no Start button
 
 // Stub the network ONCE (see CLAUDE.md: a per-test stub is gone before the send).
 var LD_SENT = [];
@@ -171,10 +172,14 @@ t('a card sent back by the recheck says what is still missing', function () {
     setup([card(6, [BK])]);
     return _fqDtHtml(_fqData.open[0], BK, 'LEE', false).indexOf('still missing on the listing') >= 0 || 'no returned note';
 });
-t('Today: Full Listing Review is paused, no Start', function () {
-    var h = _tdFullJob({ fullLeft: 5, fullMissed: 2, stores: [{ store: 'LEE', fullLeft: 5 }] });
-    if (h.indexOf('Paused') < 0) return 'not paused';
-    return h.indexOf('frOpen(') < 0 || 'still offers Start';
+t('Today: Full Listing Review is the backfill, no Start', function () {
+    var h = _tdFullJob({ fullLeft: 5, fullMissed: 2, backfillLeft: 7, stores: [{ store: 'LEE', fullLeft: 5, backfillLeft: 7 }, { store: 'OVL', backfillLeft: 0 }] });
+    if (h.indexOf('frOpen(') >= 0) return 'still offers the daily-ten Start';
+    if (h.indexOf("lrOpenBackfill('LEE')") < 0) return 'LEE should open its backfill list';
+    if (h.indexOf('7 Old Listings To Fix') < 0) return 'should say how many old listings wait';
+    if (h.indexOf('lr-store-n lr-store-n-off" onclick="lrOpenBackfill(\'OVL\')') < 0) return 'a store with none should be greyed';
+    var none = _tdFullJob({ backfillLeft: 0, stores: [{ store: 'LEE', backfillLeft: 0 }] });
+    return none.indexOf('All Caught Up') >= 0 || 'nothing left should read All Caught Up';
 });
 
 t('a finished tab greys out and the list moves to the next one', function () {
@@ -214,4 +219,17 @@ t('Details notes carry a Send Back button', function () {
         rows: [{ key: 'WSP|gid://shopify/Product/1|w0', store: 'WSP', sku: 'X1', productId: 'gid://shopify/Product/1', note: 'the label says A6000 on it', said: ['Model'] }] }] };
     var h = _lhToolDtHtml(); _lhToolDt = keep;
     return h.indexOf('lhToolDtSendBack(this)') >= 0 || 'no Send Back on a Details note';
+});
+
+ta('the backfill list asks for backfill rows only; a store tile does not', async function () {
+    var asked = [], was = _lrFetch, wasLoad = window.ecLoad, wasVis = window._jumpFeatureVisible;
+    _lrFetch = function (q) { asked.push(q); return Promise.resolve({ open: [], waiting: [] }); };
+    window.ecLoad = undefined;
+    window._jumpFeatureVisible = function () { return true; };   // _fqLoad needs the Fix Queue key
+    try {
+        _fqBackfill = true; await _fqLoad();
+        if ((asked[0] || '').indexOf('&backfill=1') < 0) return 'backfill list did not ask for backfill=1: ' + asked[0];
+        _fqBackfill = false; await _fqLoad();
+        return (asked[1] || '').indexOf('backfill') < 0 || 'a store list asked for backfill rows: ' + asked[1];
+    } finally { _lrFetch = was; window.ecLoad = wasLoad; window._jumpFeatureVisible = wasVis; _fqBackfill = false; }
 });

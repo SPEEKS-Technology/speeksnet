@@ -845,7 +845,7 @@ async function titleTotals(stores: string[], severity: number | null): Promise<R
   const out: Record<string, number> = {};
   for (const s of stores) {
     const sev = severity == null ? "" : `&severity=eq.${severity}`;
-    const res = await sb(`listing_title_queue?store_code=eq.${s}${sev}&select=product_id`, {
+    const res = await sb(`listing_title_queue?store_code=eq.${s}${sev}&backfill=is.false&select=product_id`, {
       headers: { Prefer: "count=exact", Range: "0-0" },
     });
     out[s] = Number((res.headers.get("content-range") || "").split("/")[1] || 0) || 0;

@@ -46,7 +46,7 @@
 // 3.15.0 (2026-12-01): the Development suite (dev.html — the pipeline board,
 // Submit a Ticket intake, GitHub sync, the Claude connector). Public patch note
 // kept to one line (Nick: "nothing big needed to display for public").
-const APP_VERSION = '3.16.0';
+const APP_VERSION = '3.17.0';
 
 // Every .version-tag on the page, not the first: a page is free to grow a second
 // without needing to touch this, and one did — the shop-floor board had one in
@@ -46327,7 +46327,8 @@ const FEATURE_CATALOG = [
     { key: 'hb-ovl-passwords', label: 'Passwords', tab: 'hotbar', group: 'OVL Hotbar', def: 'all' },
     { key: 'hb-ovl-marketplace', label: 'Marketplace', tab: 'hotbar', group: 'OVL Hotbar', def: 'all' },
     { key: 'hb-ovl-employee-purchases', label: 'Employee Purchases', tab: 'hotbar', group: 'OVL Hotbar', def: 'all' },
-    { key: 'hb-ovl-pc-inventory', label: 'PC Inventory', tab: 'hotbar', group: 'OVL Hotbar', def: 'all' },
+    // Removed 2026-12-03 (Ethan): the OVL PC Inventory link is gone from the hotbar.
+    // { key: 'hb-ovl-pc-inventory', label: 'PC Inventory', tab: 'hotbar', group: 'OVL Hotbar', def: 'all' },
     { key: 'hb-wsp-passwords', label: 'Passwords', tab: 'hotbar', group: 'WSP Hotbar', def: 'all' },
     { key: 'hb-wsp-marketplace', label: 'Marketplace', tab: 'hotbar', group: 'WSP Hotbar', def: 'all' },
     { key: 'hb-wsp-employee-purchases', label: 'Employee Purchases', tab: 'hotbar', group: 'WSP Hotbar', def: 'all' },
@@ -68149,7 +68150,7 @@ function _ecSyncChrome() {
         if (total) bits.push(`${total} To Submit`);
         else if (toFile) bits.push(`${toFile} Item${toFile === 1 ? '' : 's'} To Submit`);
         sub.textContent = _lrDmPage() && _ecView === 'cats'
-            ? `Listing Review · ${_lrMode === 'store' ? (_ecStore || '') : 'District'}`
+            ? `${_lrMode === 'store' && _fqBackfill ? 'Full Listing Review' : 'Listing Review'} · ${_lrMode === 'store' ? (_ecStore || '') : 'District'}`
             : _ecView === 'cats'
             ? `${_ecStore || ''} · ${bits.length ? bits.join(' · ') : 'All Clear'}`
             : _ecView === 'health' ? 'Every store, at a glance'
@@ -70573,6 +70574,11 @@ window.pqRecheck = pqRecheck;
 const LR_URL = `${_BASE}/listing-review`;
 
 let _fqData = null;      // listing-review ?view=queue for _ecStore
+// THE BACKFILL (0226, Ethan 2026-12-02): the DM's Full Listing Review opens the
+// SAME store list, holding only the old listings' title and details findings
+// from his December backfill ("present these listings to me in the way that a
+// store would see it"). Those never reach the store's own list, never flag.
+let _fqBackfill = false;
 let _fqErr = null;
 const _fqBusy = new Set();
 let _fqSel = null;       // the listing open on the right
@@ -70611,7 +70617,7 @@ const _lrDmPage = () => _lrMayFix() && _lrMaySpot();
 
 async function _fqLoad() {
     if (!_lrMayFix()) { _fqData = null; _fqErr = null; return; }
-    try { _fqData = await _lrFetch(`?view=queue&store=${encodeURIComponent(_ecStore || '')}`); _fqErr = null; }
+    try { _fqData = await _lrFetch(`?view=queue&store=${encodeURIComponent(_ecStore || '')}${_fqBackfill ? '&backfill=1' : ''}`); _fqErr = null; }
     catch (e) { _fqData = null; _fqErr = e.message || String(e); }
 }
 async function _fqReload() { await _fqLoad(); _fqRender(); }
@@ -71730,8 +71736,19 @@ function _frReadyOf(st) { return (((_tdData && _tdData.stores) || []).find(x => 
 // card says so instead of offering Start. Set _FR_PAUSED false with it.
 let _FR_PAUSED = true;   // a let, so the checks can try it both ways
 function _tdFullJob(t) {
-    if (_FR_PAUSED) return `<div class="lr-job lr-job-off lr-job-paused"><div class="lr-job-t"><span class="lr-k">Full Listing Review</span>
-        <b>Paused</b><span>The Details Check and the picture check cover the daily reviews now. No new listings are picked.</span></div></div>`;
+    // While the daily ten stay paused, this card is the December BACKFILL: old
+    // listings the tools never graded, per store, opened as the store's list.
+    if (_FR_PAUSED) {
+        const left = t.backfillLeft || 0;
+        const per = _LR_STORES.filter(s => t.stores.some(x => x.store === s)).map(s => {
+            const n = (t.stores.find(x => x.store === s) || {}).backfillLeft || 0;
+            return `<button type="button" class="lr-store-n${n ? '' : ' lr-store-n-off'}" onclick="lrOpenBackfill('${s}')">${s} <b>${n}</b></button>`;
+        }).join('');
+        return `<div class="lr-job ${left ? 'lr-job-go' : 'lr-job-off'}"><div class="lr-job-t"><span class="lr-k${left ? ' lr-k-go' : ''}">Full Listing Review</span>
+            <b>${left ? `${left} Old Listing${left === 1 ? '' : 's'} To Fix` : 'All Caught Up'}</b>
+            <div class="lr-store-ns">${per}</div>
+            <span>Old Listings The Checks Never Graded. Only You See These, And They Never Count As A Flag.</span></div></div>`;
+    }
     const ready = t.fullLeft || 0, missed = t.fullMissed || 0;
     const per = _LR_STORES.filter(s => t.stores.some(x => x.store === s)).map(s => {
         const n = _frReadyOf(s);
@@ -71765,7 +71782,7 @@ function _tdHtml() {
     // Name, store, flagged/listed, bar, rate — each its own column so the stores
     // and the numbers line up down the list (Ethan, 2026-11-24).
     const listers = (t.listers || []).map(r => `<div class="lr-lr"><b class="lr-lr-name">${_ecEsc(r.lister)}</b><span class="lr-lr-st">${_ecEsc(r.store)}</span>
-        <span class="lr-dim lr-lr-n">${r.checkerFlags + r.ethanSendBacks}/${r.listed}</span>
+        <span class="lr-dim lr-lr-n">${r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks}/${r.listed}</span>
         <span class="lr-bar"><span class="${bar(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span><b>${r.rate}%</b></div>`).join('');
     const ck = t.checkers || {};
     // One grid: the check on the left, its number right-aligned under one
@@ -71951,6 +71968,35 @@ function _flMonday(day) {
 function _flAddDays(day, n) { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 const _flFmt = day => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
+// NO FLAGGED / DISMISSED COLUMNS (Ethan, 2026-12-02: "get rid of the dismissed
+// column and flagged column and just extend the flag rate with the total flag
+// rate"). The total's count sits inside the Flag Rate cell; the store's Flagged
+// tag in the card header stays.
+// PER TOOL (Ethan, 2026-12-02: "show flag rate per lister per tool"). Each
+// tool's share of the lister's listings it flagged; Flagged and Flag Rate stay
+// the listings ANY tool flagged, so a listing two tools flagged counts once
+// there (the tool columns can add up past Flagged — that is the overlap). The
+// label check sits under Title, Relist under Details (listing-review TOOL_OF).
+// The rate is only ever over listings in Checked: a flag on a listing listed
+// today, or one the morning list missed, waits (that was the 333%). Checked
+// (was Listed) is new listings a check looked at — never POS checkout items.
+const FL_TOOLS = [['photos', 'Photos'], ['title', 'Title'], ['details', 'Details']];
+// ⚠️ ONE NUMBER UNDER EVERY COLUMN (Ethan, 2026-12-02: "these numbers will
+// confuse people if they see 6/10, 2/9 and a total of 7/10"). Each tool's rate
+// is over the row's Checked count, the same as the total, and the tool cells
+// show only the percent: a manager reads "60% of my listings had a photo
+// problem" without doing sums. The checks look at the same listings; the title
+// check just runs less often, so a fast seller can miss it and Title reads a
+// point or two low. The overlap (a listing two tools flagged counts once in the
+// total) is in the Flag Rate header's tooltip.
+// A tool that checked NONE of the row's listings shows a dash, never 0% —
+// Details went live 12-02 and would otherwise read as a perfect score.
+function _flToolCell(n, listed, checkedByTool, tone) {
+    if (n == null) return '<td class="fl-dim">—</td>';
+    if (!checkedByTool || !listed) return '<td class="fl-dim" title="This check has not looked at any of these listings yet">—</td>';
+    const r = Math.round(n / listed * 100);
+    return `<td><span class="fl-rate ${n ? tone(r) : 'fl-dim'}">${r}%</span></td>`;
+}
 function _flHtml(o = {}) {
     if (o.embedded && _flOwnErr && !_flData) return `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load Flag Rates</span><span class="lh-why">${_ecEsc(_flOwnErr)}</span></div>`;
     if (!_flData) { if (o.embedded) _flOwnLoad(); else _spEnsure(); return '<div class="status-message">Loading…</div>'; }
@@ -71984,17 +72030,19 @@ function _flHtml(o = {}) {
         const rate = listed ? Math.round(flagged / listed * 100) : null;
         return `<section class="fl-card">
           <div class="fl-card-h"><b>${st}</b>
-            <span class="fl-tag">${listed} Listed</span><span class="fl-tag fl-tag-bad">${flagged} Flagged</span>
+            <span class="fl-tag">${listed} Checked</span><span class="fl-tag fl-tag-bad">${flagged} Flagged</span>
             <span class="fl-pill ${tone(rate)}">${rate == null ? '—' : rate + '%'}</span></div>
-          <table class="fl-table"><colgroup><col class="fl-c-name"><col><col><col><col></colgroup>
-            <thead><tr><th>Lister</th><th>Listed</th><th>Flagged</th><th>Dismissed</th><th>Flag Rate</th></tr></thead>
+          <div class="fl-scroll"><table class="fl-table"><colgroup><col class="fl-c-name"><col><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-rate"></colgroup>
+            <thead><tr><th>Lister</th><th title="New listings at least one check looked at — POS checkout items and listings that sold before a check are left out">Checked</th>${FL_TOOLS.map(([, lab]) => `<th class="fl-th-tool">${lab}</th>`).join('')}<th title="Listings with any problem, out of everything checked. A listing with a photo AND a title problem counts once, so the tools can add up to more than this.">Flag Rate</th></tr></thead>
             <tbody>${mine.map(r => {
                 const f = r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks;
                 return `<tr${r.lister === 'Unknown' ? ' class="fl-unknown"' : ''}>
-                  <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td><td>${f}</td><td class="fl-dim">${r.dismissed}</td>
-                  <td><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
-                    <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span></td></tr>`;
-            }).join('')}</tbody></table>
+                  <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td>
+                  ${FL_TOOLS.map(([k]) => _flToolCell(r.tools ? r.tools[k] || 0 : null, r.listed, r.checked ? r.checked[k] || 0 : r.listed, tone)).join('')}
+                  <td class="fl-total"><span class="fl-tot"><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
+                    <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span>
+                    <span class="fl-n fl-n-in"><span class="fl-k">${f}</span> of <span class="fl-k fl-k-of">${r.listed}</span> flagged</span></span></td></tr>`;
+            }).join('')}</tbody></table></div>
         </section>`;
     }).join('');
     return `<div class="lr-screen-h">${o.embedded ? '' : _LR_BACK}<h2>${o.embedded ? 'Flag Rates' : 'All Listers'}</h2>${stepper}</div>`
@@ -72055,26 +72103,40 @@ function _spScreenHtml() {
     const head = `<div class="lr-screen-h">${_LR_BACK}<h2>Spot Check</h2></div>`;
     if (_spListErr) return head + `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load The Spot Check</span><span class="lh-why">${_ecEsc(_spListErr)}</span></div>`;
     if (!_spData) { _spListLoad(); return head + '<div class="status-message">Loading…</div>'; }
-    const items = (_spData.items || []).slice().sort((a, b) => (a.result === 'pending' ? 0 : 1) - (b.result === 'pending' ? 0 : 1) || a.rank - b.rank);
+    const items = (_spData.items || []).slice().sort((a, b) => a.rank - b.rank);
     if (!items.length) return head + '<div class="lh-clear">Nothing picked yet — ten passes, mixed across the checks and the stores, arrive at 6am.</div>';
-    const left = items.filter(i => i.result === 'pending').length;
+    // ⚠️ ANSWERED LISTINGS LEAVE THE SCREEN, AND THE LAST ONE TAKES YOU HOME
+    // (Ethan, 2026-12-02: "Spot check doesn't need to keep all the passed ones and
+    // then once I finish it should clear and kick me back to the main page with
+    // spot check grayed out"). Only what is still to answer is drawn; when none
+    // is left — and every answer has SAVED, so Today's count reads 0 and the card
+    // greys out — it goes back to Today. A failed save puts its listing back.
+    const pending = items.filter(i => i.result === 'pending');
+    if (!pending.length) {
+        if (!_spSaving) setTimeout(() => { if (_lrMode === 'spot') { _tdData = null; lrSetMode('today'); } }, 0);
+        return head + '<div class="status-message">All Done — Back To Today…</div>';
+    }
     const day = _spData.day ? new Date(_spData.day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
-    return head + `<p class="lr-sp-intro">${_ecEsc(day)} · ${left ? `${left} of ${items.length} left` : `All ${items.length} done`}. Each listing here PASSED one check. Agree, or say what it missed — that goes back to the store and to Claude.</p>
-      <div class="lr-sp-list">${items.map(_spCardHtml).join('')}</div>`;
+    return head + `<p class="lr-sp-intro">${_ecEsc(day)} · ${pending.length} of ${items.length} left. Each listing here PASSED one check. Agree, or say what it missed — that goes back to the store and to Claude.</p>
+      <div class="lr-sp-list">${pending.map(_spCardHtml).join('')}</div>`;
 }
 // Both answers land on screen at once and save behind it; a failure says so
 // and puts the row back.
+let _spSaving = 0;   // answers still saving — the screen waits for them before going home
 async function _spAnswer(id, payload, local) {
     const it = (_spData?.items || []).find(i => Number(i.id) === Number(id));
     if (!it) return;
     const was = { result: it.result, note: it.note };
+    _spSaving++;
     Object.assign(it, local); ecRender();
-    const res = await _lrPost(payload);
+    let res;
+    try { res = await _lrPost(payload); } finally { _spSaving--; }
     if (!res.ok) {
         Object.assign(it, was); ecRender();
         await _ltTell('Not Saved', `${it.title || 'This listing'}: ${(res.body && (res.body.detail || res.body.error)) || 'The request failed.'}`, null, 'Spot Check');
     }
     _tdData = null;   // Today's counts redraw from the server next time
+    if (_lrMode === 'spot') ecRender();   // the last save done: the screen can go home now
 }
 async function spAgree(id) { await _spAnswer(id, { action: 'spot-agree', id }, { result: 'agree', note: null }); }
 async function spMiss(id) {
@@ -72104,7 +72166,9 @@ function _dmHtml() {
 }
 
 function lrSetMode(m) { _lrMode = m; if (m === 'today') _spLoad().then(ecRender); if (m === 'spot') { _spData = null; _spListErr = null; } ecRender(); _ecSyncChrome(); window.scrollTo({ top: 0 }); }
-async function lrOpenStore(st) {
+function lrOpenBackfill(st) { return lrOpenStore(st, true); }
+async function lrOpenStore(st, backfill) {
+    _fqBackfill = !!backfill;
     _ecStore = st; _fqSel = null; _fqFilter = 'all'; _fqWaitView = false; _lrMode = 'store';
     _fqData = null; ecRender();
     // The whole page reloads for the new store, so the Tool Views and the
@@ -73098,7 +73162,7 @@ function _frHtml() {
     return head + `<div class="lr-split lr-fr">${list}<section class="lr-detail">${mid}</section>${side}</div>`;
 }
 
-Object.assign(window, { lrSetMode, lrOpenStore, cfSkip,
+Object.assign(window, { lrSetMode, lrOpenStore, lrOpenBackfill, cfSkip,
     cfConfirm, cfSendBack, flSetWeek });
 
 
