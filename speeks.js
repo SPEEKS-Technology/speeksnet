@@ -41290,9 +41290,19 @@ function _claimsDueScope() {
     if (!_jumpFeatureVisible('tool-claims-store')) return [];
     return _claimStores();
 }
+// RETIRED 2026-12-02 (Ethan: "Get rid of the claims and disputes overdue feed
+// card. I will be reaching out when something is overdue and the email does a
+// good job of alerting me on that"). The card stuck on a manager's feed for
+// days. The 4pm / overdue mails are untouched — only the on-screen card goes.
+// Its entry in _samReminderCfg is gone too, so nothing can surface it; the
+// function stays as a no-op because the claims reload list and an init path
+// still call it. To bring it back, delete the RETIRED return below and restore
+// the 'claimsDue' cfg entry (git history, 9b7cf45).
+const _CLAIMS_DUE_CARD_RETIRED = true;
 async function checkClaimsDueAlerts() {
     const stores = _claimsDueScope();
     const hide = () => { const b = document.getElementById('claimsDueAlertBubble'); if (b) b.style.display = 'none'; };
+    if (_CLAIMS_DUE_CARD_RETIRED) { hide(); return; }
     if (!stores.length) { hide(); return; }
     if (!_claimsDuePollStarted) { _claimsDuePollStarted = true; setInterval(checkClaimsDueAlerts, 30 * 60 * 1000); }
     try {
@@ -61230,17 +61240,6 @@ function _samReminderCfg() {
     // (2026-11-13). Stamped by checkAgingClaimsDM, so never set for a manager.
     const _clT = document.getElementById('claimAlertBubbleText');
     const _clDel = (_clT && _clT.dataset && _clT.dataset.del) || '';
-    // The 4pm due-today card: stamped by checkClaimsDueAlerts off the same items
-    // as its summary. The tab is one of a fixed four, never free text.
-    const _cdT = document.getElementById('claimsDueAlertBubbleText');
-    const _cdOver = !!(_cdT && _cdT.dataset && _cdT.dataset.overdue);
-    // "Due Today" only when the earliest item really is due today (or has no
-    // date); a card whose soonest deadline is Dec 3 is just "Due" — the badge
-    // beside it carries the date (2026-11-06).
-    const _cdDueOn = (_cdT && _cdT.dataset && _cdT.dataset.dueOn) || '';
-    const _cdIsToday = !_cdDueOn || _b2bDayDiff(_kpiCentralToday(), _cdDueOn) <= 0;
-    const _cdTab = ['cases', 'payments', 'mismatch'].includes(_cdT && _cdT.dataset && _cdT.dataset.tab)
-        ? _cdT.dataset.tab : 'cases';
     // kind: 'due' marks a card that answers to a DEADLINE, which is what puts it
     // under Due on the QuickPortal feed tabs (_samFeedKind). Everything else with
     // a badge is To Do, and a noDue card is News. A card whose deadline comes and
@@ -61275,10 +61274,8 @@ function _samReminderCfg() {
         { key: 'claimsConfirm', id: 'claimsConfirmAlertBubble', text: 'claimsConfirmAlertBubbleText',
           title: 'Resolutions to Confirm', urgency: 2, due: 'Confirm', cls: 'sam-due-amber', noSnooze: true,
           action: "openClaimsTool('confirm')" },
-        { key: 'claimsDue', id: 'claimsDueAlertBubble', text: 'claimsDueAlertBubbleText',
-          title: _cdOver ? 'Claims & Disputes Overdue' : _cdIsToday ? 'Claims & Disputes Due Today' : 'Claims & Disputes Due',
-          urgency: 3, due: _cdOver ? 'Overdue' : 'Due Today', cls: 'sam-due-red', noSnooze: true, kind: 'due',
-          action: `openClaimsTool('${_cdTab}')` },
+        // 'claimsDue' (the 4pm due / overdue card) RETIRED 2026-12-02 — see
+        // checkClaimsDueAlerts. The mails carry it now.
         // openRecycleFocused, not the two calls inline: it also carries the alert's
         // month across, so a card about a July request doesn't open on August.
         // data-replyonly: no line is actually awaiting a verdict, a manager just
@@ -61608,7 +61605,6 @@ function _samSetDismissedRem(map) { try { localStorage.setItem(_samDismKey(), JS
 // A due card's fourth field is when it is due, in days from today ('mon' = the
 // coming Monday, null = no set date); a past one reads as overdue.
 const _SAM_TEST_REMS = [
-    ['claimsDue', 'm', 'A return was due by 4pm yesterday · an INR and an unpaid order are due today', -1],
     ['kpiWeekly', 'm', 'This week’s KPIs — enter them by 8:30am on Monday', 'mon'],
     ['b2bPricing', 'mde', 'ACME-003 · Acme Corp — 22 units, 2 days left to price', 2],
     ['listingGoalsDaily', 'm', 'Today’s roles and goals aren’t set yet for 4 people', 0],
@@ -61666,6 +61662,7 @@ function _samGatherReminders() {
     // Sharing one base makes urgency the only thing that separates them, and
     // equal-urgency cards tie -- Array.sort is stable, so they keep config order.
     const nowBase = Date.now();
+    const scParts = [];
     _samReminderCfg().forEach(c => {
         if (testing && !_SAM_TEST_REAL.includes(c.key)) return;
         const el = document.getElementById(c.id);
@@ -61719,6 +61716,13 @@ function _samGatherReminders() {
         // a new sender — counts as new information and breaks through the snooze
         // rather than staying buried until tomorrow.
         const sig = (t && t.dataset && t.dataset.sig) ? t.dataset.sig : sub;
+        // SPEEKS Connect cards are held back here and folded into one card
+        // below (_samSpeeksConnectCard) — snoozed as that one card, not five.
+        if (_SAM_SC_KEYS.includes(c.key)) {
+            scParts.push({ key: c.key, sig, sub, count: Number(t && t.dataset && t.dataset.count) || 0,
+                           urgency: c.urgency, cls: c.cls, action: _samDestDead(c.action) ? '' : (c.action || '') });
+            return;
+        }
         // A noSnooze card has no Snooze button, but Mark-all-read used to snooze
         // it anyway (it writes every card on screen into the same map), which
         // hid the KPI and Listing Goals deadlines for 20 hours with one click.
@@ -61747,7 +61751,50 @@ function _samGatherReminders() {
             ..._samDueFields(c, (t && t.dataset && t.dataset.dueOn) || '')
         });
     });
-    return testing ? _samTestReminders().concat(out) : out;
+    const all = testing ? _samTestReminders().concat(out) : out;
+    // A test session's sample cards for these keys fold in the same way.
+    const kept = all.filter(r => {
+        if (!_SAM_SC_KEYS.includes(r.key)) return true;
+        scParts.push({ key: r.key, sig: r.sig, sub: r.snippet, count: 0, urgency: r.urgency, cls: r.dueCls, action: r.action });
+        return false;
+    });
+    const sc = _samSpeeksConnectCard(scParts, nowBase);
+    if (sc && !_samIsHidden(sc.key, sc.sig)) kept.push(sc);
+    return kept;
+}
+
+// ONE SPEEKS CONNECT CARD (Ethan, 2026-12-02: "combine all of the SPEEKS Connect
+// feed notifications into 1 combined one just saying something like SPEEKS
+// Connect has # of listings to be corrected"). Categories, no pictures and My
+// Listing Corrections are listings to fix; the two notes cards (Listing Health,
+// Spot Check — the DM's) are notes to read, so they are counted apart rather
+// than passed off as listings. Each check still runs and stamps data-count on
+// its own bubble; only the feed merges them. Red if any part is red. One part
+// alone keeps that part's click (the notes cards open their popup); more than
+// one opens SPEEKS Connect. The sig is every part's sig, so a moved count on
+// any of them breaks a snooze, as each card's did on its own.
+const _SAM_SC_KEYS = ['recatQueue', 'photoAlert', 'myFixAlert', 'titleNoteAlert', 'spotNoteAlert'];
+const _SAM_SC_NOTE_KEYS = ['titleNoteAlert', 'spotNoteAlert'];
+function _samSpeeksConnectCard(parts, nowBase) {
+    if (!parts.length) return null;
+    // A sample card has no data-count; its line opens with the number.
+    const cnt = p => p.count || Number((String(p.sub || '').match(/\d+/) || [])[0]) || 0;
+    let listings = 0, notes = 0;
+    parts.forEach(p => { if (_SAM_SC_NOTE_KEYS.includes(p.key)) notes += cnt(p); else listings += cnt(p); });
+    const bits = [];
+    if (listings) bits.push(listings + ' listing' + (listings === 1 ? '' : 's') + ' to be corrected');
+    if (notes) bits.push(notes + ' note' + (notes === 1 ? '' : 's') + ' to read');
+    const urgency = Math.max(...parts.map(p => p.urgency || 0));
+    return {
+        type: 'rem', key: 'speeksConnect', sig: 'sc|' + parts.map(p => p.sig).sort().join('|'),
+        title: 'SPEEKS Connect',
+        snippet: 'SPEEKS Connect has ' + (bits.length ? bits.join(' and ') : 'listings to be corrected') + '.',
+        due: 'Action', dueCls: parts.some(p => p.cls === 'sam-due-red') ? 'sam-due-red' : 'sam-due-amber',
+        urgency, read: false, dateMs: nowBase + urgency,
+        action: parts.length === 1 ? parts[0].action
+            : (_samDestDead("window.location.href='operations.html#ebay'") ? '' : "window.location.href='operations.html#ebay'"),
+        noSnooze: false, noDue: false, kind: '', readAction: '', doneAction: '', doneLabel: ''
+    };
 }
 
 // --- INIT ---
@@ -75165,6 +75212,7 @@ async function checkTitleNoteReminders() {
         // The count IS the identity, same as the Categories and photo nags:
         // answer two of three and the third is new information worth surfacing.
         t.dataset.sig = 'titlenotes:' + n;
+        t.dataset.count = String(n);   // the combined SPEEKS Connect card adds these up
         t.textContent = t.dataset.summary;
     }
     b.style.display = 'flex';
@@ -75215,6 +75263,7 @@ async function checkSpotNoteReminders() {
         t.dataset.summary = n + ' pass' + (n === 1 ? '' : 'es') + ' you sent back from the spot check'
             + (n === 1 ? ' is' : ' are') + ' waiting. Open it to read them and copy the ask for Claude.';
         t.dataset.sig = 'spotnotes:' + n;
+        t.dataset.count = String(n);
         t.textContent = t.dataset.summary;
     }
     b.style.display = 'flex';
@@ -75263,6 +75312,7 @@ async function checkMyFixReminders() {
     if (t) {
         t.dataset.summary = 'You have ' + n + ' listing' + (n === 1 ? '' : 's') + ' to correct. Open it to see what to change.';
         t.dataset.sig = 'myfixes:' + n;
+        t.dataset.count = String(n);
         t.textContent = t.dataset.summary;
     }
     b.style.display = 'flex';
@@ -75361,6 +75411,7 @@ function _lhUpdateNag(d, stores) {
         // of three and the remaining two are new information worth surfacing
         // again; photograph them all and the card leaves on its own.
         t.dataset.sig = 'photos:' + n;
+        t.dataset.count = String(n);
         t.dataset.stores = stores.join(',');
         t.textContent = t.dataset.summary;
     }
@@ -75436,6 +75487,7 @@ async function checkCategoryQueueReminders() {
         // The counts ARE the identity. File some and the rest is new information
         // worth surfacing again; file them all and the card leaves on its own.
         t.dataset.sig = 'recat:' + other + ':' + mis + ':' + unm;
+        t.dataset.count = String(other + mis + unm);
         t.dataset.stores = stores.join(',');
         t.textContent = t.dataset.summary;
     }
