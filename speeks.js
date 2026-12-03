@@ -7929,6 +7929,8 @@ function switchOperationsTab(name) {
         pgLoad();
     } else if (name === 'ebay') {
         ecLoad();
+    } else if (name === 'schedule') {
+        schLoad();
     }
 }
 
@@ -10729,7 +10731,7 @@ function initOperations() {
         _lhTab = hash === 'photos' ? 'photos' : hash === 'titles' ? 'titles' : 'cats';
     }
     let initial = (hash === 'categories' || hash === 'photos' || hash === 'titles') ? 'ebay'
-        : ['marginguide', 'pictureguide', 'callbacks', 'ebay'].includes(hash) ? hash : 'ebay';
+        : ['marginguide', 'pictureguide', 'callbacks', 'ebay', 'schedule'].includes(hash) ? hash : 'ebay';
     // COMPUTED display, not the inline one. The fallback below was written for
     // Feature Access, which writes `display: none !important` onto the element —
     // but the mobile curation cuts a plain [data-feature] tab from a STYLESHEET
@@ -34028,7 +34030,7 @@ function initDashboardData() {
         // a DM/CEO-pushed reminder wins (it's personal + already states the aging
         // count); the generic aging alert only fires if no reminder claimed the
         // bubble. Awaiting avoids the login flicker of one overwriting the other.
-        setTimeout(async () => { await checkClaimReminders(); checkAgingClaims(); checkAgingClaimsDM(); checkClaimsDueAlerts(); checkClaimsConfirmAlerts(); checkVarianceReminders(); checkVarianceDmReminders(); checkRecycleReminders(); checkAgingInvReminders(); checkAgingInvDmReminders(); checkKpiDueReminders(); checkPreferredReminders(); checkB2BReminders(); checkCallbackMatchReminders(); checkListingGoalsDailyReminder(); checkExpenseFileReminder(); startGpGoalReminder(); startDailyBriefReminder(); checkCategoryQueueReminders(); checkTitleNoteReminders(); checkSpotNoteReminders(); checkMyFixReminders(); checkPqPopAsk(); }, 1600);
+        setTimeout(async () => { await checkClaimReminders(); checkAgingClaims(); checkAgingClaimsDM(); checkClaimsDueAlerts(); checkClaimsConfirmAlerts(); checkVarianceReminders(); checkVarianceDmReminders(); checkRecycleReminders(); checkAgingInvReminders(); checkAgingInvDmReminders(); checkKpiDueReminders(); checkPreferredReminders(); checkB2BReminders(); checkCallbackMatchReminders(); checkListingGoalsDailyReminder(); checkExpenseFileReminder(); startGpGoalReminder(); startDailyBriefReminder(); checkCategoryQueueReminders(); checkTitleNoteReminders(); checkSpotNoteReminders(); checkMyFixReminders(); checkPqPopAsk(); checkSchedulePosted(); }, 1600);
 
 
         // Pre-load checklist in background so chip + glow appear without opening the panel
@@ -46207,6 +46209,13 @@ const FEATURE_CATALOG = [
     // away -- granting it to anyone else draws nothing.
     { key: 'tool-picture-manage',      label: 'Picture Guide — Edit (DM/CEO only)',          tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo'] },
     { key: 'widget-ops-callbacks',     label: 'Customer Call Backs (Tab)',     tab: 'widgets', group: 'Operations', def: 'all' },
+    // ---- Staff Schedule (Operations tab, 2026-11-30, 0217) ----
+    // The schedule edge fn reads the SAME keys with the SAME defaults (DEFAULTS
+    // there) — change a def here, change it there. Everyone reads their store's
+    // posted week; store managers and the DM build and publish (Ethan: 'manager
+    // builds and publishes'). 'store' is the shop-floor login, for the counter.
+    { key: 'nav-schedule',             label: 'Schedule — See the Posted Week', tab: 'widgets', group: 'Operations', def: ['district-manager', 'manager', 'owner-manager', 'assistant-manager', 'employee', 'store'] },
+    { key: 'schedule-edit',            label: 'Schedule — Build and Publish',  tab: 'widgets', group: 'Operations', def: ['district-manager', 'manager', 'owner-manager'] },
     { key: 'widget-ops-b2b',           label: 'B2B Deals (Tab)',               tab: 'widgets', group: 'Operations', def: ['district-manager', 'ceo', 'mocd', 'manager', 'owner-manager', 'assistant-manager', 'employee'] },
     // ---- Projects (the Workspace tab, 2026-11) ----
     // Three switches, and the projects edge fn reads the SAME keys with the SAME
@@ -46513,7 +46522,7 @@ const _SECTION_TABS = {
     // all — none of the other tabs is theirs.
     'workspace.html': ['widget-ws-monthly-breakdown', 'widget-ws-weekly-kpis', 'widget-variance-replies', 'widget-aging-inventory', 'tool-claims-store', 'tool-claims-oversight', 'nav-projects'],
     'operations.html': ['widget-ops-marginguide', 'tool-margin-manage', 'widget-ops-pictureguide',
-                        'tool-picture-manage', 'widget-ops-callbacks',
+                        'tool-picture-manage', 'widget-ops-callbacks', 'nav-schedule', 'schedule-edit',
                         'ec-upload', 'ec-view-categories', 'ec-view-photos',
                         'ec-view-titles', 'ec-view-picture-quality', 'ec-view-fix-queue', 'ec-view-spot-check', 'ec-view-full-review', 'ec-view-my-fixes'],
     // B2B left Operations for its own page and nav tab (2026-10). Same feature
@@ -47314,6 +47323,8 @@ async function faClearUser() {
 const JUMP_KEYWORDS = {
     'widget-ops-marginguide':    'margin guide buy ladder buying percentages offer ceiling rebuttals condition testing tips projection what should i offer',
     'widget-ops-pictureguide':   'picture guide photo guide pictures photos what pictures to take shot list binder printout listing photos camera order of pictures lcd flaws cosmetic flaws',
+    'nav-schedule':              'schedule shifts week roster who is working hours gusto time off pto',
+    'schedule-edit':             'schedule build publish shifts template copy last week gusto',
     'widget-ops-callbacks':      'callback sheet call back call backs customer calls waiting hold looking for item phone',
     'widget-ops-b2b':            'business to business wholesale bulk corporate deals scan',
     'nav-projects':              'projects approval request pitch claude tool extension',
@@ -47386,6 +47397,7 @@ const JUMP_PLACES = [
     { id: 'ops-mg',      label: 'Margin Guide',       sub: 'Operations', kind: 'tab', feature: 'widget-ops-marginguide',    page: 'operations.html', hash: 'marginguide', fn: 'switchOperationsTab' },
     { id: 'ops-pg',      label: 'Picture Guide',      sub: 'Operations', kind: 'tab', feature: 'widget-ops-pictureguide',   page: 'operations.html', hash: 'pictureguide', fn: 'switchOperationsTab' },
     { id: 'ops-cb',      label: 'Customer Call Backs', sub: 'Operations', kind: 'tab', feature: 'widget-ops-callbacks',       page: 'operations.html', hash: 'callbacks', fn: 'switchOperationsTab' },
+    { id: 'ops-sch',     label: 'Schedule',            sub: 'Operations', kind: 'tab', feature: 'nav-schedule',               page: 'operations.html', hash: 'schedule',  fn: 'switchOperationsTab', keys: 'schedule shifts week roster hours working gusto' },
     { id: 'page-b2b',    label: 'B2B Deals',             sub: 'Main navigation', kind: 'page', page: 'b2b.html',        keys: 'b2b business deals pickup quote listing wholesale bulk corporate' },
     { id: 'ws-projects', label: 'Projects',           sub: 'Workspace',  kind: 'tab', feature: 'nav-projects',            page: 'workspace.html',  hash: 'projects',  fn: 'switchWorkspaceTab', keys: 'projects project approval approve request pitch claude tool extension side idea build' },
     { id: 'ops-ebay',    label: 'SPEEKS Connect',     sub: 'Operations', kind: 'tab', feature: ['ec-upload', 'ec-view-categories', 'ec-view-photos', 'ec-view-titles', 'ec-view-picture-quality', 'ec-view-fix-queue', 'ec-view-spot-check', 'ec-view-full-review', 'ec-view-my-fixes'], page: 'operations.html', hash: 'ebay',      fn: 'switchOperationsTab' },
@@ -56912,6 +56924,15 @@ const QP_MINIS = {
     // ONE ROW (Ethan, 2026-11-09): the NEXT event big — its day, then what it
     // is — and how many more follow in the next 30 days. Was two rows listing
     // three; the calendar itself is a click away.
+    // MY SHIFTS (Ethan, 2026-12-03): the manager's, ASM's and team member's own
+    // week, from the posted schedule. A tap opens a popup of just their shifts.
+    // Gated by the Schedule's own Feature Access key (nav-schedule): whoever can
+    // see the Schedule tab gets the mini, on a store login; the DM and the shop
+    // floor's 'store' login have no shifts of their own to show.
+    mshifts: { label: 'My Shifts', sub: 'Your shifts for the week, from the posted schedule', icon: QP_WIDGETS.calendar.icon, tone: 'g', src: 'sched',
+        avail: () => typeof openMyShifts === 'function' && _qpStoreSide() && (_qpIsMgr() || _qpIsAsm() || _qpIsEmp())
+            && typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('nav-schedule'),
+        draw: d => _schMineMini(d) },
     mcal: { label: 'Coming Up', sub: 'The next event on the Store Calendar', icon: _qpMI.cal, tone: 'b', src: 'cal', avail: () => typeof toggleCalendar === 'function' && (!!_qpMyStore() || _qpIsDist()),
         draw: () => {
             const today = _scalTodayISO(), store = _qpIsDist() ? 'ALL' : _qpMyStore();
@@ -57263,7 +57284,7 @@ function _qpMiniOk(id) { const m = QP_MINIS[_qpTokId(id)]; try { return !!m && !
 function _qpMiniIco(icon, tone) { return '<span class="sam-mico qp-cw-ico ' + tone + '" aria-hidden="true">' + icon + '</span>'; }
 
 // The data a mini draws from, loading it once if it is missing or stale.
-const _qpMiniSrcState = { cal: { at: 0, busy: false }, recycle: { at: 0, busy: false, data: null }, wkpi: { at: 0, busy: false, data: null } };
+const _qpMiniSrcState = { cal: { at: 0, busy: false }, recycle: { at: 0, busy: false, data: null }, wkpi: { at: 0, busy: false, data: null }, sched: { at: 0, busy: false, data: null } };
 // 'wkpi' (2026-11-10): the store's Weekly KPIs, a row a person for the last
 // week entered — what Stats & Awards ranks its Lister and Buyer boards from.
 // Top Lister and an employee's own Buying read it. { end, emps } or null.
@@ -57314,6 +57335,19 @@ function _qpMiniData(src) {
         const id = String(src).slice(2);
         if (_QP_WSPEC[id]) _qpWLoad(id);
         return _qpWState(id).data;
+    }
+    // 'sched' (2026-12-03): the person's own posted shifts, this week and next.
+    // The schedule function does the filtering (?mode=mine: published weeks only,
+    // this person's rows only), so this just keeps the answer for a few minutes.
+    if (src === 'sched') {
+        const st = _qpMiniSrcState.sched;
+        if (window._speeksTestSession) return _schMineSample();
+        if (!st.busy && Date.now() - st.at > 300000) {
+            st.busy = true;
+            _schMineFetch().then(j => { if (j) st.data = j; })
+                .catch(() => {}).finally(() => { st.busy = false; st.at = Date.now(); _qpRenderWidgets(); });
+        }
+        return st.data;
     }
     if (src === 'wkpi') {
         const st = _qpMiniSrcState.wkpi, store = _qpMyStore();
@@ -57742,7 +57776,7 @@ const QPT_HIDDEN_DEFAULT = [];
 // The rail a person starts with: the first five of these they can see.
 // mgoal (% to Goal) added 2026-11-10; musage, mlive, mnews, mpace and mreviews
 // were retired the same day, so they are not in the default any more.
-const QPT_MINI_DEFAULT = ['mdue', 'mgoal', 'mcompany', 'mstars', 'mcash', 'mtop', 'mavail', 'mqueue'];
+const QPT_MINI_DEFAULT = ['mdue', 'mshifts', 'mgoal', 'mcompany', 'mstars', 'mcash', 'mtop', 'mavail', 'mqueue'];
 // A retired mini that was folded into another reads as that one from a saved
 // rail (2026-11-10), so nobody's rail just loses a place: Goal Pace → % to Goal,
 // Google Reviews → Five-Star Reviews. A duplicate it makes is dropped.
@@ -57793,6 +57827,15 @@ function _qptRead() {
     }
     if (seen.hidden) s.hidden = got.hidden.filter(k => known.indexOf(k) !== -1);
     // % to Goal is off for the district (2026-11-13): theirs becomes Company Snapshot.
+    // A rail someone saved before My Shifts existed would never show it (a saved
+    // rail is theirs). Add it once, at the end, if it's theirs to have and there's
+    // room; after that a remove sticks. Flag is per person, in this browser.
+    if (seen.minis && got.minis.indexOf('mshifts') === -1) {
+        try {
+            const fk = 'speeksMshiftsAdded_' + (sessionStorage.getItem('speeksUserName') || '').toLowerCase();
+            if (!localStorage.getItem(fk) && _qpMiniOk('mshifts') && got.minis.filter(_qpMiniOk).length < 8) { got.minis.push('mshifts'); localStorage.setItem(fk, '1'); }
+        } catch (e) { /* the rail just doesn't get it */ }
+    }
     if (seen.minis) s.minis = got.minis.map(t => _QPT_MINI_ALIAS[_qpTokId(t)] || (_qpTokId(t) === 'mgoal' && _qpIsDist() ? 'mcompany' : t))
         .filter((t, i, a) => QP_MINIS[_qpTokId(t)] && a.findIndex(x => _qpTokId(x) === _qpTokId(t)) === i);
     return s;
@@ -61580,7 +61623,10 @@ function _samReminderCfg() {
         // blue dot, and offers "Mark read" instead of Snooze. Clicking the card
         // body opens My Requests, which marks it read as a side effect.
         { key: 'preferredOwner', id: 'preferredOwnerAlertBubble', text: 'preferredOwnerAlertBubbleText', title: 'Purchase Requests', urgency: 1, due: 'Review', cls: 'sam-due-amber', action: "openPreferredOwner()" },
-        { key: 'preferredMine', id: 'preferredMineAlertBubble', text: 'preferredMineAlertBubbleText', title: 'Purchase Request Answered', urgency: 0, due: '', cls: 'sam-due-grey', noDue: true, readAction: "plMarkRead(event)", action: "openPreferredMine()" }
+        { key: 'preferredMine', id: 'preferredMineAlertBubble', text: 'preferredMineAlertBubbleText', title: 'Purchase Request Answered', urgency: 0, due: '', cls: 'sam-due-grey', noDue: true, readAction: "plMarkRead(event)", action: "openPreferredMine()" },
+        // Staff Schedule (0217): a posted week is news, not a task — no badge,
+        // Mark Read. checkSchedulePosted stamps the copy off the posted week.
+        { key: 'schedulePosted', id: 'schedulePostedAlertBubble', text: 'schedulePostedAlertBubbleText', title: (document.getElementById('schedulePostedAlertBubbleText') || { dataset: {} }).dataset.updated ? 'Schedule Updated' : 'New Schedule Posted', urgency: 0, due: '', cls: 'sam-due-grey', noDue: true, readAction: "schFeedRead(event)", action: "schFeedOpen()" }
     ];
     // KPI due reminders (weekly + monthly) — data-aware, driven by
     // checkKpiDueReminders. The bubbles gate visibility; title/due/urgency flip to
@@ -62118,6 +62164,9 @@ const _RT_TOOL_CHECKS = {
     // The projects fn broadcasts on every request and decision, so an open
     // Projects board moves the card the moment Ethan approves it elsewhere.
     projects:      ['prjRealtimeRefresh'],
+    // The schedule fn broadcasts on publish and on edits to a posted week: the
+    // team's feed card lights at once, and an open read-only week repaints.
+    schedule:      ['schRealtimeRefresh'],
 };
 
 // Re-run a tool's checks (sequentially, so any UI-refresh step runs after its
@@ -74463,6 +74512,8 @@ const _LT_ASK_ICONS = {
     warn: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
     // The house alert shape, same as everywhere else something is half-done.
     bad: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    // Red, for the one thing here that destroys work (Schedule → Clear Week); same icon as bad.
+    danger: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
 };
 
 function _ltAskEnsure() {
@@ -77514,4 +77565,1095 @@ function openDownloads() {
     closeAllModals();
     modal.classList.add('show');
     lockAndBlurScreen();
+}
+
+
+// ============================================================================
+// 24c. MODULE: STAFF SCHEDULE   (Operations → Schedule, operations.html#schedule)
+// ----------------------------------------------------------------------------
+// Replaces Gusto's schedule builder (Ethan, 2026-11-30). NOT connected to
+// Gusto — "We don't need this to talk to Gusto." Gusto keeps payroll and
+// clock-in; this is where a manager builds the week and the team reads it.
+//
+// FIRST CUT, NO STAFFING RULES. "Just build a schedule tool where the manager
+// can build a schedule and then after we can add in rules." The rules he has
+// given (40h / managers 45, closed Sunday, 30-min unpaid break, two openers at
+// 9:30 + two closers to 7:15, Manager/ASM open and close, one weekday off) are
+// in docs/plans/staff-scheduling.md. The presets in the shift editor use his
+// times so building is quick, but nothing checks a week yet.
+//
+// What it does, from his complaints about Gusto:
+//   • COPY LAST WEEK in one click, and SAVED TEMPLATES ("4 Person Week",
+//     "3 Person Week"). A template is rows ("slots"), not people, so it fits a
+//     store after someone new starts: applying it asks who goes in each slot,
+//     pre-filled by the person it was saved from, then by role, then in order.
+//   • DRAG a shift to another cell to move it; drop it on someone else's shift
+//     and the two SWAP, so nobody's shift is lost or doubled; hold Ctrl (⌘ on a
+//     Mac) to copy instead. Ethan deferred the final drag behaviour until the
+//     rules exist ("once we have the rules in place") — swap is the safe
+//     default meanwhile.
+//   • AUTOSAVE. Every change saves the whole week a moment later; a second tab
+//     that loaded an older copy is refused (409) rather than wiping changes.
+//   • PUBLISH: the team gets a "New Schedule Posted" card in their SPEEKSNET
+//     feed, and the manager gets PRINT for the wall / a picture to text.
+//     Changes are made by text or in person (Ethan) — staff only read it.
+//
+// Server: the `schedule` edge function (migration 0217). Names and ids come
+// from the PIN there; Feature Access keys nav-schedule / schedule-edit are
+// re-checked there with the same defaults as FEATURE_CATALOG. Times are
+// minutes after midnight, Central; days are plain dates; one entry per person
+// per day (a shift, Off or PTO).
+// ============================================================================
+
+const SCHEDULE_URL = `${_BASE}/schedule`;
+
+// Mon–Sat. The stores are closed Sunday (Ethan, 2026-11-30); when a rule for
+// Sunday lands, this is the one place to open it up.
+// Every shift carries a 30-minute unpaid break and it isn't a choice (Ethan,
+// 2026-12-03): the editor shows it greyed out, and saves write it. PTO was dropped
+// from the editor the same day; an old PTO cell still draws and can be cleared.
+const SCH_BREAK_MIN = 30;
+const SCH_DAYS = [0, 1, 2, 3, 4, 5];   // offsets from the Monday
+const SCH_DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+// What a new shift starts as before the manager types anything: openers at 9:30,
+// closing 6:00 on a weekday and 4:15 on a Saturday. The quick-pick buttons that
+// used to sit in the shift editor are gone (Ethan, 2026-12-03) — the templates
+// carry the real patterns, and any time can be typed.
+const SCH_DEFAULT_SHIFT = { weekday: { s: 570, e: 1080 }, saturday: { s: 570, e: 975 } };
+
+// Districts (Ethan, 2026-12-03): Kansas City = OVL, LEE, WSP; St. Louis = MPL,
+// BAL. "Covering from another store" only offers people from the same district,
+// since nobody drives from Kansas City to cover a St. Louis shift.
+const SCH_DISTRICT = { OVL: 'KC', LEE: 'KC', WSP: 'KC', MPL: 'STL', BAL: 'STL' };
+
+// STANDARD TEMPLATES — Ethan's 4-person and 3-person weeks, straight from the
+// SPEEKS Scheduling Template workbook (2026-12-03). They ship with the tool, so
+// every store starts with them in the Templates list; a manager picks one and
+// still edits any cell, or ignores them and builds their own week. They are NOT
+// rows in schedule_templates: nothing to seed per store, nothing to delete, and
+// a change here reaches everyone on the next load. Ids are strings ('std4') so
+// they can never collide with a saved template's number.
+// Reading the workbook: starts are a.m., ends are p.m.; the 30-minute break is
+// on every shift. 3-person: the ASM runs ~41h on purpose — they're in for the
+// 8:30 Monday manager meeting (Ethan, 2026-12-03) — so the overtime is part of
+// the template, not a mistake for a future rule to flag. Rows are by ROLE, not
+// person; the apply step asks who goes where (Manager/ASM pre-filled by role).
+function _schStd(label, days) {
+    const t = x => { const p = x.split(':'); return (+p[0]) * 60 + (+p[1]); };
+    const rows = [];
+    days.forEach((d, i) => {
+        if (d === 'off') rows.push({ weekday: i + 1, kind: 'off', label });
+        else { const a = d.split('-'); rows.push({ weekday: i + 1, kind: 'shift', label, start_min: t(a[0]), end_min: t(a[1]) + 720, break_min: 30 }); }
+    });
+    return rows;
+}
+const SCH_STANDARD_TEMPLATES = [
+    { id: 'std4', name: '4-Person Week', store: 'ALL', builtin: true, slots: [
+        ['Manager',       ['8:30-7:15', '9:15-7:15', '9:15-7:15', '9:15-7:15', '9:15-4:15', 'off']],
+        ['ASM',           ['9:30-5:45', 'off',       '9:30-7:15', '9:30-5:30', '9:30-7:15', '9:30-4:15']],
+        ['Team Member 1', ['9:30-7:15', '9:30-5:45', '9:30-5:30', '9:30-7:15', 'off',       '9:30-4:15']],
+        ['Team Member 2', ['9:30-5:45', '9:30-7:15', 'off',       '9:30-5:30', '9:30-7:15', '9:30-4:15']],
+    ] },
+    { id: 'std3', name: '3-Person Week', store: 'ALL', builtin: true, slots: [
+        ['Manager',       ['8:30-7:15', '9:15-7:15', '9:15-4:00', '9:15-7:15', '9:15-7:15', 'off']],
+        ['ASM',           ['8:30-4:00', '9:30-7:15', '9:30-7:15', 'off',       '9:30-7:15', '9:30-4:15']],
+        ['Team Member',   ['9:30-7:15', '9:30-4:00', '9:30-7:15', '9:30-7:15', 'off',       '9:30-4:15']],
+    ] },
+].map(t => {
+    const shifts = [];
+    t.slots.forEach((s, slot) => _schStd(s[0], s[1]).forEach(r => { r.slot = slot; r.user_id = null; shifts.push(r); }));
+    return { id: t.id, name: t.name, store: t.store, builtin: true, shifts };
+});
+// Built-ins first, then the store's saved ones.
+function _schAllTemplates() { return SCH_STANDARD_TEMPLATES.concat((_sch && _sch.templates) || []); }
+function _schFindTemplate(id) { return _schAllTemplates().find(x => String(x.id) === String(id)); }
+
+let _sch = null;            // last GET: { me, can, stores, store, week_start, week, people, others, templates, prev_week_shifts }
+let _schCells = {};         // 'uid|YYYY-MM-DD' → { user_id, day, kind, start_min, end_min, break_min, note }
+let _schExtra = [];         // people from another store added to this week before they have a shift
+let _schStore = null;       // chosen store (corp roles pick; everyone else = their own)
+let _schWeek = null;        // Monday YYYY-MM-DD
+let _schLoading = false;
+let _schSaveTimer = null;
+let _schSaving = false;
+let _schSaveAgain = false;
+let _schSaveState = '';     // '', 'saving', 'saved', 'error', 'conflict'
+let _schSaveErr = '';
+let _schBase = null;        // updated_at the open copy was loaded at (conflict check)
+let _schEdit = null;        // { uid, day } the shift editor is open on
+let _schDrag = null;        // { uid, day } being dragged
+let _schDialog = null;      // { kind, ... } what the dialog's OK does
+
+// ---- small helpers ----------------------------------------------------------
+function _schPin() { return sessionStorage.getItem('speeksUserPin') || ''; }
+function _schAddDays(d, n) { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+function _schMonday(d) { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return _schAddDays(d, w === 0 ? -6 : 1 - w); }
+function _schToday() { return _kpiCentralToday(); }
+function _schDates() { return SCH_DAYS.map(i => _schAddDays(_schWeek, i)); }
+function _schKey(uid, day) { return uid + '|' + day; }
+function _schCanEdit() { return !!(_sch && _sch.can && _sch.can.editStore); }
+// 9:30, 6:00 — no am/pm, the way a schedule on the wall reads. Hours run 6a–11p,
+// so the tooltip carries am/pm for anyone who wants it.
+function _schT(m) {
+    if (m == null) return '';
+    let h = Math.floor(m / 60) % 24; const mm = m % 60;
+    h = h % 12 || 12;
+    return h + ':' + String(mm).padStart(2, '0');
+}
+function _schTAmPm(m) {
+    if (m == null) return '';
+    const h24 = Math.floor(m / 60) % 24;
+    return _schT(m) + (h24 < 12 ? ' am' : ' pm');
+}
+function _schToInput(m) { return m == null ? '' : String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+function _schFromInput(v) { const m = /^(\d{1,2}):(\d{2})/.exec(v || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+function _schPaid(c) { return (c && c.kind === 'shift') ? Math.max(0, c.end_min - c.start_min - (c.break_min || 0)) : 0; }
+function _schH(min) { const h = min / 60; return (Math.round(h * 100) / 100).toString().replace(/\.0+$/, '') + 'h'; }
+function _schDayLabel(d, withYear) {
+    const x = new Date(d + 'T12:00:00Z');
+    return x.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: withYear ? 'numeric' : undefined });
+}
+function _schWeekLabel(withYear) {
+    const ds = _schDates();
+    return _schDayLabel(ds[0]) + ' – ' + _schDayLabel(ds[ds.length - 1], withYear);
+}
+function _schRoleShort(role) {
+    const r = String(role || '').toLowerCase();
+    if (r.includes('assistant')) return 'ASM';
+    if (r.includes('manager')) return 'Manager';
+    if (r === 'former') return 'Former';
+    return 'Team Member';
+}
+function _schPeople() {
+    const base = (_sch && _sch.people) || [];
+    const ids = new Set(base.map(p => p.id));
+    return base.concat(_schExtra.filter(p => !ids.has(p.id)));
+}
+function _schPerson(uid) { return _schPeople().find(p => p.id === uid) || null; }
+function _schMeId() { return (_sch && _sch.me && _sch.me.id) || null; }
+
+// ---- load ---------------------------------------------------------------------
+async function schLoad(quiet) {
+    const body = document.getElementById('schBody');
+    if (!body || _schLoading) return;
+    const pin = _schPin();
+    if (!pin) { body.innerHTML = '<div class="status-message">The schedule needs a PIN sign-in. Sign out and back in with your PIN.</div>'; return; }
+    // The feed card hands over the week it was about.
+    if (!_schWeek) { try { const w = sessionStorage.getItem('speeksSchWeek'); if (w) { _schWeek = _schMonday(w); sessionStorage.removeItem('speeksSchWeek'); } } catch (e) {} }
+    if (!_schWeek) _schWeek = _schMonday(_schToday());
+    // Leaving with a save still queued would lose it — send it now.
+    if (_schSaveTimer) { clearTimeout(_schSaveTimer); _schSaveTimer = null; await _schSaveNow(); }
+    _schLoading = true;
+    let again = false;
+    if (!quiet) body.innerHTML = '<div class="status-message">Loading the schedule…</div>';
+    try {
+        const q = '?week=' + _schWeek + (_schStore ? '&store=' + encodeURIComponent(_schStore) : '') + '&v=' + Date.now();
+        const res = await fetch(SCHEDULE_URL + q, { headers: { 'x-user-pin': pin } });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.success === false) throw new Error(json.error || ('HTTP ' + res.status));
+        _sch = json;
+        // A DM / corporate login has no store of its own (CORP), so the first load
+        // comes back with a list of stores and none opened. Open one instead of
+        // asking "pick a store" over a dropdown that already looks picked: the one
+        // they used last, else the first.
+        if (!json.store && (json.stores || []).length) {
+            let last = null; try { last = sessionStorage.getItem('speeksSchStore'); } catch (e) {}
+            _schStore = json.stores.includes(last) ? last : json.stores[0];
+            again = true;
+        }
+        if (!again) {
+        _schStore = json.store || _schStore;
+        _schWeek = json.week_start || _schWeek;
+        _schBase = json.week ? json.week.updated_at : null;
+        _schCells = {};
+        (json.shifts || []).forEach(s => { _schCells[_schKey(String(s.user_id), s.day)] = Object.assign({}, s, { user_id: String(s.user_id) }); });
+        // Keep any floater added this session if they're still not on the roster list.
+        const ids = new Set((json.people || []).map(p => p.id));
+        _schExtra = _schExtra.filter(p => !ids.has(p.id) && p._store === _schStore && p._week === _schWeek);
+        if (_schSaveState !== 'error' && _schSaveState !== 'conflict') _schSaveState = '';
+        schRender();
+        // Opening the tab is reading the schedule: the feed card can go.
+        _schMarkSeen((json.week && json.week.published_at) || null);
+        }
+    } catch (err) {
+        body.innerHTML = '<div class="status-message">Couldn\'t load the schedule — ' + escapeHtml(err.message || 'network error') + '. <button class="prj-link" onclick="schLoad()">Try Again</button></div>';
+    } finally {
+        _schLoading = false;
+    }
+    if (again) return schLoad(quiet);
+}
+function schSetStore(v) { _schStore = v || null; _schExtra = []; try { if (v) sessionStorage.setItem('speeksSchStore', v); } catch (e) {} schLoad(); }
+function schShiftWeek(n) { _schWeek = _schAddDays(_schWeek || _schMonday(_schToday()), 7 * n); _schExtra = []; schLoad(); }
+function schThisWeek() { _schWeek = _schMonday(_schToday()); _schExtra = []; schLoad(); }
+
+// Realtime ping (_RT_TOOL_CHECKS.schedule): a publish or an edit elsewhere.
+// Never reload under someone mid-edit — their own autosave carries the base.
+function schRealtimeRefresh() {
+    if (typeof checkSchedulePosted === 'function') checkSchedulePosted();
+    const pane = document.getElementById('ops-pane-schedule');
+    if (!pane || !pane.classList.contains('active')) return;
+    if (_schCanEdit()) return;
+    schLoad(true);
+}
+
+// A small drop-down for the toolbar. Items are {label, fn, off, tip, danger}; fn is
+// the call to run as source text (it runs from an inline onclick, like the rest of
+// the site). Opening one closes the other, and a click anywhere else closes it.
+function _schMenu(id, label, items) {
+    return '<div class="sch-menu' + (id === 'schMenuMore' ? ' sch-menu-end' : '') + '" id="' + id + '"><button type="button" class="sch-btn sch-menu-btn" onclick="schMenuToggle(\'' + id + '\', event)" aria-haspopup="true" aria-expanded="false">'
+        + escapeHtml(label) + '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>'
+        + '<div class="sch-menu-pop" role="menu">'
+        + items.map(it => '<button type="button" role="menuitem" class="sch-menu-item' + (it.danger ? ' is-danger' : '') + '"'
+            + (it.off ? ' disabled' + (it.tip ? ' title="' + escapeHtml(it.tip) + '"' : '') : ' onclick="schMenuClose();' + it.fn + '"') + '>' + escapeHtml(it.label) + '</button>').join('')
+        + '</div></div>';
+}
+function schMenuToggle(id, ev) {
+    if (ev) ev.stopPropagation();
+    const el = document.getElementById(id);
+    const open = el && !el.classList.contains('open');
+    schMenuClose();
+    if (open) { el.classList.add('open'); const b = el.querySelector('.sch-menu-btn'); if (b) b.setAttribute('aria-expanded', 'true'); }
+}
+function schMenuClose() {
+    document.querySelectorAll('.sch-menu.open').forEach(m => { m.classList.remove('open'); const b = m.querySelector('.sch-menu-btn'); if (b) b.setAttribute('aria-expanded', 'false'); });
+}
+document.addEventListener('click', () => { if (document.querySelector('.sch-menu.open')) schMenuClose(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') schMenuClose(); });
+
+// ---- render ---------------------------------------------------------------------
+function schRender() {
+    const body = document.getElementById('schBody');
+    if (!body || !_sch) return;
+    const sel = document.getElementById('schStoreSelect');
+    if (sel) {
+        const stores = _sch.stores || [];
+        if (stores.length > 1) {
+            sel.innerHTML = stores.map(s => '<option value="' + s + '"' + (s === _schStore ? ' selected' : '') + '>' + s + '</option>').join('');
+            sel.style.display = '';
+            _ddMirrorGate(sel, true);
+        } else { sel.style.display = 'none'; _ddMirrorGate(sel, false); }
+    }
+    const sub = document.getElementById('schSubtitle');
+    if (!_sch.store) {
+        if (sub) sub.textContent = '';
+        body.innerHTML = '<div class="status-message">Pick a store to see its schedule.</div>';
+        return;
+    }
+    const edit = _schCanEdit();
+    const w = _sch.week;
+    if (sub) sub.textContent = _sch.store + ' · Week of ' + _schWeekLabel(true);
+
+    // ---- toolbar ----
+    let status;
+    if (!w || w.status !== 'published') status = edit ? '<span class="sch-pill sch-pill-draft">Draft — Not Posted</span>' : '';
+    else if (w.changed_since_publish && edit) status = '<span class="sch-pill sch-pill-warn" title="The team already sees these changes; posting again sends them a new notice.">Changed Since Posted</span>';
+    else status = '<span class="sch-pill sch-pill-live" title="Posted ' + escapeHtml(_prjDate(w.published_at)) + (w.published_by ? ' by ' + escapeHtml(w.published_by) : '') + '">Posted ' + escapeHtml(_prjDate(w.published_at)) + '</span>';
+    const saveTxt = { saving: 'Saving…', saved: 'Saved', error: 'Not saved — ' + _schSaveErr, conflict: _schSaveErr }[_schSaveState] || '';
+    const saveHtml = saveTxt ? '<span class="sch-save sch-save-' + _schSaveState + '" id="schSaveState">' + escapeHtml(saveTxt)
+        + (_schSaveState === 'error' ? ' <button class="prj-link" onclick="_schSaveNow()">Retry</button>' : '')
+        + (_schSaveState === 'conflict' ? ' <button class="prj-link" onclick="_schSaveState=\'\';schLoad()">Reload</button>' : '') + '</span>'
+        : '<span class="sch-save" id="schSaveState"></span>';
+    const thisWeek = _schMonday(_schToday());
+    const nav = '<div class="sch-weeknav">'
+        + '<button class="sch-iconbtn" onclick="schShiftWeek(-1)" aria-label="Previous week" title="Previous week"><svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg></button>'
+        + '<span class="sch-weeklabel">' + escapeHtml(_schWeekLabel()) + '</span>'
+        + '<button class="sch-iconbtn" onclick="schShiftWeek(1)" aria-label="Next week" title="Next week"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg></button>'
+        + (_schWeek !== thisWeek ? '<button class="sch-btn sch-btn-ghost" onclick="schThisWeek()">This Week</button>' : '')
+        + '</div>';
+    let actions = '';
+    if (edit) {
+        const hasAny = Object.keys(_schCells).length > 0;
+        const published = w && w.status === 'published';
+        // THREE controls, not five (Ethan, 2026-12-03: "too many buttons"): where the
+        // week comes from, the things you rarely do, and the one thing you came to do.
+        const gaps = hasAny ? _schCoverageGaps() : [];
+        const gateAttr = gaps.length ? ' title="' + escapeHtml('Two people in by 9:30 and two until close, every day. ' + gaps.join('; ') + '.') + '"' : '';
+        const startItems = [
+            { label: 'Copy Last Week', fn: 'schCopyLastWeek()', off: !_sch.prev_week_shifts, tip: 'Last week has nothing on it' },
+            { label: 'Use A Template…', fn: 'schTemplates()' },
+        ];
+        const moreItems = [{ label: 'Print', fn: 'schPrint()', off: !hasAny }]
+            .concat(published ? [{ label: 'Back To Draft', fn: 'schUnpublish()' }]
+                : hasAny ? [{ label: 'Clear Week', fn: 'schClearWeek()', danger: true }] : []);
+        actions = '<div class="sch-actions">'
+            + _schMenu('schMenuStart', 'Start From', startItems)
+            + _schMenu('schMenuMore', 'More', moreItems)
+            + (published
+                ? (w.changed_since_publish ? '<button class="sch-btn sch-btn-go" onclick="schPublish()"' + gateAttr + '>Post Changes</button>' : '')
+                : '<button class="sch-btn sch-btn-go" onclick="schPublish()"' + (hasAny && !gaps.length ? '' : ' disabled') + gateAttr + '>Publish</button>')
+            + '</div>';
+    } else if (w && w.status === 'published') {
+        actions = '<div class="sch-actions"><button class="sch-btn" onclick="schPrint()">Print</button></div>';
+    }
+    const toolbar = '<div class="sch-toolbar">' + nav + '<div class="sch-status">' + status + saveHtml + '</div>' + actions + '</div>';
+
+    // ---- staff, week not posted ----
+    if (!edit && (!w || w.status !== 'published')) {
+        body.innerHTML = toolbar + '<div class="sch-empty">' + (_schWeek < thisWeek
+            ? 'No schedule was posted for this week.'
+            : 'The schedule for the week of ' + escapeHtml(_schWeekLabel()) + ' hasn\'t been posted yet.') + '</div>';
+        return;
+    }
+    body.innerHTML = toolbar + (edit ? _schCoverHtml() : '') + _schGridHtml(edit);
+}
+
+// HOURS CHECK (Ethan, 2026-12-03). A target a person should reach: Manager 45, ASM
+// and full-time team members 40. Part-timers have none (their rows are by hand).
+// Short of the target flags; so does running more than SCH_OVER_OK hours over it,
+// and the allowance exists on purpose: the 3-person week keeps the ASM at 41 for
+// the 8:30 Monday meeting and the standard weeks put a manager at 45.25. It only
+// WARNS — PTO and holidays make an odd week a real choice — and a row with
+// nothing on it isn't flagged (someone off all week isn't a typo).
+const SCH_OVER_OK = 2;
+function _schHoursTarget(p) {
+    const r = _schRoleShort(p.role);
+    if (r === 'Manager') return 45;
+    if (r === 'ASM') return 40;
+    if (r === 'Team Member' && !_schIsPartTime(p)) return 40;
+    return null;
+}
+function _schHoursFlag(p, mins) {
+    const target = _schHoursTarget(p);
+    if (!target || !mins) return null;
+    const h = mins / 60;
+    if (h < target - 0.001) { const d = _schH(Math.round((target - h) * 60)); return { text: d + ' short', tip: 'Target is ' + target + 'h; this week is ' + d + ' short.' }; }
+    if (h > target + SCH_OVER_OK + 0.001) { const d = _schH(Math.round((h - target) * 60)); return { text: d + ' over', tip: 'Target is ' + target + 'h; this week is ' + d + ' over.' }; }
+    return null;
+}
+function _schGridHtml(edit) {
+    const dates = _schDates();
+    const today = _schToday();
+    const people = _schPeople();
+    const me = _schMeId();
+    let h = '<div class="sch-gridwrap"><table class="sch-grid' + (edit ? ' sch-grid-edit' : '') + '"><thead><tr><th class="sch-who">Team Member</th>';
+    dates.forEach((d, i) => {
+        h += '<th class="' + (d === today ? 'sch-today' : '') + '"><span class="sch-dow">' + SCH_DOW[SCH_DAYS[i]] + '</span><span class="sch-date">' + escapeHtml(_schDayLabel(d)) + '</span></th>';
+    });
+    h += '<th class="sch-tot">Hours</th></tr></thead><tbody>';
+    if (!people.length) h += '<tr><td colspan="' + (dates.length + 2) + '" class="sch-none">Nobody is on this store\'s roster yet.</td></tr>';
+    people.forEach(p => {
+        let weekMin = 0;
+        let row = '<tr class="' + (p.id === me ? 'sch-me' : '') + '"><th class="sch-who"><span class="sch-name">' + escapeHtml(p.name) + '</span><span class="sch-role">'
+            + escapeHtml(_schRoleShort(p.role) + (p.store && p.store !== _schStore ? ' · ' + p.store : '')) + '</span>'
+            // A borrowed person added by mistake: an x until they have anything on the week.
+            + (edit && _schExtra.some(x => x.id === p.id) && !Object.keys(_schCells).some(k => k.indexOf(p.id + '|') === 0)
+                ? '<button type="button" class="sch-rm" title="Remove from this week" aria-label="Remove ' + escapeHtml(p.name) + ' from this week" onclick="schRemoveOther(\'' + escapeHtml(p.id) + '\')">&times;</button>' : '')
+            + '</th>';
+        dates.forEach(d => {
+            const c = _schCells[_schKey(p.id, d)];
+            weekMin += _schPaid(c);
+            const tdAttrs = edit
+                ? ' data-uid="' + escapeHtml(p.id) + '" data-day="' + d + '" onclick="schOpenCell(this)" ondragover="schDragOver(event)" ondragleave="schDragLeave(event)" ondrop="schDrop(event)"'
+                : '';
+            row += '<td class="sch-cell' + (d === today ? ' sch-today' : '') + '"' + tdAttrs + '>' + _schChip(c, edit, p.id, d) + '</td>';
+        });
+        const hf = edit ? _schHoursFlag(p, weekMin) : null;
+        row += '<td class="sch-tot' + (hf ? ' sch-tot-bad' : '') + '"' + (hf ? ' title="' + escapeHtml(hf.tip) + '"' : '') + '><b>' + (weekMin ? _schH(weekMin) : '—') + '</b>'
+            + (hf ? '<span class="sch-tot-note">' + escapeHtml(hf.text) + '</span>' : '') + '</td></tr>';
+        h += row;
+    });
+    h += '</tbody><tfoot><tr><th class="sch-who">On Shift</th>';
+    let all = 0;
+    dates.forEach(d => {
+        let n = 0, mins = 0;
+        people.forEach(p => { const c = _schCells[_schKey(p.id, d)]; if (c && c.kind === 'shift') { n++; mins += _schPaid(c); } });
+        all += mins;
+        h += '<td class="sch-daytot' + (d === today ? ' sch-today' : '') + '">' + (n ? '<b>' + n + '</b> <span>' + (n === 1 ? 'person' : 'people') + ' · ' + _schH(mins) + '</span>' : '<span>—</span>') + '</td>';
+    });
+    h += '<td class="sch-tot"><b>' + (all ? _schH(all) : '—') + '</b></td></tr>';
+    // THE ONE STAFFING RULE (Ethan, 2026-12-03): two people in by 9:30 and two
+    // people there until 7:15 (4:15 on Saturday), every day. Two more rows, so
+    // the manager sees a thin day while building, not after posting. It only
+    // WARNS (red) — PTO and holidays make a short day a real choice sometimes.
+    if (edit) {
+        // Each cell is a small pill: two dots (filled as people are counted) and a
+        // check when met, "1 of 2" in red when short. A blank day shows grey dots.
+        const rows = [['Open By', '9:30', 'open'], ['Close At', '7:15', 'close']];
+        rows.forEach((r, ri) => {
+            h += '<tr class="sch-cov' + (ri === 0 ? ' sch-cov-first' : '') + '"><th class="sch-who"><span class="sch-cov-lbl">' + r[0] + '</span> <b>' + r[1] + '</b></th>';
+            dates.forEach(d => {
+                const cv = _schCoverage(d);
+                const n = r[2] === 'open' ? cv.open : cv.close;
+                const bad = cv.any && n < SCH_COVER_MIN, ok = n >= SCH_COVER_MIN;
+                const dots = Array.from({ length: SCH_COVER_MIN }, (_, i) => '<i' + (i < n ? ' class="on"' : '') + '></i>').join('');
+                const txt = ok ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 12.5 10 17.5 19 7.5"/></svg>' : n + ' of ' + SCH_COVER_MIN;
+                h += '<td class="sch-daytot' + (d === today ? ' sch-today' : '') + '"><span class="sch-cv ' + (ok ? 'sch-cv-ok' : bad ? 'sch-cv-bad' : 'sch-cv-idle') + '"'
+                    + ' title="' + n + ' of ' + SCH_COVER_MIN + (r[2] === 'open' ? ' in by 9:30' : ' there until ' + (cv.sat ? '4:15' : '7:15')) + '">' + dots + '<em>' + txt + '</em>'
+                    + (r[2] === 'close' && cv.sat ? '<small>4:15</small>' : '') + '</span></td>';
+            });
+            h += '<td class="sch-tot"></td></tr>';
+        });
+    }
+    h += '</tfoot></table></div>';
+    return h;
+}
+
+// Who is in by 9:30 / still there at close on one day. Opening counts a shift that
+// starts at or before 9:30 (a manager's 9:15 and Monday's 8:30 count); closing
+// counts one that ends at or after 7:15 (4:15 on a Saturday). `any` = the week
+// has at least one shift, so a blank draft isn't a wall of red.
+const SCH_COVER_MIN = 2, SCH_OPEN_BY = 570, SCH_CLOSE_WK = 1155, SCH_CLOSE_SAT = 975;
+// The days that fall short, as words ("Wed has 1 in by 9:30"), for the Publish
+// gate. Empty = good to go. Same rule the schedule function enforces.
+function _schCoverageGaps() {
+    const out = [];
+    _schDates().forEach((d, i) => {
+        const cv = _schCoverage(d);
+        const dow = SCH_DOW[SCH_DAYS[i]];
+        if (cv.open < SCH_COVER_MIN) out.push(dow + ' has ' + cv.open + ' in by 9:30');
+        if (cv.close < SCH_COVER_MIN) out.push(dow + ' has ' + cv.close + ' until ' + (cv.sat ? '4:15' : '7:15'));
+    });
+    return out;
+}
+function _schCoverage(day) {
+    const sat = new Date(day + 'T12:00:00Z').getUTCDay() === 6;
+    const closeAt = sat ? SCH_CLOSE_SAT : SCH_CLOSE_WK;
+    let open = 0, close = 0;
+    Object.values(_schCells).forEach(c => {
+        if (c.day !== day || c.kind !== 'shift') return;
+        if (c.start_min <= SCH_OPEN_BY) open++;
+        if (c.end_min >= closeAt) close++;
+    });
+    return { open, close, sat, any: Object.values(_schCells).some(c => c.kind === 'shift') };
+}
+
+function _schChip(c, edit, uid, day) {
+    if (!c) return edit ? '<span class="sch-add" aria-hidden="true">+</span>' : '';
+    const drag = edit ? ' draggable="true" ondragstart="schDragStart(event)" ondragend="schDragEnd(event)" data-uid="' + escapeHtml(uid) + '" data-day="' + day + '"' : '';
+    if (c.kind === 'off') return '<div class="sch-chip sch-chip-off"' + drag + '><b>Off</b>' + '</div>';
+    if (c.kind === 'pto') return '<div class="sch-chip sch-chip-pto"' + drag + '><b>PTO</b>' + '</div>';
+    const tip = _schTAmPm(c.start_min) + ' – ' + _schTAmPm(c.end_min) + (c.break_min ? ' · ' + c.break_min + '-min unpaid break' : ' · no break');
+    return '<div class="sch-chip"' + drag + ' title="' + escapeHtml(tip) + '"><b>' + _schT(c.start_min) + '–' + _schT(c.end_min) + '</b><span>' + _schH(_schPaid(c)) + '</span></div>';
+}
+
+// Add someone from another store (a floater covering a shift). Sits ABOVE the
+// grid so its list drops down in the open instead of being cut off at the bottom
+// of the panel, and only offers people from the store's own district (SCH_DISTRICT).
+function _schCoverHtml() {
+    const dist = SCH_DISTRICT[_schStore];
+    const others = ((_sch && _sch.others) || []).filter(o => SCH_DISTRICT[o.store] === dist && !_schPeople().some(p => p.id === o.id));
+    if (!dist || !others.length) return '';
+    return '<div class="sch-foot sch-cover"><label class="sch-foot-lbl" for="schAddOther">Covering from another ' + dist + ' store:</label>'
+        + '<select id="schAddOther" class="kpi-select" onchange="schAddOther(this)"><option value="">Add someone…</option>'
+        + others.map(o => '<option value="' + escapeHtml(o.id) + '">' + escapeHtml(o.name + ' (' + o.store + ')') + '</option>').join('')
+        + '</select></div>';
+}
+function schRemoveOther(id) {
+    _schExtra = _schExtra.filter(x => x.id !== id);
+    schRender();
+}
+function schAddOther(sel) {
+    const o = ((_sch && _sch.others) || []).find(x => x.id === sel.value);
+    if (o) _schExtra.push(Object.assign({}, o, { _store: _schStore, _week: _schWeek }));
+    schRender();
+}
+
+// ---- the shift editor ------------------------------------------------------------
+function schOpenCell(td) {
+    if (!_schCanEdit() || !td) return;
+    const uid = td.getAttribute('data-uid'), day = td.getAttribute('data-day');
+    const p = _schPerson(uid);
+    if (!p) return;
+    _schEdit = { uid, day };
+    const c = _schCells[_schKey(uid, day)] || null;
+    const isSat = new Date(day + 'T12:00:00Z').getUTCDay() === 6;
+    const dflt = isSat ? SCH_DEFAULT_SHIFT.saturday : SCH_DEFAULT_SHIFT.weekday;
+    const dates = _schDates();
+    document.getElementById('schShiftTitle').textContent = p.name;
+    document.getElementById('schShiftSub').textContent = new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'short', day: 'numeric' });
+    document.getElementById('schShiftMsg').textContent = '';
+    const kind = c ? (c.kind === 'pto' ? 'off' : c.kind) : 'shift';
+    const s = c && c.kind === 'shift' ? c.start_min : dflt.s;
+    const e = c && c.kind === 'shift' ? c.end_min : dflt.e;
+    let h = '<div class="sch-kind" role="radiogroup" aria-label="Type">'
+        + ['shift', 'off'].map(k => '<button type="button" class="sch-kind-btn' + (k === kind ? ' active' : '') + '" data-kind="' + k + '" onclick="schPickKind(\'' + k + '\')">' + ({ shift: 'Shift', off: 'Day Off' })[k] + '</button>').join('')
+        + '</div>'
+        + '<div class="sch-shift-times" id="schShiftTimes"' + (kind === 'shift' ? '' : ' hidden') + '>'
+        + '<div class="sch-time-row">'
+        + '<label><span class="form-label-caps">Start</span><input type="time" step="900" id="schStart" class="form-input-lg" value="' + _schToInput(s) + '" oninput="_schShiftPreview()"></label>'
+        + '<label><span class="form-label-caps">End</span><input type="time" step="900" id="schEnd" class="form-input-lg" value="' + _schToInput(e) + '" oninput="_schShiftPreview()"></label>'
+        + '<label><span class="form-label-caps">Unpaid Break</span><select id="schBreak" class="form-input-lg" disabled title="Every shift carries a 30-minute unpaid break"><option value="30" selected>30 min</option></select></label></div>'
+        + '<div class="sch-paid" id="schPaid"></div>'
+        + '</div>'
+        + '<div class="form-label-caps sch-also-lbl">Same for these days too</div>'
+        + '<div class="sch-also">' + dates.map((d, i) => d === day ? '' : '<label class="sch-also-day"><input type="checkbox" value="' + d + '"><span>' + SCH_DOW[SCH_DAYS[i]] + '</span></label>').join('') + '</div>';
+    document.getElementById('schShiftBody').innerHTML = h;
+    _schShiftPreview();
+    toggleModal('schShiftModal');
+    setTimeout(() => { const el = document.getElementById('schStart'); if (el) el.focus(); }, 60);
+}
+function _schShiftKind() { const b = document.querySelector('#schShiftBody .sch-kind-btn.active'); return b ? b.getAttribute('data-kind') : 'shift'; }
+function schPickKind(k) {
+    document.querySelectorAll('#schShiftBody .sch-kind-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-kind') === k));
+    const t = document.getElementById('schShiftTimes');
+    if (t) t.hidden = k !== 'shift';
+}
+function _schShiftPreview() {
+    const out = document.getElementById('schPaid');
+    if (!out) return;
+    const s = _schFromInput(document.getElementById('schStart').value);
+    const e = _schFromInput(document.getElementById('schEnd').value);
+    const b = +document.getElementById('schBreak').value || 0;
+    if (s == null || e == null) { out.textContent = ''; return; }
+    if (e <= s) { out.textContent = 'The shift has to end after it starts.'; out.classList.add('bad'); return; }
+    out.classList.remove('bad');
+    out.textContent = _schH(e - s - b) + ' paid · ' + _schH(e - s) + ' in the store';
+}
+function schShiftSave() {
+    if (!_schEdit) return;
+    const kind = _schShiftKind();
+    const note = null;   // notes were dropped from the schedule (Ethan, 2026-12-03)
+    const entry = { kind, note, start_min: null, end_min: null, break_min: 0 };
+    if (kind === 'shift') {
+        const s = _schFromInput(document.getElementById('schStart').value);
+        const e = _schFromInput(document.getElementById('schEnd').value);
+        if (s == null || e == null || e <= s) { document.getElementById('schShiftMsg').textContent = 'Set a start and an end — the end after the start.'; return; }
+        entry.start_min = s; entry.end_min = e; entry.break_min = Math.min(SCH_BREAK_MIN, e - s);
+    }
+    const days = [_schEdit.day].concat(Array.from(document.querySelectorAll('#schShiftBody .sch-also input:checked')).map(i => i.value));
+    days.forEach(d => { _schCells[_schKey(_schEdit.uid, d)] = Object.assign({ user_id: _schEdit.uid, day: d }, entry); });
+    closeAllModals();
+    _schChanged();
+}
+function schShiftClear() {
+    if (!_schEdit) return;
+    const days = [_schEdit.day].concat(Array.from(document.querySelectorAll('#schShiftBody .sch-also input:checked')).map(i => i.value));
+    days.forEach(d => { delete _schCells[_schKey(_schEdit.uid, d)]; });
+    closeAllModals();
+    _schChanged();
+}
+
+// ---- drag and drop -----------------------------------------------------------------
+// Drop on an empty cell moves the shift; drop on another shift swaps the two;
+// Ctrl/⌘ copies. Ethan will decide the final behaviour once the rules exist.
+function schDragStart(ev) {
+    const el = ev.currentTarget;
+    _schDrag = { uid: el.getAttribute('data-uid'), day: el.getAttribute('data-day') };
+    try { ev.dataTransfer.effectAllowed = 'copyMove'; ev.dataTransfer.setData('text/plain', _schDrag.uid + '|' + _schDrag.day); } catch (e) {}
+    el.classList.add('sch-dragging');
+    ev.stopPropagation();
+}
+function schDragEnd(ev) {
+    ev.currentTarget.classList.remove('sch-dragging');
+    document.querySelectorAll('.sch-cell.sch-over').forEach(td => td.classList.remove('sch-over'));
+    _schDrag = null;
+}
+function schDragOver(ev) {
+    if (!_schDrag) return;
+    ev.preventDefault();
+    try { ev.dataTransfer.dropEffect = (ev.ctrlKey || ev.metaKey) ? 'copy' : 'move'; } catch (e) {}
+    ev.currentTarget.classList.add('sch-over');
+}
+function schDragLeave(ev) { ev.currentTarget.classList.remove('sch-over'); }
+function schDrop(ev) {
+    ev.preventDefault();
+    const td = ev.currentTarget;
+    td.classList.remove('sch-over');
+    if (!_schDrag) return;
+    const from = _schDrag; _schDrag = null;
+    const to = { uid: td.getAttribute('data-uid'), day: td.getAttribute('data-day') };
+    if (_schMoveShift(from, to, ev.ctrlKey || ev.metaKey)) _schChanged();
+}
+// Pure: move / swap / copy one entry between two cells. Returns true if anything changed.
+function _schMoveShift(from, to, copy) {
+    if (!from || !to || (from.uid === to.uid && from.day === to.day)) return false;
+    const kf = _schKey(from.uid, from.day), kt = _schKey(to.uid, to.day);
+    const a = _schCells[kf];
+    if (!a) return false;
+    const b = _schCells[kt];
+    const strip = c => ({ kind: c.kind, start_min: c.start_min, end_min: c.end_min, break_min: c.break_min, note: c.note || null });
+    _schCells[kt] = Object.assign({ user_id: to.uid, day: to.day }, strip(a));
+    if (!copy) {
+        if (b) _schCells[kf] = Object.assign({ user_id: from.uid, day: from.day }, strip(b));
+        else delete _schCells[kf];
+    }
+    return true;
+}
+
+// ---- saving ------------------------------------------------------------------------
+function _schShiftList() {
+    return Object.values(_schCells).map(c => ({
+        user_id: c.user_id, day: c.day, kind: c.kind,
+        start_min: c.kind === 'shift' ? c.start_min : null,
+        end_min: c.kind === 'shift' ? c.end_min : null,
+        break_min: c.kind === 'shift' ? (c.break_min || 0) : 0,
+        note: c.note || null,
+    }));
+}
+function _schChanged() {
+    _schSaveState = 'saving';
+    schRender();
+    if (_schSaveTimer) clearTimeout(_schSaveTimer);
+    _schSaveTimer = setTimeout(() => { _schSaveTimer = null; _schSaveNow(); }, 700);
+}
+async function _schPost(payload) {
+    const res = await fetch(SCHEDULE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user-pin': _schPin() },
+        body: JSON.stringify(Object.assign({ store: _schStore, week: _schWeek }, payload)),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.success === false) {
+        const err = new Error(json.error || ('HTTP ' + res.status));
+        err.conflict = !!json.conflict;
+        throw err;
+    }
+    return json;
+}
+async function _schSaveNow() {
+    if (!_sch || !_schCanEdit()) return;
+    if (_schSaving) { _schSaveAgain = true; return; }
+    _schSaving = true;
+    try {
+        const r = await _schPost({ action: 'save', shifts: _schShiftList(), base_updated_at: _schBase });
+        if (r.week) {
+            _schBase = r.week.updated_at;
+            if (_sch.week) Object.assign(_sch.week, r.week);
+            else _sch.week = Object.assign({ status: 'draft' }, r.week);
+        }
+        _schSaveState = 'saved';
+    } catch (err) {
+        _schSaveState = err.conflict ? 'conflict' : 'error';
+        _schSaveErr = err.message || 'network error';
+    } finally {
+        _schSaving = false;
+    }
+    if (_schSaveAgain && _schSaveState === 'saved') { _schSaveAgain = false; return _schSaveNow(); }
+    _schSaveAgain = false;
+    schRender();
+}
+// Never lose a queued save to a closed tab.
+window.addEventListener('beforeunload', function (e) {
+    if (_schSaveTimer || _schSaving) { _schSaveNow(); e.preventDefault(); e.returnValue = ''; }
+});
+
+// ---- dialogs: publish, copy, clear, templates ---------------------------------------
+function _schOpenDialog(kind, title, sub, html, goLabel, extra) {
+    _schDialog = Object.assign({ kind }, extra || {});
+    document.getElementById('schDialogTitle').textContent = title;
+    document.getElementById('schDialogSub').textContent = sub || '';
+    document.getElementById('schDialogBody').innerHTML = html;
+    document.getElementById('schDialogMsg').textContent = '';
+    const go = document.getElementById('schDialogGo');
+    go.textContent = goLabel; go.disabled = false; go.style.display = goLabel ? '' : 'none';
+    // toggleModal CLOSES a modal that is already open. Picking a template from the
+    // Templates list reopens this same dialog with the "who goes where" step, so
+    // only toggle when it is shut — otherwise the pick looked like it did nothing.
+    const dlg = document.getElementById('schDialog');
+    if (!dlg || !dlg.classList.contains('show')) toggleModal('schDialog');
+}
+function schPublish() {
+    if (_schCoverageGaps().length) return;   // the button is disabled too; this is the belt
+    const w = _sch && _sch.week;
+    const again = w && w.status === 'published';
+    _schOpenDialog('publish', again ? 'Post the Changes' : 'Publish This Week', _sch.store + ' · Week of ' + _schWeekLabel(true),
+        '<p class="sch-dlg-p">' + (again
+            ? 'Everyone at ' + escapeHtml(_sch.store) + ' gets a new <b>Schedule Updated</b> notice in their SPEEKSNET feed.'
+            : 'Everyone at ' + escapeHtml(_sch.store) + ' can see this week once it\'s posted, and gets a <b>New Schedule Posted</b> notice in their SPEEKSNET feed.')
+        + '</p>'
+        + '<div class="sch-tpl-save"><label class="sch-check"><input type="checkbox" id="schPubTpl" onchange="document.getElementById(\'schPubTplName\').disabled = !this.checked"> Also save this week as a template</label>'
+        + '<input id="schPubTplName" class="form-input-lg" maxlength="60" placeholder="Name it, e.g. Holiday Week" disabled>'
+        + (_sch.can && _sch.can.allStores ? '<label class="sch-check"><input type="checkbox" id="schPubTplAll"> Offer it to every store</label>' : '')
+        + '</div>',
+        again ? 'Post Changes' : 'Publish');
+}
+// Small confirm cards (the same one the listing tools use), not the big dialog:
+// these two only need a yes or a no.
+async function _schConfirmThen(o, action) {
+    const said = await _ltAsk(o);
+    if (!said) return;
+    try {
+        if (_schSaveTimer) { clearTimeout(_schSaveTimer); _schSaveTimer = null; await _schSaveNow(); }
+        await _schPost({ action });
+        _schSaveState = '';
+        await schLoad(true);
+    } catch (err) { alert(err.message || 'Something went wrong.'); }
+}
+function schUnpublish() {
+    _schConfirmThen({ kind: 'warn', eyebrow: 'Schedule', title: 'Move ' + _sch.store + ' Back To Draft?', go: 'Back To Draft',
+        body: '<p class="lt-ask-say">The team stops seeing this week until you publish it again. Nothing on it is deleted.</p>' }, 'unpublish');
+}
+function schClearWeek() {
+    _schConfirmThen({ kind: 'danger', eyebrow: 'Schedule', title: 'Clear This Week?', go: 'Clear Week',
+        body: '<p class="lt-ask-say">Removes every shift, day off and PTO for ' + escapeHtml(_sch.store) + ' this week. It can\'t be undone.</p>' }, 'clear');
+}
+// Copy Last Week just does it — no question first (Ethan, 2026-12-03: "they can
+// clear it"). It replaces whatever is on the week, so a week that already has
+// entries is the one thing worth a thought, and Clear Week is right beside it.
+async function schCopyLastWeek() {
+    try {
+        if (_schSaveTimer) { clearTimeout(_schSaveTimer); _schSaveTimer = null; await _schSaveNow(); }
+        await _schPost({ action: 'copy_week', from_week: _schAddDays(_schWeek, -7) });
+        _schSaveState = '';
+        await schLoad(true);
+    } catch (err) { alert(err.message || 'Something went wrong.'); }
+}
+
+// TEMPLATES. Saved as slots so a template outlives the people it was made from.
+// One list, two kinds (Ethan, 2026-12-03): the SPEEKS standard weeks — locked, no
+// edit, no delete, for everyone — and the store's OWN, which its managers create
+// from the week on screen and remove when they're done with them. "Create" is
+// "build a week the way it normally goes, then save it": a template is just a
+// week with the people taken out. A saved name can't reuse a standard one.
+function _schTplRow(t) {
+    const slots = new Set((t.shifts || []).map(s => s.slot)).size;
+    const canDel = !t.builtin && !(t.store === 'ALL' && !(_sch.can && _sch.can.allStores));
+    return '<div class="sch-tpl-row"><button type="button" class="sch-tpl-pick" onclick="schTemplatePick(\'' + t.id + '\')"><b>' + escapeHtml(t.name) + '</b><span>'
+        + slots + (slots === 1 ? ' person' : ' people') + (t.store === 'ALL' && !t.builtin ? ' · All Stores' : '') + '</span></button>'
+        + (t.builtin ? '<span class="sch-tpl-lock" title="SPEEKS standard — can\'t be edited or removed" aria-label="Locked">&#128274;</span>'
+            : canDel ? '<button type="button" class="sch-tpl-del" onclick="schTemplateDelete(' + t.id + ')" title="Delete template" aria-label="Delete ' + escapeHtml(t.name) + '">✕</button>' : '')
+        + '</div>';
+}
+function schTemplates() {
+    const mine = (_sch && _sch.templates) || [];
+    let h = '<div class="form-label-caps">SPEEKS Standard</div><div class="sch-tpl-list">' + SCH_STANDARD_TEMPLATES.map(_schTplRow).join('') + '</div>';
+    // Nothing saved yet = nothing drawn (no heading, no "none yet" line).
+    if (mine.length) {
+        h += '<div class="form-label-caps sch-tpl-h2">' + escapeHtml(_sch.store || 'Your Store') + ' Templates</div>'
+            + '<div class="sch-tpl-list">' + mine.map(_schTplRow).join('') + '</div>';
+    }
+    _schOpenDialog('templates', 'Templates', _sch.store, h, '');
+}
+// Pick a template → map its slots onto people → apply.
+function schTemplatePick(id) {
+    const t0 = _schFindTemplate(id);
+    if (!t0) return;
+    const t = _schExpandTemplate(t0);
+    const slots = _schTemplateSlots(t);
+    const map = _schTemplateDefaultMap(slots);
+    const people = _schPeople();
+    const has = Object.keys(_schCells).length > 0;
+    const opts = sel => '<option value="">— Nobody —</option>' + people.map(p => '<option value="' + escapeHtml(p.id) + '"' + (p.id === sel ? ' selected' : '') + '>' + escapeHtml(p.name) + ' (' + _schRoleShort(p.role) + ')</option>').join('');
+    let h = '<p class="sch-dlg-p">Who goes in each row of <b>' + escapeHtml(t.name) + '</b>?</p><div class="sch-map">';
+    slots.forEach(s => {
+        h += '<div class="sch-map-row"><div class="sch-map-slot"><b>' + escapeHtml(s.label) + '</b></div>'
+            + '<select class="kpi-select" data-slot="' + s.slot + '">' + opts(map[s.slot] || '') + '</select></div>';
+    });
+    h += '</div>' + (has ? '<p class="sch-dlg-p sch-dlg-warn">This week already has entries — they\'ll be replaced.</p>' : '');
+    _schOpenDialog('apply', 'Use ' + t.name, _sch.store + ' · Week of ' + _schWeekLabel(), h, 'Fill the Week', { tplId: id, tpl: t });
+}
+function _schTemplateSlots(t) {
+    const by = {};
+    (t.shifts || []).forEach(s => { (by[s.slot] = by[s.slot] || []).push(s); });
+    return Object.keys(by).map(Number).sort((a, b) => a - b).map(slot => {
+        const rows = by[slot].sort((a, b) => a.weekday - b.weekday);
+        const label = (rows.find(r => r.label) || {}).label || ('Row ' + (slot + 1));
+        const offs = rows.filter(r => r.kind !== 'shift').map(r => SCH_DOW[r.weekday - 1]);
+        const work = rows.filter(r => r.kind === 'shift').length;
+        return { slot, label, user_id: (rows.find(r => r.user_id) || {}).user_id || null, rows,
+                 summary: work + (work === 1 ? ' shift' : ' shifts') + (offs.length ? ' · off ' + offs.join(', ') : '') };
+    });
+}
+// FULL-TIMERS AND PART-TIMERS (Ethan, 2026-12-03). The standard weeks are written
+// for a Manager, an ASM and full-time team members. A store with more full-timers
+// than the template has team-member rows gets the extras COPIES of those rows
+// (each extra takes the next team-member line in turn: "just copy the same line
+// from another full timer"). A part-timer is never placed by a template: their
+// row stays blank, to be filled in by hand. users.employment_type says which is
+// which; the schedule function passes it down as part_time.
+const _schIsPartTime = p => !!(p && p.part_time);
+function _schFullTimeMembers() {
+    return _schPeople().filter(p => _schRoleShort(p.role) === 'Team Member' && !_schIsPartTime(p));
+}
+function _schExpandTemplate(t) {
+    const tmSlots = _schTemplateSlots(t).filter(sl => /^team member/i.test(sl.label));
+    const extra = tmSlots.length ? Math.max(0, _schFullTimeMembers().length - tmSlots.length) : 0;
+    if (!extra) return t;
+    const out = (t.shifts || []).slice();
+    for (let k = 0; k < extra; k++) {
+        const from = tmSlots[k % tmSlots.length];
+        const slot = 1000 + k;
+        const label = 'Team Member ' + (tmSlots.length + k + 1);
+        from.rows.forEach(r => out.push(Object.assign({}, r, { slot, label, user_id: null })));
+    }
+    return Object.assign({}, t, { shifts: out });
+}
+// Default mapping: the person the slot was saved from, then Manager / ASM by role,
+// then the full-timers in order. Part-timers are left out on purpose.
+function _schTemplateDefaultMap(slots) {
+    const people = _schPeople();
+    const used = new Set(), map = {};
+    slots.forEach(s => { if (s.user_id && people.some(p => p.id === s.user_id)) { map[s.slot] = s.user_id; used.add(s.user_id); } });
+    slots.forEach(s => {
+        if (map[s.slot]) return;
+        const want = String(s.label || '').toLowerCase();
+        const role = want.startsWith('asm') ? 'ASM' : want.startsWith('manager') ? 'Manager' : null;
+        if (!role) return;
+        const p = people.find(x => !used.has(x.id) && _schRoleShort(x.role) === role);
+        if (p) { map[s.slot] = p.id; used.add(p.id); }
+    });
+    slots.forEach(s => {
+        if (map[s.slot]) return;
+        const p = people.find(x => !used.has(x.id) && _schRoleShort(x.role) === 'Team Member' && !_schIsPartTime(x));
+        if (p) { map[s.slot] = p.id; used.add(p.id); }
+    });
+    return map;
+}
+// Pure: template + {slot → user_id} → cells for this week.
+function _schCellsFromTemplate(t, map, week) {
+    const out = {};
+    (t.shifts || []).forEach(s => {
+        const uid = map[s.slot];
+        if (!uid || s.weekday < 1 || s.weekday > 7) return;
+        const day = _schAddDays(week, s.weekday - 1);
+        if (!SCH_DAYS.includes(s.weekday - 1)) return;
+        out[_schKey(uid, day)] = { user_id: uid, day, kind: s.kind || 'shift',
+            start_min: s.kind === 'shift' ? s.start_min : null, end_min: s.kind === 'shift' ? s.end_min : null,
+            break_min: s.kind === 'shift' ? (s.break_min == null ? 30 : s.break_min) : 0, note: null };
+    });
+    return out;
+}
+// Pure: this week's cells → template rows (one slot per person who has anything).
+function _schTemplateFromCells(cells, people, week) {
+    const rows = [];
+    let slot = 0;
+    people.forEach(p => {
+        const mine = Object.values(cells).filter(c => c.user_id === p.id);
+        if (!mine.length) return;
+        const label = _schRoleShort(p.role) === 'Team Member' ? 'Team Member ' + (slot + 1) : _schRoleShort(p.role);
+        mine.forEach(c => {
+            const wd = Math.round((Date.parse(c.day) - Date.parse(week)) / 86400000) + 1;
+            const r = { slot, weekday: wd, kind: c.kind, user_id: p.id, label };
+            if (c.kind === 'shift') { r.start_min = c.start_min; r.end_min = c.end_min; r.break_min = c.break_min || 0; }
+            rows.push(r);
+        });
+        slot++;
+    });
+    return rows;
+}
+async function schTemplateSave(btn) {
+    const name = (document.getElementById('schTplName').value || '').trim();
+    const msg = document.getElementById('schDialogMsg');
+    if (!name) { msg.textContent = 'Give it a name.'; return; }
+    if (SCH_STANDARD_TEMPLATES.some(t => t.name.toLowerCase() === name.toLowerCase())) { msg.textContent = 'That name belongs to a SPEEKS standard week — pick another.'; return; }
+    btn.disabled = true; msg.textContent = 'Saving…';
+    try {
+        await _schPost({ action: 'template_save', name, shifts: _schTemplateFromCells(_schCells, _schPeople(), _schWeek),
+            all_stores: !!(document.getElementById('schTplAll') && document.getElementById('schTplAll').checked) });
+        closeAllModals();
+        await schLoad(true);
+    } catch (err) { msg.textContent = err.message; btn.disabled = false; }
+}
+function schTemplateDelete(id) {
+    const t = ((_sch && _sch.templates) || []).find(x => x.id === id);
+    if (!t) return;
+    _schOpenDialog('tplDelete', 'Delete Template', t.name, '<p class="sch-dlg-p">Delete <b>' + escapeHtml(t.name) + '</b>? Weeks already built from it stay as they are.</p>', 'Delete', { tplId: id });
+}
+
+async function schDialogGo(btn) {
+    const d = _schDialog;
+    if (!d) return;
+    const msg = document.getElementById('schDialogMsg');
+    btn.disabled = true; msg.textContent = 'Working…';
+    try {
+        if (d.kind === 'apply') {
+            const t = d.tpl || _schFindTemplate(d.tplId);
+            const map = {};
+            document.querySelectorAll('#schDialogBody .sch-map select').forEach(s => { if (s.value) map[s.getAttribute('data-slot')] = s.value; });
+            const picked = Object.values(map);
+            if (new Set(picked).size !== picked.length) { msg.textContent = 'Someone is in two rows — pick a different person for one.'; btn.disabled = false; return; }
+            _schCells = _schCellsFromTemplate(t, map, _schWeek);
+            closeAllModals();
+            _schChanged();
+            return;
+        }
+        // Everything below talks to the server first; finish any pending save.
+        if (_schSaveTimer) { clearTimeout(_schSaveTimer); _schSaveTimer = null; await _schSaveNow(); }
+        if (d.kind === 'publish') {
+            const tplOn = document.getElementById('schPubTpl') && document.getElementById('schPubTpl').checked;
+            const tplName = tplOn ? (document.getElementById('schPubTplName').value || '').trim() : '';
+            if (tplOn && !tplName) { msg.textContent = 'Give the template a name, or untick it.'; btn.disabled = false; return; }
+            if (tplOn && SCH_STANDARD_TEMPLATES.some(t => t.name.toLowerCase() === tplName.toLowerCase())) { msg.textContent = 'That name belongs to a SPEEKS standard week — pick another.'; btn.disabled = false; return; }
+            await _schPost({ action: 'publish', note: null });
+            if (tplOn) {
+                // The week is already posted; a template that fails to save must not look like the post failed.
+                try {
+                    await _schPost({ action: 'template_save', name: tplName, shifts: _schTemplateFromCells(_schCells, _schPeople(), _schWeek),
+                        all_stores: !!(document.getElementById('schPubTplAll') && document.getElementById('schPubTplAll').checked) });
+                } catch (err) { alert('The week is posted, but the template did not save: ' + (err.message || 'try again from Publish later.')); }
+            }
+        } else if (d.kind === 'unpublish') {
+            await _schPost({ action: 'unpublish' });
+        } else if (d.kind === 'clear') {
+            await _schPost({ action: 'clear' });
+        } else if (d.kind === 'copy') {
+            await _schPost({ action: 'copy_week', from_week: _schAddDays(_schWeek, -7) });
+        } else if (d.kind === 'tplDelete') {
+            await _schPost({ action: 'template_delete', id: d.tplId });
+        }
+        closeAllModals();
+        _schSaveState = '';
+        await schLoad(true);
+    } catch (err) {
+        msg.textContent = err.message || 'Something went wrong.';
+        btn.disabled = false;
+    }
+}
+
+// ---- print -----------------------------------------------------------------------
+// One store's week on one landscape page — for the wall, or a picture to text.
+function schPrint() {
+    if (!_sch || !_sch.store) return;
+    let sheet = document.getElementById('schPrintSheet');
+    if (!sheet) { sheet = document.createElement('div'); sheet.id = 'schPrintSheet'; document.body.appendChild(sheet); }
+    const w = _sch.week;
+    const posted = w && w.status === 'published'
+        ? 'Posted ' + _prjDate(w.published_at) + (w.published_by ? ' by ' + w.published_by : '')
+        : 'DRAFT — not posted yet';
+    sheet.innerHTML = '<div class="sch-print-head"><div><b>' + escapeHtml(_sch.store) + ' Schedule</b><span>Week of ' + escapeHtml(_schWeekLabel(true)) + '</span></div><div class="sch-print-meta">' + escapeHtml(posted) + '</div></div>'
+        + _schGridHtml(false);
+    document.body.classList.add('sch-printing');
+    const done = () => { document.body.classList.remove('sch-printing'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 1500);
+}
+
+// ---- MY SHIFTS: the mini and its popup ---------------------------------------------
+// ?mode=mine returns the PUBLISHED weeks (this Monday and next) and only this
+// person's rows, so there is nothing to filter by name here and nothing a person
+// could read about anyone else. The popup is its own little modal on index.html
+// (#mySchedModal) — the schedule's own dialogs live on operations.html.
+async function _schMineFetch() {
+    const pin = _schPin();
+    if (!pin) return null;
+    const res = await fetch(SCHEDULE_URL + '?mode=mine&v=' + Date.now(), { headers: { 'x-user-pin': pin } });
+    const j = await res.json().catch(() => ({}));
+    return res.ok && j && j.success !== false ? j : null;
+}
+// The test login has no users.id, so it gets a made-up week.
+function _schMineSample() {
+    const mon = _schMonday(_schToday());
+    const mk = (i, s, e) => ({ week_id: 1, day: _schAddDays(mon, i), kind: s == null ? 'off' : 'shift', start_min: s, end_min: e, break_min: s == null ? 0 : 30 });
+    return { success: true, me: { name: 'Test' }, weeks: [{ id: 1, store: 'OVL', week_start: mon, status: 'published' }],
+        shifts: [mk(0, 510, 1155), mk(1, 555, 1155), mk(2, null), mk(3, 570, 1155), mk(4, 570, 1080), mk(5, 570, 975)] };
+}
+// One posted week → its Mon–Sat rows, for this person.
+function _schMineWeek(d, weekStart) {
+    const wk = ((d && d.weeks) || []).find(w => w.week_start === weekStart);
+    if (!wk) return null;
+    const mine = ((d && d.shifts) || []).filter(x => x.week_id === wk.id);
+    const days = SCH_DAYS.map(i => {
+        const day = _schAddDays(weekStart, i);
+        const c = mine.find(x => x.day === day) || null;
+        return { day, dow: SCH_DOW[i], c };
+    });
+    const work = days.filter(x => x.c && x.c.kind === 'shift');
+    return { week: wk, days, shifts: work.length, mins: work.reduce((a, x) => a + _schPaid(x.c), 0) };
+}
+function _schMineMini(d) {
+    if (!d) return { k: 'My Shifts', v: '…', s: 'Loading', go: 'openMyShifts()' };
+    const today = _schToday(), thisMon = _schMonday(today);
+    const w = _schMineWeek(d, thisMon);
+    if (!w) return { k: 'My Shifts · This Week', v: '—', s: 'Not posted yet', go: 'openMyShifts()' };
+    const next = w.days.find(x => x.c && x.c.kind === 'shift' && x.day >= today);
+    return { k: 'My Shifts · This Week', v: String(w.shifts) + (w.shifts === 1 ? ' Shift' : ' Shifts'),
+        s: next ? (next.day === today ? 'Today ' : next.dow + ' ') + _schT(next.c.start_min) + '–' + _schT(next.c.end_min) : 'Nothing left this week', go: 'openMyShifts()' };
+}
+function _schMineWeekHtml(title, w) {
+    if (!w) return '';
+    const rows = w.days.map(x => {
+        const c = x.c;
+        const what = !c ? '<span class="sch-my-off">—</span>'
+            : c.kind === 'shift' ? '<b>' + _schTAmPm(c.start_min) + ' – ' + _schTAmPm(c.end_min) + '</b><span>' + _schH(_schPaid(c)) + '</span>'
+            : '<span class="sch-my-off">Off</span>';
+        return '<div class="sch-my-row' + (x.day === _schToday() ? ' is-today' : '') + '"><span class="sch-my-day">' + x.dow + '<small>' + escapeHtml(_schDayLabel(x.day)) + '</small></span><span class="sch-my-what">' + what + '</span></div>';
+    }).join('');
+    return '<div class="sch-my-week"><div class="sch-my-head"><b>' + escapeHtml(title) + '</b><span>' + escapeHtml(_schDayLabel(w.days[0].day) + ' – ' + _schDayLabel(w.days[w.days.length - 1].day))
+        + (w.mins ? ' · ' + _schH(w.mins).replace(/h$/, '') + ' Hours Scheduled' : '') + '</span></div>' + rows + '</div>';
+}
+async function openMyShifts() {
+    const body = document.getElementById('mySchedBody');
+    if (!body) { window.location.href = 'index.html'; return; }
+    const thisMon = _schMonday(_schToday());
+    const paint = d => {
+        const a = _schMineWeekHtml('This Week', _schMineWeek(d, thisMon));
+        const b = _schMineWeekHtml('Next Week', _schMineWeek(d, _schAddDays(thisMon, 7)));
+        body.innerHTML = (a || b) ? a + b : '<div class="status-message">Nothing is posted for you yet. It shows up here as soon as your manager publishes the week.</div>';
+    };
+    body.innerHTML = '<div class="status-message">Loading…</div>';
+    const modal = document.getElementById('mySchedModal');
+    if (modal && !modal.classList.contains('show')) toggleModal('mySchedModal');
+    try {
+        const d = window._speeksTestSession ? _schMineSample() : await _schMineFetch();
+        if (d) _qpMiniSrcState.sched.data = d;
+        paint(d);
+    } catch (e) { body.innerHTML = '<div class="status-message">Couldn\'t load your shifts. Try again in a moment.</div>'; }
+}
+
+// ---- the feed card: "New Schedule Posted" --------------------------------------------
+// News, not a task: no due badge, a Mark Read. Shows when a week this person's
+// store posted (this week or next) is newer than the last one they've seen —
+// "seen" = they opened the Schedule tab or pressed Mark Read. The manager who
+// posted it doesn't get it. Per person, in localStorage: losing it only means
+// the card shows once more.
+function _schSeenKey() { return 'speeksSchSeen_' + (sessionStorage.getItem('speeksUserName') || '').toLowerCase(); }
+function _schGetSeen() { try { return localStorage.getItem(_schSeenKey()) || ''; } catch (e) { return ''; } }
+function _schMarkSeen(ts) {
+    if (!ts) return;
+    try { if (String(ts) > _schGetSeen()) localStorage.setItem(_schSeenKey(), String(ts)); } catch (e) {}
+    const b = document.getElementById('schedulePostedAlertBubble');
+    if (b && b.dataset.ts && String(b.dataset.ts) <= String(ts)) b.style.display = 'none';
+}
+function _schBubbleEl() {
+    let b = document.getElementById('schedulePostedAlertBubble');
+    if (b) return b;
+    const anchor = document.getElementById('claimAlertBubble');
+    if (!anchor || !anchor.parentElement) return null;
+    b = document.createElement('div');
+    b.id = 'schedulePostedAlertBubble';
+    b.style.cssText = 'display:none; position:fixed; top:116px; right:24px; align-items:flex-start; gap:8px; z-index:998;';
+    b.innerHTML = '<span id="schedulePostedAlertBubbleText"></span>';
+    anchor.parentElement.appendChild(b);
+    return b;
+}
+let _schCheckStarted = false;
+let _schFeedWeek = null;
+async function checkSchedulePosted() {
+    const pin = _schPin();
+    const hide = () => { const b = document.getElementById('schedulePostedAlertBubble'); if (b) b.style.display = 'none'; };
+    if (!pin || !_jumpFeatureVisible('nav-schedule')) { hide(); return; }
+    if (!_schCheckStarted) { _schCheckStarted = true; setInterval(checkSchedulePosted, 30 * 60 * 1000); }
+    try {
+        const res = await fetch(SCHEDULE_URL + '?mode=mine&v=' + Date.now(), { headers: { 'x-user-pin': pin } });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.success === false) { hide(); return; }
+        const me = String((json.me && json.me.name) || '').toLowerCase();
+        const seen = _schGetSeen();
+        const fresh = (json.weeks || [])
+            .filter(w => w.published_at && String(w.published_at) > seen && String(w.published_by || '').toLowerCase() !== me)
+            .sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)))[0];
+        if (!fresh) { hide(); return; }
+        const b = _schBubbleEl();
+        if (!b) return;
+        _schFeedWeek = fresh.week_start;
+        const mine = (json.shifts || []).filter(s => s.week_id === fresh.id && s.kind === 'shift');
+        const first = mine.length ? mine[0] : null;
+        const firstTxt = first ? ' Your first shift: ' + new Date(first.day + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + _schT(first.start_min) + '–' + _schT(first.end_min) + '.' : '';
+        const updated = (fresh.publish_count || 0) > 1;
+        const t = document.getElementById('schedulePostedAlertBubbleText');
+        if (t) {
+            t.dataset.summary = (updated ? 'Your schedule for the week of ' : 'The schedule for the week of ') + _schDayLabel(fresh.week_start) + (updated ? ' changed.' : ' is posted.') + firstTxt;
+            t.dataset.sig = 'sch|' + fresh.published_at;
+            if (updated) t.dataset.updated = '1'; else delete t.dataset.updated;
+        }
+        b.dataset.ts = fresh.published_at;
+        b.style.display = 'flex';
+    } catch (e) { /* the card just doesn't show */ }
+}
+function schFeedRead(ev) {
+    if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+    const b = document.getElementById('schedulePostedAlertBubble');
+    _schMarkSeen(b && b.dataset.ts);
+    if (typeof renderActionFeed === 'function') { try { renderActionFeed(); } catch (e) {} }
+}
+function schFeedOpen() {
+    const b = document.getElementById('schedulePostedAlertBubble');
+    _schMarkSeen(b && b.dataset.ts);
+    if (_schFeedWeek) { try { sessionStorage.setItem('speeksSchWeek', _schFeedWeek); } catch (e) {} }
+    if (document.getElementById('ops-pane-schedule')) {
+        if (_schFeedWeek) _schWeek = _schFeedWeek;
+        switchOperationsTab('schedule');
+    } else window.location.href = 'operations.html#schedule';
 }
