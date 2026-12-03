@@ -281,7 +281,7 @@ t('All Listers opens on this week through yesterday, one card per store', functi
     // Ethan 2026-12-02: no lister tag shows as its own row, last, and counts in the store total.
     if (h.indexOf('Unknown — No Lister Tag') < 0) return 'Unknown listers are hidden';
     if (h.indexOf('Unknown — No Lister Tag') < h.indexOf('Josiah Dixon')) return 'Unknown should sit last';
-    if (h.indexOf('20 Listed') < 0) return 'Unknown not counted in the store total';
+    if (h.indexOf('20 Checked') < 0) return 'Unknown not counted in the store total';
     if (/spot check|Listed =/.test(h)) return 'the explanation block is back';
     return (h.match(/class="fl-card"/g) || []).length === 1 || 'not one card per store';
 });
@@ -291,13 +291,16 @@ t('All Listers splits the flag rate by tool, and an old payload still renders', 
     var keep = _flData;
     _flData = { through: '2026-11-17', rows: [
         { week: '2026-11-16', store: 'OVL', lister: 'Rorie Moore', listed: 10, flagged: 4, checkerFlags: 4, ethanSendBacks: 0, dismissed: 0, rate: 40,
-          tools: { photos: 3, title: 2, details: 0, ethan: 0 } }] };
+          tools: { photos: 3, title: 2, details: 0, ethan: 0 }, checked: { photos: 6, title: 10, details: 0 } }] };
     _flWeek = null;
     var h = _flHtml();
     _flData = keep;
     if (!/<th class="fl-th-tool">Photos<\/th><th class="fl-th-tool">Title<\/th><th class="fl-th-tool">Details<\/th>/.test(h)) return 'no tool columns';
-    if (h.indexOf('30%</span><span class="fl-n">3</span>') < 0) return 'photos rate wrong';
-    if (h.indexOf('20%</span><span class="fl-n">2</span>') < 0) return 'title rate wrong';
+    // Each tool over what IT checked: photos 3 of 6, title 2 of 10, details checked nothing.
+    if (h.indexOf('50%</span><span class="fl-n">3/6</span>') < 0) return 'photos rate wrong';
+    if (h.indexOf('20%</span><span class="fl-n">2/10</span>') < 0) return 'title rate wrong';
+    if (h.indexOf('title="This tool checked none of these listings">—') < 0) return 'details should be a dash';
+    if (h.indexOf('1 Checked') < 0 && h.indexOf('10 Checked') < 0) return 'Checked tag missing';
     if (h.indexOf('40%') < 0) return 'overall rate missing';
     if (h.indexOf('fl-scroll') < 0) return 'table not in its own scroller';
     // Before the function is redeployed, rows have no tools: a dash, not 0.

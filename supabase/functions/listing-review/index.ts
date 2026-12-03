@@ -1015,7 +1015,30 @@ async function flagsView(scope: Scope, weeks: number) {
   // date (yesterday)"): today's listings have not been through tonight's checks,
   // so counting them would only drag every rate down until morning.
   const until = new Date(ctMidnightIso()).getTime();
-  const listed = listedAll.filter((l: any) => new Date(l.created_at).getTime() < until);
+  // ⚠️ "LISTED" IS WHAT A CHECK LOOKED AT (Ethan, 2026-12-02: "Yes"). Every new
+  // Shopify product used to count, including POS checkout items (KS01-…-CheckOut,
+  // KS01-SWJC: no tag, never on the online store or eBay) and listings that sold
+  // or went out of stock before a check reached them. Nothing can ever flag
+  // those, so they only dragged rates down (OVL's Unknown row was 51 of them).
+  // Each tool reads its own record of what it checked — picture_quality_reviews,
+  // listing_title_reviews, listing_details — so each tool's rate is over the
+  // listings THAT tool checked, and Listed is the ones any tool checked. The
+  // date filters are only there to keep the reads small: every check happens
+  // after the listing exists, so nothing in the window is cut off.
+  const sinceIso = new Date(since + "T00:00:00Z").toISOString();
+  const [pqDone, tiDone, deDone] = await Promise.all([
+    allRows(`picture_quality_reviews?${sIn}&reviewed_at=gte.${sinceIso}&select=store_code,product_id&order=product_id`),
+    allRows(`listing_title_reviews?${sIn}&created_at=gte.${sinceIso}&select=store_code,product_id&order=product_id`),
+    allRows(`listing_details?${sIn}&test=is.false&checked_at=gte.${sinceIso}&select=store_code,product_id&order=product_id`),
+  ]);
+  const ids = (xs: any[]) => new Set(xs.map((x: any) => `${x.store_code}|${x.product_id}`));
+  const checkedBy: Record<string, Set<string>> = { photos: ids(pqDone), title: ids(tiDone), details: ids(deDone) };
+  const flaggedAt = new Set(flags.map((f: any) => `${f.store_code}|${f.product_id}`));
+  const listed = listedAll.filter((l: any) => {
+    if (new Date(l.created_at).getTime() >= until) return false;
+    const k = `${l.store_code}|${l.product_id}`;
+    return flaggedAt.has(k) || Object.values(checkedBy).some(s => s.has(k));
+  });
   const nameOf = new Map<string, string>();
   for (const l of listed) if (l.lister_tag) nameOf.set(`${l.store_code}|${l.lister_tag}`, l.lister_name || l.lister_tag);
   // ⚠️ A FLAG COUNTS ONLY ON A LISTING THAT IS IN "LISTED" (Ethan, 2026-12-02:
@@ -1032,15 +1055,20 @@ async function flagsView(scope: Scope, weeks: number) {
   // label check reads the title's part number, so it is the title's; Relist is
   // part of the Details check. A category is never a flag (2026-11-23).
   const TOOL_OF: Record<string, string> = { photos: "photos", title: "title", label: "title", details: "details", relist: "details", ethan: "ethan" };
-  type Bucket = { week: string; store: string; lister: string; listed: number; tools: Record<string, Set<string>>; dismissedOnly: Set<string> };
+  type Bucket = { week: string; store: string; lister: string; listed: number; checked: Record<string, number>; tools: Record<string, Set<string>>; dismissedOnly: Set<string> };
   const t = new Map<string, Bucket>();
   const get = (w: string, st: string, tag: string | null) => {
     const k = `${w}|${st}|${tag || ""}`;
     if (!t.has(k)) t.set(k, { week: w, store: st, lister: tag ? (nameOf.get(`${st}|${tag}`) || tag) : "Unknown",
-                              listed: 0, tools: { photos: new Set(), title: new Set(), details: new Set(), ethan: new Set() }, dismissedOnly: new Set() });
+                              listed: 0, checked: { photos: 0, title: 0, details: 0 }, tools: { photos: new Set(), title: new Set(), details: new Set(), ethan: new Set() }, dismissedOnly: new Set() });
     return t.get(k)!;
   };
-  for (const l of listed) get(ctMonday(l.created_at), l.store_code, l.lister_tag).listed++;
+  for (const l of listed) {
+    const b = get(ctMonday(l.created_at), l.store_code, l.lister_tag), k = `${l.store_code}|${l.product_id}`;
+    b.listed++;
+    for (const tool of Object.keys(b.checked)) if (checkedBy[tool].has(k)) b.checked[tool]++;
+  }
+  // A flag is proof the tool looked, even if its review row is gone since.
   const live = new Set<string>();
   for (const f of flags) if (!f.dismissed && TOOL_OF[f.source]) live.add(`${f.store_code}|${f.product_id}`);
   let unmatched = 0;
@@ -1061,6 +1089,7 @@ async function flagsView(scope: Scope, weeks: number) {
     return { week: b.week, store: b.store, lister: b.lister, listed: b.listed, flagged: any.size,
              checkerFlags: new Set([...b.tools.photos, ...b.tools.title, ...b.tools.details]).size,
              ethanSendBacks: b.tools.ethan.size, dismissed: b.dismissedOnly.size, tools,
+             checked: Object.fromEntries(Object.entries(b.checked).map(([k, n]) => [k, Math.max(n, b.tools[k].size)])),
              rate: pct(any.size, b.listed) };
   }).sort((a, b) => b.week.localeCompare(a.week) || a.store.localeCompare(b.store) || (b.rate ?? -1) - (a.rate ?? -1));
   // Checker accuracy from the spot checks: a graded pass is a miss for every

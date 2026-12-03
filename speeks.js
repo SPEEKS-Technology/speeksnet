@@ -71956,14 +71956,17 @@ const _flFmt = day => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', {
 // the listings ANY tool flagged, so a listing two tools flagged counts once
 // there (the tool columns can add up past Flagged — that is the overlap). The
 // label check sits under Title, Relist under Details (listing-review TOOL_OF).
-// The rate is only ever over listings in Listed: a flag on a listing listed
-// today, or one the morning list missed, waits (that was the 333%).
+// The rate is only ever over listings in Checked: a flag on a listing listed
+// today, or one the morning list missed, waits (that was the 333%). Checked
+// (was Listed) is new listings a check looked at — never POS checkout items.
 const FL_TOOLS = [['photos', 'Photos'], ['title', 'Title'], ['details', 'Details']];
-function _flToolCell(n, listed, tone) {
+// Each tool's rate is over the listings THAT tool checked (r.checked, 2026-12-02);
+// a row from before that falls back to everything checked.
+function _flToolCell(n, of, tone) {
     if (n == null) return '<td class="fl-dim">—</td>';
-    const r = listed ? Math.round(n / listed * 100) : null;
-    return n ? `<td><span class="fl-rate ${tone(r)}">${r == null ? '—' : r + '%'}</span><span class="fl-n">${n}</span></td>`
-             : '<td class="fl-dim">0</td>';
+    if (!of) return '<td class="fl-dim" title="This tool checked none of these listings">—</td>';
+    const r = Math.round(n / of * 100);
+    return `<td${n ? '' : ' class="fl-dim"'}><span class="fl-rate ${n ? tone(r) : ''}">${r}%</span><span class="fl-n">${n}/${of}</span></td>`;
 }
 function _flHtml(o = {}) {
     if (o.embedded && _flOwnErr && !_flData) return `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load Flag Rates</span><span class="lh-why">${_ecEsc(_flOwnErr)}</span></div>`;
@@ -71998,15 +72001,15 @@ function _flHtml(o = {}) {
         const rate = listed ? Math.round(flagged / listed * 100) : null;
         return `<section class="fl-card">
           <div class="fl-card-h"><b>${st}</b>
-            <span class="fl-tag">${listed} Listed</span><span class="fl-tag fl-tag-bad">${flagged} Flagged</span>
+            <span class="fl-tag">${listed} Checked</span><span class="fl-tag fl-tag-bad">${flagged} Flagged</span>
             <span class="fl-pill ${tone(rate)}">${rate == null ? '—' : rate + '%'}</span></div>
           <div class="fl-scroll"><table class="fl-table"><colgroup><col class="fl-c-name"><col><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-tool"><col><col><col class="fl-c-rate"></colgroup>
-            <thead><tr><th>Lister</th><th>Listed</th>${FL_TOOLS.map(([, lab]) => `<th class="fl-th-tool">${lab}</th>`).join('')}<th>Flagged</th><th>Dismissed</th><th>Flag Rate</th></tr></thead>
+            <thead><tr><th>Lister</th><th title="New listings at least one check looked at — POS checkout items and listings that sold before a check are left out">Checked</th>${FL_TOOLS.map(([, lab]) => `<th class="fl-th-tool">${lab}</th>`).join('')}<th>Flagged</th><th>Dismissed</th><th>Flag Rate</th></tr></thead>
             <tbody>${mine.map(r => {
                 const f = r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks;
                 return `<tr${r.lister === 'Unknown' ? ' class="fl-unknown"' : ''}>
                   <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td>
-                  ${FL_TOOLS.map(([k]) => _flToolCell(r.tools ? r.tools[k] || 0 : null, r.listed, tone)).join('')}
+                  ${FL_TOOLS.map(([k]) => _flToolCell(r.tools ? r.tools[k] || 0 : null, r.checked ? r.checked[k] || 0 : r.listed, tone)).join('')}
                   <td>${f}</td><td class="fl-dim">${r.dismissed}</td>
                   <td><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
                     <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span></td></tr>`;

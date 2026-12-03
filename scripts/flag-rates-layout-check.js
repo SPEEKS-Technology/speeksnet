@@ -10,7 +10,7 @@
 
 var ROWS = [
     { week: '2026-11-30', store: 'OVL', lister: 'Zach Marchesano', listed: 17, flagged: 11, checkerFlags: 11, ethanSendBacks: 0, dismissed: 1, rate: 65,
-      tools: { photos: 10, title: 3, details: 1, ethan: 0 } },
+      tools: { photos: 10, title: 3, details: 1, ethan: 0 }, checked: { photos: 17, title: 15, details: 9 } },
     { week: '2026-11-30', store: 'OVL', lister: 'A Very Long Lister Name Indeed', listed: 3, flagged: 0, checkerFlags: 0, ethanSendBacks: 0, dismissed: 0, rate: 0,
       tools: { photos: 0, title: 0, details: 0, ethan: 0 } },
     { week: '2026-11-30', store: 'OVL', lister: 'Unknown', listed: 47, flagged: 2, checkerFlags: 2, ethanSendBacks: 0, dismissed: 0, rate: 4,
