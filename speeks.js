@@ -70803,6 +70803,22 @@ const _fqIsMine = c => {
     return is(c.lister) || is(c.card && c.card.assignedTo);
 };
 const _fqShown = (f) => _fqItems().filter(c => _fqPass(c, f) && (!(_fqMineOn && _fqMine) || _fqIsMine(c)));
+// ⚠️ THE LISTING YOU ARE ON STAYS ON THE LIST (SN-1011, Nick, OVL 2026-12-02:
+// "When a listing has more than 1 thing to fix (ex. pictures and category) and
+// you fix just one of those categories it leaves the queue and doesnt let you
+// fix the other"). Under a kind filter, fixing the part that matched it made
+// the listing stop matching: the list jumped to the next one, or the tab
+// emptied and handed over to the next tab, and the category box went with it.
+// Now the open listing keeps its place until nothing on it is left to fix or
+// the person picks another listing or another filter (fqFilter lets it go).
+function _fqVisible() {
+    const shown = _fqShown(_fqFilter);
+    if (_fqWaitView || !_fqSel || shown.some(c => c.productId === _fqSel)) return shown;
+    const all = _fqShown('all');
+    if (!all.some(c => c.productId === _fqSel)) return shown;
+    const ids = new Set(shown.map(c => c.productId)); ids.add(_fqSel);
+    return all.filter(c => ids.has(c.productId));
+}
 function fqMine(on) {
     _fqMine = !!on; _fqSel = null; _fqWaitView = false; _fqFlagView = false;
     try { localStorage.setItem('fqMine', _fqMine ? '1' : '0'); } catch (e) { /* blocked storage: this visit only */ }
@@ -71356,13 +71372,14 @@ function _fqHtml(withBack) {
     // grayed out"). Next = the next kind in tab order with something left, then
     // the first one before it, then All.
     const kindsOrder = ['photos', 'title', 'details', 'category'];
-    if (_fqFilter !== 'all' && !n(_fqFilter)) {
+    const kept = _fqVisible();   // the filter's list, plus the listing being worked on
+    if (_fqFilter !== 'all' && !kept.length) {
         const at = kindsOrder.indexOf(_fqFilter);
         const next = [...kindsOrder.slice(at + 1), ...kindsOrder.slice(0, at)].find(k => n(k));
         _fqFilter = next || 'all';
     }
     const allDone = !all.length;
-    const shown = _fqShown(_fqFilter);
+    const shown = _fqVisible();
     if (!_fqWaitView && !shown.some(c => c.productId === _fqSel)) _fqSel = shown[0] ? shown[0].productId : null;
     const sel = shown.find(c => c.productId === _fqSel) || null;
     // All on its own row, the four kinds as equal pills under it (Ethan's
@@ -71419,7 +71436,13 @@ function _lrScrollTop() {
     if (rows && _fqWaitView) rows.scrollTop = 0;
 }
 function fqPick(pid) { _fqSel = pid; _fqWaitView = false; _fqFlagView = false; _fqRender(); _lrScrollTop(); }
-function fqFilter(f) { _fqFilter = f; _fqWaitView = false; _fqFlagView = false; ecRender(); }
+function fqFilter(f) {
+    _fqFilter = f; _fqWaitView = false; _fqFlagView = false;
+    // A chosen filter is a fresh list: the listing that was open stays only if it belongs there.
+    const sel = _fqItems().find(c => c.productId === _fqSel);
+    if (sel && !_fqPass(sel, f)) _fqSel = null;
+    ecRender();
+}
 // FLAG RATES OUTSIDE THE DM (Ethan, 2026-11-24): a manager or ASM sees their own
 // store's All Listers card, in the panel beside the list like Tonight's Recheck;
 // a team member sees only their own line, on My Listing Corrections. The server
@@ -71448,7 +71471,7 @@ const _fqCard = pid => [..._fqItems(), ...(_fqData?.waiting || [])].find(c => c.
 const _fqLine = (pid, kinds) => (_fqCard(pid)?.lines || []).find(l => kinds.includes(l.kind));
 // After a listing is done, the NEXT one opens — the one below it in the list.
 function _fqNextAfter(pid) {
-    const shown = _fqShown(_fqFilter);
+    const shown = _fqVisible();
     const i = shown.findIndex(c => c.productId === pid);
     return i >= 0 && shown[i + 1] ? shown[i + 1].productId : null;
 }
