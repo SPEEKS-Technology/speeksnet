@@ -469,8 +469,15 @@ async function photoLines(store: string): Promise<Map<string, any>> {
     + `&select=product_id,sku,title,verdict,findings,reorder,deletion,sheet_name,sheet_slug,reviewed_at,lister_name&limit=1000`);
   return new Map(pq.map((r: any) => [r.product_id, r]));
 }
-async function titleLines(store: string): Promise<Map<string, any>> {
-  const lt = await rows(`listing_title_queue?store_code=eq.${store}`
+// ⚠️ THE BACKFILL (0226, Ethan 2026-12-02): a finding on an OLD listing that
+// the December backfill turned up goes to the DM's Full Listing Review only —
+// "Only go to me in place of the full listing review section". Every store
+// read ("store", the default) leaves those rows out; the DM's backfill list
+// ("backfill") reads only them. Never a flag (see listing-details, 0226).
+type Mode = "store" | "backfill";
+const bfFilter = (mode: Mode) => `&backfill=is.${mode === "backfill"}`;
+async function titleLines(store: string, mode: Mode = "store"): Promise<Map<string, any>> {
+  const lt = await rows(`listing_title_queue?store_code=eq.${store}${bfFilter(mode)}`
     + `&select=product_id,sku,current_title,suggested_title,findings,severity,ebay_title,lister_tag,basis,price&limit=1000`);
   return new Map(lt.map((r: any) => [r.product_id, r]));
 }
@@ -530,12 +537,12 @@ async function shelfGuess(title: string, movable: Set<string>): Promise<string |
 // Photos, Title or Category card on the same listing.
 // ⚠️ TEST ROWS (Ethan's examples before launch) show only to the DM / CEO and
 // to test accounts, never to the store's real manager and ASM.
-async function detailLines(store: string, scope: Scope): Promise<Map<string, any>> {
+async function detailLines(store: string, scope: Scope, mode: Mode = "store"): Promise<Map<string, any>> {
   const showTest = scope.corp || scope.test;
   // A TEST RUN that found nothing still shows (to the DM only), so every listing
   // in the run can be found and judged (Ethan, 2026-11-30: "mark them so I know
   // which ones got graded").
-  const d = await rows(`listing_details?store_code=eq.${store}${showTest
+  const d = await rows(`listing_details?store_code=eq.${store}${bfFilter(mode)}${showTest
       ? "&or=(status.in.(open,waiting,fixed),and(test.is.true,status.eq.clean))" : "&status=in.(open,waiting,fixed)&test=is.false"}`
     + `&select=product_id,sku,title,price,kind,status,findings,decisions,test,checked_at,decided_by,decided_at&limit=1000`).catch(() => []);
   return new Map(d.map((r: any) => [r.product_id, r]));
@@ -592,15 +599,19 @@ async function titleRechecking(store: string): Promise<any[]> {
   return out;
 }
 
-async function queueView(scope: Scope, asked: string) {
+async function queueView(scope: Scope, asked: string, backfill = false) {
   const store = scope.stores.includes(asked) ? asked : scope.stores[0];
+  // THE BACKFILL LIST (0226): the same list a store sees, holding only the old
+  // listings' title and details findings — no photos (those need the store),
+  // no category lines, no cards, no Being Rechecked titles.
+  const none = async () => new Map<string, any>();
   const [pq, lt, cat, cardsRaw, noPhotos, dt] = await Promise.all([
-    photoLines(store), titleLines(store), categoryLines(store),
-    rows(`${CARDS(scope.test)}?store_code=eq.${store}&status=neq.done&select=*`),
-    rows(`listing_no_photos?store_code=eq.${store}&select=product_id,sku,title,price,product_handle,product_created_at&order=product_created_at.desc&limit=200`).catch(() => []),
-    detailLines(store, scope),
+    backfill ? none() : photoLines(store), titleLines(store, backfill ? "backfill" : "store"), backfill ? none() : categoryLines(store),
+    backfill ? Promise.resolve([] as any[]) : rows(`${CARDS(scope.test)}?store_code=eq.${store}&status=neq.done&select=*`),
+    backfill ? Promise.resolve([] as any[]) : rows(`listing_no_photos?store_code=eq.${store}&select=product_id,sku,title,price,product_handle,product_created_at&order=product_created_at.desc&limit=200`).catch(() => []),
+    detailLines(store, scope, backfill ? "backfill" : "store"),
   ]);
-  const titleRe = scope.test ? [] : await titleRechecking(store);
+  const titleRe = scope.test || backfill ? [] : await titleRechecking(store);
   const cards = new Map<string, any>(cardsRaw.filter((c: any) => !fullHidden(scope, c)).map((c: any) => [c.product_id, c]));
   const ids = [...new Set([...pq.keys(), ...lt.keys(), ...cat.keys(), ...cards.keys(), ...dt.keys(), ...titleRe.map((r: any) => r.product_id)])];
   const shop = await minis(store, ids).catch(() => new Map<string, Mini>());
@@ -666,7 +677,7 @@ async function queueView(scope: Scope, asked: string) {
   waiting.sort((a, b) => String(b.card?.fixedAt || "").localeCompare(String(a.card?.fixedAt || "")));
   return {
     scope: { name: scope.name, role: scope.role, stores: scope.stores, corp: scope.corp, mayFix: scope.mayFix, maySpot: scope.maySpot },
-    store, open, waiting,
+    store, open, waiting, backfill,
     fixedToday: (await fixedTodayFor([store], scope.test))[store] || 0,
     // The categories a listing in "Other" can be moved to — shopify-recat's own
     // list (matchable collections), so the move it is asked to make is one it
@@ -725,6 +736,17 @@ async function fixedTodayFor(stores: string[], test = false): Promise<Record<str
   return Object.fromEntries(stores.map(s => [s, seen[s]?.size || 0]));
 }
 
+// The backfill listings waiting on the DM, per store: any open backfill title
+// row or details card (0226). A Details card being rechecked is not waiting.
+async function backfillCounts(scope: Scope): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  await Promise.all(scope.stores.map(async st => {
+    const [lt, dt] = await Promise.all([titleLines(st, "backfill"), detailLines(st, scope, "backfill")]);
+    out[st] = new Set([...lt.keys(), ...[...dt].filter(([, v]: any) => !["fixed", "clean"].includes(v.status)).map(([k]) => k)]).size;
+  }));
+  return out;
+}
+
 // THE DM'S TODAY PAGE (Ethan picked design "DM · Today", 2026-11-18): one tile
 // per store, the two jobs (Spot Check, Confirm Fixes) with their counts, the
 // most-flagged listers this week and how the checks are doing. One request.
@@ -739,7 +761,9 @@ async function todayView(scope: Scope) {
     flagsView(scope, 1),
     scope.maySpot ? spotLatest(scope.stores) : Promise.resolve([] as any[]),
   ]);
+  const bfLeft = scope.corp ? await backfillCounts(scope) : {} as Record<string, number>;
   const stores = scope.stores.map(st => ({
+    backfillLeft: bfLeft[st] || 0,
     store: st, toFix: counts.counts[st] || 0, fixedToday: fixed[st] || 0,
     sentBack: cards.filter((c: any) => c.store_code === st).length,
     fullLeft: ready[st]?.ready || 0, fullMissed: ready[st]?.missed || 0, fullPassed: ready[st]?.passed || 0,
@@ -751,6 +775,7 @@ async function todayView(scope: Scope) {
   return { scope: { name: scope.name, stores: scope.stores }, day: ctDay(), stores,
            fullLeft: stores.reduce((n, s) => n + s.fullLeft, 0), fullMissed: stores.reduce((n, s) => n + s.fullMissed, 0),
            fullPassed: stores.reduce((n, s) => n + s.fullPassed, 0),
+           backfillLeft: stores.reduce((n, s) => n + s.backfillLeft, 0),
            spotLeft: spot.filter((p: any) => p.result === "pending").length, spotTotal: spot.length,
            spotKinds: spot.reduce((o: any, p: any) => { o[p.kind] = (o[p.kind] || 0) + 1; return o; }, {}),
            confirm: confirm.length,
@@ -931,7 +956,7 @@ async function pickSpotMixed(day: string): Promise<Record<string, unknown>> {
       for (const t of await rows(`listing_title_reviews?store_code=eq.${st}&product_id=in.${chunk}&status=eq.clean&select=product_id`)) {
         cand.title.push({ k: `${st}|${t.product_id}`, said: "The title check found nothing to change in this title" });
       }
-      for (const d of await rows(`listing_details?store_code=eq.${st}&product_id=in.${chunk}&status=eq.clean&test=is.false&select=product_id`)) {
+      for (const d of await rows(`listing_details?store_code=eq.${st}&product_id=in.${chunk}&status=eq.clean&test=is.false&backfill=is.false&select=product_id`)) {
         cand.details.push({ k: `${st}|${d.product_id}`, said: "The details check found every field matching the photos" });
       }
       const mis = new Set((await rows(`collection_misfiled?store_code=eq.${st}&product_id=in.${chunk}&select=product_id`)).map((m: any) => m.product_id));
@@ -2014,7 +2039,9 @@ Deno.serve(async (req: Request) => {
       if (view === "counts") return json(await countsView(scope));
       if (view === "queue") {
         if (!scope.mayFix && !scope.maySpot) return json({ error: "forbidden" }, 403);
-        return json(await queueView(scope, store));
+        const bf = url.searchParams.get("backfill") === "1";
+        if (bf && !scope.corp) return json({ error: "forbidden", detail: "The backfill list is the DM's." }, 403);
+        return json(await queueView(scope, store, bf));
       }
       // VIEW LISTING — every role with the queue or the spot check, its own stores.
       if (view === "listing") {

@@ -3720,9 +3720,22 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
                              byNames = false): Promise<Row[]> {
   // Paged, and ORDERED — an unordered paged read can repeat or skip rows
   // between pages, because Postgres makes no promise about row order without it.
-  const cat: any[] = await allRows(
-    `ebay_catalog?store_code=eq.${store}&quantity=gt.0&online_published=is.true`
-    + `&select=store_code,sku,product_id,title,price,quantity&order=sku`);
+  // ⚠️ ONLINE STORE *OR* eBAY (Ethan, 2026-12-02). This read used to take
+  // online_published only, while listing_title_queue (0189) shows a finding for
+  // a listing live on EITHER channel — so ~170 eBay-only listings (WSP had 60)
+  // were never swept or name-checked at all, and the queue could never show
+  // them anything. Same rule as the queue now: in stock, and live on the online
+  // store or on eBay (ebay_live by SKU — and since a product is one title,
+  // any of its SKUs being live on eBay brings the whole product in).
+  const [allCat, liveSkus]: [any[], any[]] = await Promise.all([
+    allRows(`ebay_catalog?store_code=eq.${store}&quantity=gt.0`
+      + `&select=store_code,sku,product_id,title,price,quantity,online_published&order=sku`),
+    allRows(`ebay_live?store_code=eq.${store}&select=sku&order=sku`),
+  ]);
+  const onEbay = new Set<string>(liveSkus.map((r: any) => r.sku));
+  const liveProducts = new Set<string>(allCat.filter((c: any) => c.online_published || onEbay.has(c.sku))
+    .map((c: any) => c.product_id));
+  const cat = allCat.filter((c: any) => liveProducts.has(c.product_id));
   const seen: any[] = await allRows(
     `listing_title_reviews?store_code=eq.${store}`
     + `&select=product_id,swept_at,market_at,asked_at,asked_title,status,current_title`
@@ -4446,7 +4459,7 @@ function marketQuery(title: string): string {
 
 async function queueFor(store: string) {
   const q: any[] = await rows(
-    `listing_title_queue?store_code=eq.${store}`
+    `listing_title_queue?store_code=eq.${store}&backfill=is.false`
     + `&select=product_id,sku,current_title,suggested_title,findings,basis,confidence,`
     + `comps,category_name,ebay_title,severity,price,quantity,swept_at,lister_tag,`
     + `returned_note,returned_by,returned_at`
@@ -4956,7 +4969,7 @@ async function totals(stores: string[]): Promise<Record<string, number>> {
   for (const s of stores) {
     // Head-only count: the queue payload is up to 250 rows and this runs on a
     // timer on every dashboard load.
-    const res = await sb(`listing_title_queue?store_code=eq.${s}&select=product_id`, {
+    const res = await sb(`listing_title_queue?store_code=eq.${s}&backfill=is.false&select=product_id`, {
       headers: { Prefer: "count=exact", Range: "0-0" },
     });
     const cr = res.headers.get("content-range") || "";
@@ -4971,7 +4984,7 @@ async function worstFor(stores: string[]): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const s of stores) {
     const r: any[] = await rows(
-      `listing_title_queue?store_code=eq.${s}&select=severity&order=severity.desc&limit=1`);
+      `listing_title_queue?store_code=eq.${s}&backfill=is.false&select=severity&order=severity.desc&limit=1`);
     out[s] = r[0]?.severity || 0;
   }
   return out;

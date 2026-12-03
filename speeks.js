@@ -68149,7 +68149,7 @@ function _ecSyncChrome() {
         if (total) bits.push(`${total} To Submit`);
         else if (toFile) bits.push(`${toFile} Item${toFile === 1 ? '' : 's'} To Submit`);
         sub.textContent = _lrDmPage() && _ecView === 'cats'
-            ? `Listing Review · ${_lrMode === 'store' ? (_ecStore || '') : 'District'}`
+            ? `${_lrMode === 'store' && _fqBackfill ? 'Full Listing Review' : 'Listing Review'} · ${_lrMode === 'store' ? (_ecStore || '') : 'District'}`
             : _ecView === 'cats'
             ? `${_ecStore || ''} · ${bits.length ? bits.join(' · ') : 'All Clear'}`
             : _ecView === 'health' ? 'Every store, at a glance'
@@ -70573,6 +70573,11 @@ window.pqRecheck = pqRecheck;
 const LR_URL = `${_BASE}/listing-review`;
 
 let _fqData = null;      // listing-review ?view=queue for _ecStore
+// THE BACKFILL (0226, Ethan 2026-12-02): the DM's Full Listing Review opens the
+// SAME store list, holding only the old listings' title and details findings
+// from his December backfill ("present these listings to me in the way that a
+// store would see it"). Those never reach the store's own list, never flag.
+let _fqBackfill = false;
 let _fqErr = null;
 const _fqBusy = new Set();
 let _fqSel = null;       // the listing open on the right
@@ -70611,7 +70616,7 @@ const _lrDmPage = () => _lrMayFix() && _lrMaySpot();
 
 async function _fqLoad() {
     if (!_lrMayFix()) { _fqData = null; _fqErr = null; return; }
-    try { _fqData = await _lrFetch(`?view=queue&store=${encodeURIComponent(_ecStore || '')}`); _fqErr = null; }
+    try { _fqData = await _lrFetch(`?view=queue&store=${encodeURIComponent(_ecStore || '')}${_fqBackfill ? '&backfill=1' : ''}`); _fqErr = null; }
     catch (e) { _fqData = null; _fqErr = e.message || String(e); }
 }
 async function _fqReload() { await _fqLoad(); _fqRender(); }
@@ -71730,8 +71735,19 @@ function _frReadyOf(st) { return (((_tdData && _tdData.stores) || []).find(x => 
 // card says so instead of offering Start. Set _FR_PAUSED false with it.
 let _FR_PAUSED = true;   // a let, so the checks can try it both ways
 function _tdFullJob(t) {
-    if (_FR_PAUSED) return `<div class="lr-job lr-job-off lr-job-paused"><div class="lr-job-t"><span class="lr-k">Full Listing Review</span>
-        <b>Paused</b><span>The Details Check and the picture check cover the daily reviews now. No new listings are picked.</span></div></div>`;
+    // While the daily ten stay paused, this card is the December BACKFILL: old
+    // listings the tools never graded, per store, opened as the store's list.
+    if (_FR_PAUSED) {
+        const left = t.backfillLeft || 0;
+        const per = _LR_STORES.filter(s => t.stores.some(x => x.store === s)).map(s => {
+            const n = (t.stores.find(x => x.store === s) || {}).backfillLeft || 0;
+            return `<button type="button" class="lr-store-n${n ? '' : ' lr-store-n-off'}" onclick="lrOpenBackfill('${s}')">${s} <b>${n}</b></button>`;
+        }).join('');
+        return `<div class="lr-job ${left ? 'lr-job-go' : 'lr-job-off'}"><div class="lr-job-t"><span class="lr-k${left ? ' lr-k-go' : ''}">Full Listing Review</span>
+            <b>${left ? `${left} Old Listing${left === 1 ? '' : 's'} To Fix` : 'All Caught Up'}</b>
+            <div class="lr-store-ns">${per}</div>
+            <span>Old Listings The Checks Never Graded. Only You See These, And They Never Count As A Flag.</span></div></div>`;
+    }
     const ready = t.fullLeft || 0, missed = t.fullMissed || 0;
     const per = _LR_STORES.filter(s => t.stores.some(x => x.store === s)).map(s => {
         const n = _frReadyOf(s);
@@ -72135,7 +72151,9 @@ function _dmHtml() {
 }
 
 function lrSetMode(m) { _lrMode = m; if (m === 'today') _spLoad().then(ecRender); if (m === 'spot') { _spData = null; _spListErr = null; } ecRender(); _ecSyncChrome(); window.scrollTo({ top: 0 }); }
-async function lrOpenStore(st) {
+function lrOpenBackfill(st) { return lrOpenStore(st, true); }
+async function lrOpenStore(st, backfill) {
+    _fqBackfill = !!backfill;
     _ecStore = st; _fqSel = null; _fqFilter = 'all'; _fqWaitView = false; _lrMode = 'store';
     _fqData = null; ecRender();
     // The whole page reloads for the new store, so the Tool Views and the
@@ -73129,7 +73147,7 @@ function _frHtml() {
     return head + `<div class="lr-split lr-fr">${list}<section class="lr-detail">${mid}</section>${side}</div>`;
 }
 
-Object.assign(window, { lrSetMode, lrOpenStore, cfSkip,
+Object.assign(window, { lrSetMode, lrOpenStore, lrOpenBackfill, cfSkip,
     cfConfirm, cfSendBack, flSetWeek });
 
 

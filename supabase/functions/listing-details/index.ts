@@ -109,6 +109,20 @@ async function sb(path: string, init: RequestInit = {}) {
   return res;
 }
 const rows = async (path: string) => await (await sb(path)).json();
+// ⚠️ PostgREST STOPS AT 1,000 ROWS whatever `limit=` says. Every read that can
+// pass that (a store's in-stock catalogue, eBay's live list, this table once
+// the December backfill filled it — 0226) pages through Range. The path must
+// carry an `order=` so pages neither repeat nor skip rows.
+async function allRows(path: string, size = 1000): Promise<any[]> {
+  const out: any[] = [];
+  for (let from = 0; ; from += size) {
+    const page = await (await sb(path, { headers: { Range: `${from}-${from + size - 1}`, "Range-Unit": "items" } })).json();
+    if (!Array.isArray(page) || !page.length) break;
+    out.push(...page);
+    if (page.length < size) break;
+  }
+  return out;
+}
 const enc = encodeURIComponent;
 
 function secretOk(url: URL): boolean {
@@ -901,7 +915,7 @@ const listerTag = (tags: string[]) => tags.find(t => /^[A-Z][a-z]*[A-Z][A-Za-z]+
 
 // --- checking listings ----------------------------------------------------------------
 
-async function check(store: string, ids: string[], opts: { test?: boolean; dry?: boolean; autofill?: boolean } = {}) {
+async function check(store: string, ids: string[], opts: { test?: boolean; dry?: boolean; autofill?: boolean; backfill?: boolean } = {}) {
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not set");
   const client = new Anthropic({ apiKey });
@@ -923,7 +937,7 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
       const f = toFindings(l, answer, photosOk);
       const kind = f.relist ? "relist" : rowCount(f) ? "details" : "clean";
       const row = { store_code: store, product_id: l.id, sku: l.sku, title: l.title, price: l.price, kind,
-        status: kind === "clean" ? "clean" : "open", findings: f, lister_tag: listerTag(l.tags), test: !!opts.test,
+        status: kind === "clean" ? "clean" : "open", findings: f, lister_tag: listerTag(l.tags), test: !!opts.test, backfill: !!opts.backfill,
         stamp: JSON.stringify([l.title, l.photos.map(p => p.split("?")[0])]).slice(0, 2000), model: MODEL,
         cost_usd: Math.round(cost * 1e5) / 1e5, checked_at: new Date().toISOString(),
         decisions: null, note: null, decided_by: null, decided_at: null, triaged_at: null, triaged_by: null };
@@ -931,7 +945,9 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
         await sb("listing_details?on_conflict=store_code,product_id", { method: "POST",
           headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(row) });
         // The flag, now — not when (or if) the store answers. See the header.
-        if (!opts.test && (kind === "relist" || (kind === "details" && flagWorthy(f))))
+        // ⚠️ NEVER FOR THE BACKFILL (0226, Ethan 2026-12-02: "no flags on these
+        // since these are way in the past") — those cards are the DM's alone.
+        if (!opts.test && !opts.backfill && (kind === "relist" || (kind === "details" && flagWorthy(f))))
           await addFlag(store, l.id, kind === "relist" ? "relist" : "details", row.lister_tag, l.createdAt);
         // ⚠️ THE AUTOMATIC N/As ARE WRITTEN WITH NO CARD (his rule), on real
         // rows only, and only while DETAILS_AUTOFILL_ON=1.
@@ -946,7 +962,7 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
   for (let i = 0; i < ids.length; i += CONCURRENCY) await Promise.all(ids.slice(i, i + CONCURRENCY).map(one));
   if (ids.length && !opts.dry) {
     await sb("ai_usage_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({
-      tool: opts.test ? "listing-details:test" : "listing-details", store_code: store, model: MODEL, effort: EFFORT,
+      tool: opts.test ? "listing-details:test" : opts.backfill ? "listing-details:backfill" : "listing-details", store_code: store, model: MODEL, effort: EFFORT,
       batches: 1, items: ids.length, input_tokens: 0, output_tokens: 0, cost_usd: Math.round(spent * 1e4) / 1e4 }) }).catch(() => {});
   }
   return { store, checked: results.length, cost_usd: Math.round(spent * 1e4) / 1e4, results };
@@ -961,20 +977,23 @@ async function candidates(store: string): Promise<string[]> {
   const cat = await rows(`ebay_catalog?store_code=eq.${store}&quantity=gt.0&product_created_at=gte.${enc(since)}`
     + `&select=product_id,sku,online_published&order=product_created_at.desc&limit=500`);
   if (!cat.length) return [];
-  const live = new Set((await rows(`ebay_live?store_code=eq.${store}&select=sku&limit=5000`)).map((r: any) => r.sku));
-  const done = new Set((await rows(`listing_details?store_code=eq.${store}&select=product_id&limit=5000`)).map((r: any) => r.product_id));
+  const live = new Set((await allRows(`ebay_live?store_code=eq.${store}&select=sku&order=sku`)).map((r: any) => r.sku));
+  const done = new Set((await allRows(`listing_details?store_code=eq.${store}&select=product_id&order=product_id`)).map((r: any) => r.product_id));
   return [...new Set(cat.filter((c: any) => (c.online_published || live.has(c.sku)) && !done.has(c.product_id)).map((c: any) => c.product_id as string))].slice(0, RUN_MAX);
 }
 
 // Re-lists the store says are done close once the old listing is off sale;
 // open cards whose listing sold or ended close too (nothing left to fix).
 async function settle() {
-  const open = await rows(`listing_details?status=in.(open,waiting,fixed)&test=is.false&select=store_code,product_id,status,kind,lister_tag&limit=2000`);
+  const open = await allRows(`listing_details?status=in.(open,waiting,fixed)&test=is.false&select=store_code,product_id,status,kind,lister_tag&order=store_code,product_id`);
   let closed = 0;
   for (const st of STORES) {
     const mine = open.filter((r: any) => r.store_code === st);
     if (!mine.length) continue;
-    const cat = await rows(`ebay_catalog?store_code=eq.${st}&quantity=gt.0&select=product_id&limit=10000`);
+    // Paged: LEE alone holds more than 1,000 in-stock rows, and a short read
+    // here closes real cards as "sold".
+    const cat = await allRows(`ebay_catalog?store_code=eq.${st}&quantity=gt.0&select=product_id&order=sku`);
+    if (!cat.length) continue;   // a failed or empty read never closes a store's cards
     const onSale = new Set(cat.map((c: any) => c.product_id));
     for (const r of mine) {
       if (onSale.has(r.product_id)) continue;
@@ -1202,7 +1221,12 @@ Deno.serve(async (req: Request) => {
       if (!STORES.includes(store)) return json({ error: "pass ?store=" }, 400);
       const ids = (url.searchParams.get("ids") || "").split(",").map(s => s.trim()).filter(Boolean).slice(0, 12)
         .map(s => s.startsWith("gid://") ? s : `gid://shopify/Product/${s}`);
-      return json(await check(store, ids, { test: url.searchParams.get("test") === "1", dry: url.searchParams.get("dry") === "1" }));
+      // &backfill=1 (0226): an OLD listing for the DM's December backfill — the
+      // card shows only in his Full Listing Review and is never a flag. The
+      // automatic N/As follow DETAILS_AUTOFILL_ON exactly as the nightly run.
+      const backfill = url.searchParams.get("backfill") === "1";
+      return json(await check(store, ids, { test: url.searchParams.get("test") === "1", dry: url.searchParams.get("dry") === "1",
+        backfill, autofill: backfill && Deno.env.get("DETAILS_AUTOFILL_ON") === "1" }));
     }
     if (url.searchParams.get("recheck") === "1") {
       if (!secretOk(url)) return json({ error: "forbidden" }, 403);
