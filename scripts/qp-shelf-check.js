@@ -107,6 +107,23 @@ t('Five-Star Reviews: the count, and where the month is tracking', function () {
     } finally { window._qpMyStore = keep; if (role === null) sessionStorage.removeItem('speeksUserRole'); else sessionStorage.setItem('speeksUserRole', role); }
 });
 
+t('Five-Star Reviews on the 1st counts the new month, not the report\'s stale MTD', function () {
+    // PayMore's report for the 1st still carries last month's running total
+    // (Dec 1, 2026: BAL 36 = Nov 34 + 2). The card must read 2, not 36.
+    var d = { today: '2026-12-02', np: [], facts: [
+        { store: 'BAL', date: '2026-11-30', five_star_today: 0, five_star_mtd: 34, reviews_today: 0 },
+        { store: 'BAL', date: '2026-12-01', five_star_today: 2, five_star_mtd: 36, reviews_today: 2 },
+    ] };
+    var a = _qpReviewsOf(d, 'BAL').stars;
+    if (a !== 2) return 'Dec 1 read ' + a;
+    // From the 2nd on, the report's own MTD is right (and includes Sundays).
+    d.today = '2026-12-04';
+    d.facts.push({ store: 'BAL', date: '2026-12-03', five_star_today: 1, five_star_mtd: 4, reviews_today: 1 });
+    var b = _qpReviewsOf(d, 'BAL').stars;
+    if (b !== 4) return 'Dec 3 read ' + b;
+    return true;
+});
+
 t('a saved Goal Pace / Google Reviews reads as % to Goal / Five-Star Reviews, once each', function () {
     var keep = window._qpSaved;
     try {

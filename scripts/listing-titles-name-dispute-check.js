@@ -560,5 +560,49 @@ console.log('\n== 10. LEE denials, 2026-11-17/19: #ABA, and WiFi Only on purpose
     }
 }
 
+console.log('\n== 11. Denials of 2026-11-25/12-01: a label prefix, a short model, a colour ==');
+{
+    // Peavey DM 112 (LEE MO01-6404A-E10): the label reads Item#03614480 and the
+    // title says 03614480. The label check offered the prefix plus its doubt.
+    const PEAVEY = 'Peavey DM 112 PA Speaker Black 03614480';
+    const pv = run(PEAVEY, { verdict: 'wrong', wrong_text: '03614480',
+        correct_text: 'Item#03614480... label shows 03614480 with possible digit difference', source: 'label',
+        photo: { answer: 'ours', photo: 4, seen: 'the label reads Item#03614480' } },
+        { Brand: 'Peavey', Model: 'DM 112', MPN: '03614480' });
+    ok(pv.findings.length === 0 && pv.title === PEAVEY, 'Peavey: a prefix plus a doubt is not a correction', JSON.stringify(pv.findings));
+    // The same number with only the label prefix is the title again.
+    const pv2 = run(PEAVEY, { verdict: 'wrong', wrong_text: '03614480', correct_text: 'Item#03614480' },
+        { Brand: 'Peavey', MPN: '03614480' });
+    ok(pv2.findings.length === 0, 'Peavey: "Item#03614480" is the title again', JSON.stringify(pv2.findings));
+
+    // Samsung T9 microSD (LEE MO01-6316C-QTY2-E8): Model = T9 states it outright,
+    // so outside knowledge cannot call it wrong — at most a dispute.
+    const T9 = 'New Samsung T9 128GB 200MB/s V30 microSDXC 4K MB-MH128T';
+    const t9 = run(T9, { verdict: 'wrong', wrong_text: 'T9', correct_text: 'PRO Plus',
+        why: 'The T9 is a portable USB SSD, not a microSDXC card' },
+        { Brand: 'Samsung', Model: 'T9', MPN: 'MB-MH128T', Type: 'microSDXC' });
+    ok(!t9.findings.some(f => f.code === 'name-wrong'), 'T9: not "wrong" when Model = T9', JSON.stringify(t9.findings.map(f => f.code)));
+    ok(t9.title === T9 && !t9.fixable, 'T9: no one-click swap', t9.title);
+    // …and when the photos show the listing is right, nothing at all.
+    const t9p = run(T9, { verdict: 'wrong', wrong_text: 'T9', correct_text: 'PRO Plus',
+        photo: { answer: 'listing', photo: 1, seen: 'the card reads microSDXC UHS-I Card T9' } },
+        { Brand: 'Samsung', Model: 'T9', MPN: 'MB-MH128T' });
+    ok(t9p.findings.length === 0, 'T9: photo 1 shows T9, so nothing to report', JSON.stringify(t9p.findings));
+    // A two-letter word inside a longer field still does not vouch for anything.
+    const ii = run('Sony Alpha a7 II Camera', { verdict: 'wrong', wrong_text: 'II', correct_text: 'III', why: 'x' },
+        { Brand: 'Sony', Model: 'Alpha a7 IV' });
+    ok(!ii.findings.some(f => f.code === 'name-disputed'), 'a short word only counts as the WHOLE field', JSON.stringify(ii.findings.map(f => f.code)));
+
+    // Lenovo dock (MPL MO03-3488A-R2R3): "Black" is right; the fix only described it.
+    const DOCK = 'Lenovo ThinkPad 100W Thunderbolt 4 Laptop Docking Station Black';
+    const dk = run(DOCK, { verdict: 'wrong', wrong_text: 'Black', correct_text: 'Black top with red bottom panel',
+        photo: { answer: 'other', photo: 10, seen: "the dock's underside plate is red", should_say: 'Black top with red bottom panel' } },
+        { Brand: 'Lenovo', Color: 'Black' });
+    ok(dk.findings.length === 0 && dk.title === DOCK, 'dock: a colour described at more length is not a correction', JSON.stringify(dk.findings));
+    // A real colour error still reports.
+    const blue = run('Apple iPhone 13 128GB Blue', { verdict: 'wrong', wrong_text: 'Blue', correct_text: 'Midnight', why: 'photo shows black' }, {});
+    ok(blue.findings.length === 1, 'a real colour error still reports', JSON.stringify(blue.findings.map(f => f.code)));
+}
+
 console.log('\n' + (fails ? fails + ' FAILED' : 'all passed') + '\n');
 process.exit(fails ? 1 : 0);

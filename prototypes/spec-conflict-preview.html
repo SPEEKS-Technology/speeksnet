@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spec Conflict Preview</title>
+<link rel="stylesheet" href="../styles.css?v=preview">
+<style>
+  /* Throwaway preview (prototypes/ is never linked from the app). The card is
+     drawn by the real _fqFixHtml from speeks.js; the full-listing popup is the
+     real openListingView with _lrFetch stubbed to a made-up listing. Nothing
+     here calls Supabase or Shopify, and no button saves anything. */
+  body { background:#f1f5f9; padding:24px 16px 40px; display:block; }
+  .pv-wrap { max-width:760px; margin:0 auto; }
+  .pv-wrap h1 { font-size:18px; color:#0f172a; margin:0 0 12px; }
+  .pv-card { padding:18px !important; overflow:visible !important; background:#fff; border-radius:14px; }
+</style>
+</head>
+<body>
+<div class="pv-wrap">
+  <h1>Title vs Spec Table — Fix Queue card</h1>
+  <div class="cb-panel pv-card" id="pv"></div>
+</div>
+<script>
+  // A preview-only session so the page's own sign-in gate stays put. The
+  // network calls it starts fail harmlessly (no PIN).
+  sessionStorage.setItem('speeksUnlocked', 'true');
+  sessionStorage.setItem('speeksUserRole', 'manager');
+  sessionStorage.setItem('speeksUserName', 'Preview');
+</script>
+<script src="../speeks.js?v=preview"></script>
+<script>
+  _lrFetch = async () => ({
+    title: 'iBuyPower Gaming PC Intel i7-12700F 16GB RAM 512GB SSD RTX 3060',
+    sku: 'MO03-3650A-E4', lister: 'Jordan', price: 899.99, createdAt: '2026-11-28',
+    photos: [],
+    descriptionHtml: `<p><b>iBuyPower Gaming PC Intel i7-12700F 16GB RAM 512GB SSD RTX 3060</b></p>
+      <table><tbody>
+        <tr><td>Brand</td><td>iBuyPower</td></tr>
+        <tr><td>Model</td><td>SlateMR 229a</td></tr>
+        <tr><td>Processor</td><td>Intel Core i7-12700F</td></tr>
+        <tr><td>RAM Size</td><td>16 GB</td></tr>
+        <tr><td>Storage 1</td><td>1 TB</td></tr>
+        <tr><td>Storage Type</td><td>SSD</td></tr>
+        <tr><td>Graphics</td><td>NVIDIA GeForce RTX 3060</td></tr>
+        <tr><td>Operating System</td><td>Windows 11 Home</td></tr>
+        <tr><td>Condition Notes</td><td>Light scuffs on the top panel.</td></tr>
+      </tbody></table>
+      <p>Tested and working. Ships in 1 business day.</p>`,
+    included: 'Power Cable', notIncluded: 'Keyboard, Mouse'
+  });
+  const l = { kind: 'title', severity: 3,
+    current: 'iBuyPower Gaming PC Intel i7-12700F 16GB RAM 512GB SSD RTX 3060', suggested: null,
+    findings: [{ code: 'spec-conflict', says: 'The title says 512GB but the spec table says 1 TB.',
+      pick: { field: 'Storage 1', specSays: '1 TB', specIfTitle: '512 GB', titleSays: '512GB',
+        titleIfSpec: 'iBuyPower Gaming PC Intel i7-12700F 16GB RAM 1TB SSD RTX 3060' } }] };
+  document.getElementById('pv').innerHTML = _fqFixHtml({ productId: 'p1', photos: [] }, l, 'MPL');
+</script>
+</body>
+</html>

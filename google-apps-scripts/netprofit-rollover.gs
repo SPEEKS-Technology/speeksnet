@@ -24,6 +24,13 @@
 // The TTL block is never touched at all: it is derived from the five stores and
 // clearing it would replace working formulas with blanks.
 //
+// Anything added to the tab by hand rides along for free because of this. Paul's
+// fee-percentage table (Nov 2026: "eBay Fee's / Shipping Fee's / CC Fee's" in
+// I42:J44 of every block, TTL included) is formulas on the tab's own TTL row,
+// so the copy brings it over and the clear never reaches it. Keep it that way:
+// put a cell in the clear list only if a writer fills it, and a hand-added
+// table must be formulas — a typed value would carry last month's number.
+//
 // ⚠️ AND THE NOTES GO TOO. copyTo() carries notes verbatim, which is how the
 // Sales Summary ended up needing mrfClearCarriedNotes() — September inheriting
 // "MC mirror-back fix (Aug 26)" on its own 26th, explaining an incident that

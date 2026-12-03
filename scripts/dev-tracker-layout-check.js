@@ -17,7 +17,16 @@ window.DEV_NO_BOOT = true;
 // the harness page has a scrollbar the real one (overflow: hidden) never shows.
 (function () { var st = document.createElement('style'); st.textContent = '*{animation:none!important;transition:none!important}'; document.head.appendChild(st); })();
 var VW = function () { return document.documentElement.clientWidth; };
-Dev.stub(function (url, body) { return body === undefined ? new Promise(function () {}) : Promise.resolve({ success: true, key: body.action === 'mcp_key_create' ? 'sndev_' + new Array(44).join('x') : undefined, keys: /^mcp_key/.test(body.action) ? [{ id: 1, label: 'A label long enough to need cutting short on a phone screen, really', hint: 'xxxx', created_at: new Date().toISOString(), last_used_at: new Date().toISOString() }] : undefined }); });
+// merge_branch (SN-1005) answers with a preview as long as it can get: a long
+// branch, long ship lines, a pile of checks, a PR — the dialog has to hold it.
+function mergePreview() {
+    var ships = [], warns = [];
+    for (var i = 0; i < 9; i++) ships.push('SN-' + (600 + i) + ' Supercalifragilisticexpialidocious-callback-refresh-after-match-v2-with-no-spaces-at-all');
+    for (var j = 0; j < 7; j++) warns.push('supabase/functions/some-edge-function-with-a-very-long-name-' + j + '/index.ts changed — deploy it (it goes live when deployed, not when merged)');
+    return { success: true, preview: true, branch: LONGBR, ahead: 117, behind: 210, pr: { number: 576, url: LONG, title: LONG, mergeable: false },
+        ships: ships, blockers: ['GitHub says it conflicts with pre-release — merge pre-release into the branch and fix the conflicts first.'], warnings: warns, confirm: 'merge ' + LONGBR + ' into pre-release' };
+}
+Dev.stub(function (url, body) { return body === undefined ? new Promise(function () {}) : body.action === 'merge_branch' ? Promise.resolve(mergePreview()) : Promise.resolve({ success: true, key: body.action === 'mcp_key_create' ? 'sndev_' + new Array(44).join('x') : undefined, keys: /^mcp_key/.test(body.action) ? [{ id: 1, label: 'A label long enough to need cutting short on a phone screen, really', hint: 'xxxx', created_at: new Date().toISOString(), last_used_at: new Date().toISOString() }] : undefined }); });
 
 var LONG = 'https://github.com/SPEEKS-Technology/speeksnet/blob/pre-release/supabase/functions/b2b-deals/index.ts#L1234-L1290';
 var LONGBR = 'Main-December-Update-2---Ethan-and-a-much-longer-name-than-anyone-would-type';
@@ -258,4 +267,35 @@ t('layout @' + W + ': pre-release dragged wide still fits, and the branches keep
     Dev.resetWidth('pre');
     if (bad.length) return bad.slice(0, 3).join('; ');
     return lanes >= 340 || 'branches squeezed to ' + Math.round(lanes);
+});
+t('layout @' + W + ': a branch column\'s Merge button sits inside its footer', function () {
+    stage();
+    var btn = document.querySelector('.dv-lane[data-lane="' + LONGBR + '"] .dv-lane-merge');
+    if (!btn) return 'no Merge button on the long branch';
+    var r = btn.getBoundingClientRect(), f = btn.parentElement.getBoundingClientRect();
+    if (!r.width || !r.height) return 'Merge drawn at zero size';
+    return (r.left >= f.left - 1 && r.right <= f.right + 1) || 'Merge pokes out of the footer';
+});
+// The preview arrives a tick after the dialog opens, and the sync checks above
+// restage (and close modals) as they go — so this opens its own, afterwards.
+t('layout @' + W + ': the Merge dialog holds a long preview, and its buttons stay on screen', function () {
+    return new Promise(function (r) { setTimeout(r, 50); }).then(function () {
+        stage();
+        Dev.mergeBranch(LONGBR);
+        return new Promise(function (r) { setTimeout(r, 20); });
+    }).then(function () {
+        var m = document.querySelector('.dv-merge');
+        if (!m) return 'no Merge dialog';
+        if (!/conflicts with pre-release/.test(m.textContent)) return 'the preview never drew';
+        var r = m.getBoundingClientRect();
+        var foot = m.querySelector('.dv-modal-foot').getBoundingClientRect();
+        var yes = m.querySelector('[data-yes]').getBoundingClientRect(), no = m.querySelector('[data-no]').getBoundingClientRect();
+        var bad = spills(m);
+        var H = window.innerHeight;
+        Dev.closeModal();
+        if (r.left < 0 || r.right > VW() + 1) return 'dialog off screen sideways';
+        if (foot.bottom > H + 1) return 'buttons below the window (' + Math.round(foot.bottom) + ' > ' + H + ')';
+        if (!yes.width || !no.width || yes.right > r.right + 1) return 'a button squeezed or pushed out';
+        return !bad.length || bad.slice(0, 3).join('; ');
+    });
 });

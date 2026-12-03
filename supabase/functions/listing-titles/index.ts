@@ -13,6 +13,7 @@
 //     POST {action:"fields"|"fields-preview", store, productId, fields}
 //          the same corrections alone, on a reviewed listing (title untouched)
 //     POST {action:"deny",    store, productId, reason}
+//     POST {action:"recheck", store, productId}   the store fixed it in Shopify — rules on the live title (free)
 //
 //   THE SWEEP, ?secret= :
 //     ?sweep=1&store=OVL                    DRY RUN: what it would queue
@@ -1767,6 +1768,53 @@ function soldWifiOnly(wrong: string): boolean {
   return /\bwi-?\s?fi\s*only\b/i.test(wrong);
 }
 
+// ⚠️ A CORRECTION THAT IS THE TITLE AGAIN, OR A GUESS, IS NOT A CORRECTION.
+// LEE's Peavey DM 112 (MO01-6404A-E10, denied 12-01 "it uses the exact model
+// information of this speaker"): photo 4's label reads "Item#03614480", the
+// title says "03614480", and the label check offered "Item#03614480... label
+// shows 03614480 with possible digit difference" — the same number with the
+// label's own prefix, then its doubt written into the title. A correction is
+// junk when, with a label prefix taken off, it IS the text it replaces, or when
+// it hedges ("possible", "appears", an ellipsis): nobody types a doubt into a
+// title. analyse drops it; labelVerdict never makes one.
+function nameFixJunk(wrong: string, right: string): boolean {
+  const fix = String(right || "").trim();
+  if (!fix) return false;
+  if (/\.\.\.|…|\b(possibl[ey]|probably|perhaps|maybe|appears?|seems?|likely|unclear|smudged|illegible|hard to read)\b/i.test(fix)) return true;
+  const squash = (s: string) => s.toLowerCase().replace(/[\s\-_.#:]/g, "");
+  const bare = fix.replace(/^(item|model|part|p\/n|pn|mpn|sku|s\/n|serial|cat|product)\s*(no\.?|number|#|:)?\s*[#:]?\s*/i, "");
+  return squash(bare) === squash(wrong) || squash(fix) === squash(wrong);
+}
+
+// ⚠️ COLOUR IS NOT A NAME, AND A DESCRIPTION IS NOT A CORRECTION. MPL's Lenovo
+// ThinkPad Thunderbolt 4 dock (MO03-3488A-R2R3, denied 11-25 "its black"): the
+// dock is black with a red plate underneath (photo 10), and the name check
+// offered to replace "Black" with "Black top with red bottom panel". The title's
+// colour was right; the "fix" only described the item at more length. So when
+// the text in question is nothing but colour words and the correction keeps it
+// and adds to it, there is nothing wrong to report. (A real colour error —
+// "Blue" for a black one — does not keep the wrong word, and still reports.)
+const COLOR_WORDS = /^(black|white|silver|gr[ae]y|space|red|blue|navy|green|gold|rose|pink|purple|violet|yellow|orange|brown|beige|tan|graphite|midnight|starlight|charcoal|titanium|natural|bronze|copper|teal|cream|ivory|clear|transparent|matte|glossy|dark|light|and|\/|&)$/i;
+function colorElaboration(wrong: string, right: string): boolean {
+  const w = String(wrong || "").trim().split(/\s+/).filter(Boolean);
+  if (!w.length || !w.every(t => COLOR_WORDS.test(t))) return false;
+  const r = String(right || "").toLowerCase();
+  return r.includes(String(wrong).toLowerCase()) && r.trim().split(/\s+/).length > w.length;
+}
+
+// ⚠️ THE MODEL'S OWN JSON LEAKS INTO ITS SENTENCES. Two denials of 11-26/11-30
+// carried it to the store verbatim: the Samsung T9's "…T9 is Samsung's portable
+// external SSD model name.','check':''." and the Asus's "…inside the laptop.ate."
+// A sentence is cut at the first piece of serialised JSON, and a stray lowercase
+// fragment after its last full stop is dropped.
+function cleanModelText(s: string): string {
+  let t = String(s ?? "").trim();
+  const cut = t.search(/['"]\s*[,:]\s*['"]?\s*(check|why|mixup|evidence_\w+|correct_text|wrong_text|verdict|id)['"]?\s*:|['"],\s*['"]/i);
+  if (cut > 0) t = t.slice(0, cut);
+  t = t.replace(/([a-z]{3,})\.\s*[a-z]{1,4}\.?$/, "$1.").replace(/['",\s]+$/, "").trim();
+  return t;
+}
+
 // ⚠️ SAY WHICH CHARACTER. A part number corrected by one character reads as two
 // unrelated codes side by side ("85M81UC" → "8TM81UC"), and the reviewer either
 // hunts for the difference or does not. Naming it is what makes it checkable
@@ -2000,7 +2048,13 @@ async function checkNamesBatch(
     throw new Error("the name check returned nothing that matched its schema");
   }
   for (const r of parsed.results) {
-    if (r && typeof r.id === "string") out[r.id] = r as NameVerdict;
+    if (r && typeof r.id === "string") {
+      // Cleaned on the way in, so no sentence a store reads carries serialised
+      // JSON (see cleanModelText).
+      const v = { ...r } as NameVerdict;
+      for (const k of ["why", "mixup", "check", "correct_text"] as const) if (v[k]) (v as any)[k] = cleanModelText(v[k]);
+      out[r.id] = v;
+    }
   }
   // Reported all the way out to the sweep response so the bill is a number
   // somebody can read after a run, not an estimate in a commit message.
@@ -2178,6 +2232,12 @@ async function photoTiebreak(client: any, ask: {
 // asked about (candidatesFor), so the bill is per new listing, not per sweep.
 // ~$0.015 a listing on Sonnet (the tiebreak's measured rate, Oct 7 - Nov 4).
 const LABEL_MAX = 16;          // per store per run — see the deferral note at the call
+// ⚠️ THE DETAILS CHECK TAKES OVER (listing-details, 0218; Ethan, 2026-11-30): it
+// asks each new listing's photos about the title AND every spec field, so once
+// it is on (DETAILS_ON=1) the label check and the photo tiebreak here stop —
+// one switch launches the one and retires the other two. The name check
+// (text, no photos) keeps running.
+const DETAILS_TAKES_OVER = () => Deno.env.get("DETAILS_ON") === "1";
 const LABEL_CONCURRENCY = 8;
 
 const LabelAnswerSchema = z.object({
@@ -2266,6 +2326,8 @@ function labelVerdict(title: string, ms: LabelMismatch[], urls: string[],
     if (!Number.isInteger(n) || n < 1 || n > urls.length || !fetched[n - 1]) continue;
     if (squash(quote) === squash(fix)) continue;
     if (/[\[\]<>{}]|\b(actual|correct|real|proper|insert|unknown|tbd|xxx+|serial)\b/i.test(fix)) continue;
+    // The label's own prefix or a doubt is not a correction (see nameFixJunk).
+    if (nameFixJunk(quote, fix)) continue;
     const at = title.toLowerCase().indexOf(quote.toLowerCase());
     if (at < 0) continue;
     const wrong = title.slice(at, at + quote.length);
@@ -2582,7 +2644,23 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
             [...(driveTotal.get(u) || [])].some(x => tUnits.get(u)?.has(x)));
           if (other || total) continue;
         }
+        // ⚠️ BOTH ANSWERS, READY (Ethan, 2026-12-02: "two one-click buttons").
+        // We cannot tell which side is wrong, so there is still no suggested
+        // title — but when it is one number against one number, the card offers
+        // The Title Is Right (the field takes the title's number) and The Spec
+        // Table Is Right (the title takes the field's), each a single write.
+        let pick: Record<string, string> | undefined;
+        if (!isDrive && mine.size === 1 && vals.size === 1) {
+          const tNum = [...mine][0], sNum = [...vals][0];
+          const uAlt = unit === "in" ? 'in|inch|"' : unit === "w" ? "w|watt|watts" : unit;
+          const numRe = (n: string) => new RegExp(`(?<![\\d.])${n.replace(/\./g, "\\.")}(\\s?)(${uAlt})(?![a-z0-9])`, "i");
+          const titleIfSpec = original.replace(numRe(tNum), (_m, gap, u) => sNum + gap + u);
+          const specIfTitle = v.replace(numRe(sNum), (_m, gap, u) => tNum + gap + u);
+          if (titleIfSpec !== original && specIfTitle !== v && titleIfSpec.length <= EBAY_TITLE_MAX)
+            pick = { field: k, specSays: v, specIfTitle, titleSays: tNum + unit.toUpperCase(), titleIfSpec };
+        }
         findings.push({
+          ...(pick ? { pick } : {}),
           code: "spec-conflict",
           says: `The title says ${[...mine].join("/")}${unit === "in" ? '"' : unit.toUpperCase()} but this listing's own ${isDrive
               ? `drives say ${drives.join(" + ")}${driveTotal.size ? ` (${[...driveTotal.get("tb")!][0]}TB together)` : ""}`
@@ -2616,6 +2694,24 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     const hanging = /\s(of|the|and|for|with|in|on|to|by|from)\s*$/i
       .test(original.trim());
     if (opens !== closes || dangling || hanging) {
+      // ⚠️ A READY REPAIR WHEN THERE IS ONE (Ethan, 2026-12-02). Every live case
+      // stops inside PayMore's "(Platform, Year)" bracket — "Batman: The Enemy
+      // Within (Playstation 4," — and the handle was cut at the same place, so
+      // it cannot supply the rest. The repair drops the dangling comma or dash,
+      // puts the Release Year back from the spec table when the bracket stopped
+      // at its comma, and closes the bracket. A title cut on a joining word ("…
+      // Tears of the") has lost words nobody can guess: no suggestion.
+      if (!hanging) {
+        let fix = original.trim();
+        const yr = String(extra?.specs?.["Release Year"] || "").trim();
+        const atComma = /,\s*$/.test(fix);
+        fix = fix.replace(/[,\-–/(]\s*$/, "").trim();
+        const open: string[] = [];
+        for (const ch of fix) { if (ch === "(" || ch === "[") open.push(ch); else if ((ch === ")" || ch === "]") && open.length) open.pop(); }
+        if (open.length && atComma && /^(19|20)\d\d$/.test(yr) && open[open.length - 1] === "(" && !fix.includes(yr)) fix += `, ${yr}`;
+        fix += open.reverse().map(ch => ch === "(" ? ")" : "]").join("");
+        if (fix !== original && fix.length <= EBAY_TITLE_MAX) { title = fix; fixable = true; }
+      }
       findings.push({
         code: "truncated-title",
         says: opens !== closes
@@ -2666,7 +2762,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // check proves the model read the title; it proves nothing about whether the
     // model KNOWS the answer. This is the other half.
     const placeholder = /[\[\]<>{}]|\b(actual|correct|real|proper|insert|unknown|tbd|xxx+)\b/i
-      .test(right);
+      .test(right) || nameFixJunk(wrong, rawRight);
     // No finding is pushed, so the sweep's own check — a non-ok verdict that
     // produced no name finding — counts it as `unverified`, exactly like a quote
     // that could not be located. Same failure, same counter, one rate to watch.
@@ -2800,8 +2896,8 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // panel can put the picture beside the sentence.
     const evidence = (photoSaysOurs || photoFix) && photo?.photo
       ? { n: photo.photo, url: photo.url || null } : null;
-    if (photoBlind || soldWifiOnly(wrong)) {
-      // See photoBlind and soldWifiOnly. Nothing to report.
+    if (photoBlind || soldWifiOnly(wrong) || colorElaboration(wrong, fixTo)) {
+      // See photoBlind, soldWifiOnly and colorElaboration. Nothing to report.
     } else if (saidBy && seen && photo?.answer === "listing") {
       // The photos show what the listing says, so the listing was right and our
       // knowledge was not. Nothing to report — counted by the sweep instead, so
@@ -3679,8 +3775,10 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
 }
 
 async function sweep(store: string, limit: number, wantMarket: boolean, save: boolean,
-                     wantNames = false, wantLlm = false) {
-  const cands = await candidatesFor(store, limit, wantMarket, wantLlm);
+                     wantNames = false, wantLlm = false, only: Row[] | null = null, by: string | null = null) {
+  // `only`: exactly these rows (the store's Recheck It, 2026-12-01) instead of
+  // the oldest-first walk.
+  const cands = only || await candidatesFor(store, limit, wantMarket, wantLlm);
   if (!cands.length) return { store, examined: 0, queued: 0, rows: [] as any[] };
   // ONE stamp for the whole run. Stamping per row made the findings batch land a
   // few milliseconds before the clean batch, so the next run's "least recently
@@ -3710,7 +3808,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
   // trusted while current_title still matches.
   const priorRows: any[] = await allRows(
     `listing_title_reviews?store_code=eq.${store}`
-    + `&select=product_id,current_title,suggested_title,findings,basis,confidence,comps`
+    + `&select=product_id,current_title,suggested_title,findings,basis,confidence,comps,severity`
     + `,asked_title,asked_at,status,ebay_title,decided_at`
     + `&order=product_id`);
   const prior = new Map(priorRows.map(r => [r.product_id, r]));
@@ -3884,7 +3982,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
                         convention, nv);
       return a.findings.some(f => f.code === "name-disputed");
     });
-    const now = disputed.slice(0, PHOTO_MAX);
+    const now = DETAILS_TAKES_OVER() ? [] : disputed.slice(0, PHOTO_MAX);
     // ⚠️ OVER THE CAP IS NOT "NO PHOTOS". Those rows keep their old stamp (see
     // askedCols), so tomorrow asks about them again and looks this time.
     for (const c of disputed.slice(PHOTO_MAX)) photoDeferred.add(c.product_id);
@@ -3947,7 +4045,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     const due = cands.filter(c => nameBy[c.product_id]?.verdict === "ok"
       && !/\blot\s+of\b/i.test(c.title)
       && hasPartCode(c.title, extras[c.product_id]?.specs));
-    const now = due.slice(0, LABEL_MAX);
+    const now = DETAILS_TAKES_OVER() ? [] : due.slice(0, LABEL_MAX);
     // ⚠️ OVER THE CAP KEEPS THE OLD STAMP, exactly as the tiebreak's does, so the
     // 5am run (and tomorrow's) asks again and looks. BAL put 67 new titles
     // through one run on 2026-11-04; at ~15s a look, all of them would not fit
@@ -4163,6 +4261,43 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
         body: JSON.stringify(batch),
       });
+    }
+
+    // ⚠️ A TITLE THE STORE REWROTE BY HAND, AND THAT NOW PASSES, GOES TO THE DM'S
+    // CONFIRM FIXES (Ethan, 2026-12-01: "make sure in the confirm fixes, you show
+    // me enough detail to understand what we wanted changed and what got changed
+    // and passed after recheck"). The rules only look for certain mistakes, so a
+    // hand rewrite they pass can still be wrong ("…256GB SSD 1943 Read"). A
+    // one-click Use This Title never lands here: its row is "applied", not open,
+    // and it wrote exactly what was suggested. The card carries the whole story
+    // in `regrade`: the title we flagged, why, what we suggested, what it was
+    // changed to, and when the check passed it. A listing already holding an
+    // unfinished card (photos, a send-back) is left to that card.
+    const handFixed = clean.filter(c => {
+      const p = prior.get(c.product_id);
+      return p && p.status === "open" && p.current_title !== c.title && (p.findings || []).length;
+    });
+    if (handFixed.length) {
+      const have: any[] = await rows(`listing_review_cards?store_code=eq.${store}&product_id=in.(${handFixed.map(c => `"${c.product_id}"`).join(",")})&select=product_id,status`).catch(() => []);
+      const busy = new Set(have.filter((h: any) => h.status !== "done").map((h: any) => h.product_id));
+      const cards = handFixed.filter(c => !busy.has(c.product_id)).map(c => {
+        const p = prior.get(c.product_id);
+        return {
+          store_code: store, product_id: c.product_id, sku: c.sku, title: c.title, price: c.price,
+          lister_tag: listerFrom(extras[c.product_id]?.tags, listerIx, store)?.tag ?? null,
+          status: "confirm", round: 0, ticks: null,
+          returned_kind: null, returned_note: null, returned_by: null, returned_at: null,
+          fixed_by: by, fixed_at: stampedAt, regrade_batch: null,
+          regrade: { kind: "title", was: p.current_title, now: c.title, severity: p.severity ?? null,
+                     suggested: p.suggested_title || null, findings: p.findings || [], passedAt: stampedAt,
+                     how: by ? "recheck" : "sweep" },
+          regraded_at: stampedAt, confirmed_by: null, confirmed_at: null,
+          assigned_to: null, assignee_seen_at: null, updated_at: stampedAt,
+        };
+      });
+      if (cards.length) await sb("listing_review_cards?on_conflict=store_code,product_id", {
+        method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(cards) });
     }
   }
 
@@ -4508,10 +4643,18 @@ function listingSaysItself(was: string, specs: Record<string, string>,
   for (let len = w.length; len >= 1; len--) {
     for (let i = 0; i + len <= w.length; i++) {
       const frag = w.slice(i, i + len);
-      if (len === 1 && frag[0].length < 3) continue;
+      // ⚠️ A SHORT WORD COUNTS ONLY WHEN IT IS THE WHOLE FIELD. Two-letter words
+      // are skipped ("4K", "II" turn up everywhere), which is how LEE's Samsung
+      // T9 microSD (MO01-6316C-QTY2-E8, denied 11-30) lost its own Model = T9:
+      // the name check, not knowing the 2025 T9 card, called it an SSD and the
+      // listing never got its say. A field whose entire value is that word is
+      // the listing stating it outright.
+      const short = len === 1 && frag[0].length < 3;
       if (!reaches(i, len)) continue;
       for (const f of fields) {
-        if (holds(f.t, frag)) return { field: f.field, value: f.value, matched: frag.join(" ") };
+        if (short ? (f.t.length === 1 && f.t[0] === frag[0]) : holds(f.t, frag)) {
+          return { field: f.field, value: f.value, matched: frag.join(" ") };
+        }
       }
     }
   }
@@ -4720,9 +4863,13 @@ function buildAsk(fb: Awaited<ReturnType<typeof feedbackFor>>): string {
   L.push(``);
   L.push(`  A. THE RULE IS WRONG — change it in supabase/functions/listing-titles/`);
   L.push(`     index.ts, add the case to the offline harness, and deploy.`);
-  L.push(`  B. THE LISTING CONTRADICTS ITSELF — two of its own fields disagree, so`);
-  L.push(`     no rule can settle it. Say which fields, and it goes on the list for`);
-  L.push(`     a person (photo review, when that exists).`);
+  L.push(`  B. THE LISTING CONTRADICTS ITSELF — two of its own fields disagree, or`);
+  L.push(`     the photos show something the title and fields do not (a different`);
+  L.push(`     box, a different unit), so no rule can settle it. Say which, and when`);
+  L.push(`     it is the PHOTOS that mislead, write a NEEDS NEW PHOTOS note — one or`);
+  L.push(`     two sentences to the store saying what to retake and why. The DM sends`);
+  L.push(`     it with Needs New Photos on that note: a card on the store's list, not`);
+  L.push(`     a flag against the lister.`);
   L.push(`  C. THE REVIEWER WAS MISTAKEN — the rule was right. Say so plainly and`);
   L.push(`     say what would have made the suggestion easier to trust. The listing`);
   L.push(`     is still wrong, so it goes BACK TO THE STORE: for each such row write`);
@@ -5750,6 +5897,44 @@ async function handlePost(req: Request, scope: Scope) {
   const productId = String(body.productId || "");
   if (!productId) return json({ error: "productId required" }, 400);
 
+  // --- RECHECK IT: the store fixed the title in Shopify by hand ---------------
+  // Ethan, 2026-12-01: "When fixing titles via Shopify (SPEEKS Connect says to)
+  // we should have those go back through the recheck like photos do." Before
+  // this, a hand fix never met the check: listing_title_queue only shows a row
+  // while ebay_catalog's title still equals the one we reviewed, so the hourly
+  // catalog refresh quietly took the row OFF the list — right or wrong — and
+  // nothing looked at the new title until the twice-daily sweep came round.
+  // Now the store presses Recheck It: the LIVE Shopify title is read, the
+  // catalogue row is brought up to date (so the queue and the next sweep agree
+  // with what we just saw), and the RULES are run on it — the free half, never
+  // the paid name check, which asks about the new title on its own nightly
+  // pass. Still wrong: it stays on the list with what is wrong now.
+  if (action === "recheck") {
+    const was = (await rows(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
+      + `&select=current_title,status,severity&limit=1`))[0];
+    if (!was) return json({ error: "not reviewed", detail: "The title check has not looked at this listing yet." }, 409);
+    const { shop, token } = await shopFor(store);
+    const d = await shopifyGql(shop, token, `query($id: ID!) { product(id: $id) { id title handle totalInventory
+        variants(first: 1) { nodes { sku price } } } }`, { id: productId });
+    const p = d?.product;
+    if (!p) return json({ error: "gone", detail: "This listing is no longer in Shopify." }, 409);
+    const v = p.variants?.nodes?.[0] || {};
+    const title = String(p.title || "");
+    await sb(`ebay_catalog?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`, {
+      method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ title }) });
+    await sweep(store, 1, false, true, false, false, [{
+      store_code: store, product_id: productId, sku: String(v.sku || ""), title,
+      product_handle: p.handle || null, price: v.price == null ? null : Number(v.price),
+      quantity: Number(p.totalInventory || 0) }], scope.name);
+    const now = (await rows(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
+      + `&select=current_title,status,severity,findings,suggested_title&limit=1`))[0] || {};
+    // Any open row is a line on the store's list (Could Be Better included).
+    const flagged = now.status === "open";
+    return json({ ok: true, changed: was.current_title !== title, title, passed: !flagged,
+      status: now.status, severity: now.severity,
+      findings: flagged ? (now.findings || []).map((f: any) => ({ code: f?.code, says: f?.says || "" })) : [] });
+  }
+
   // ⚠️ ONLY EVER ACT ON WHAT THE QUEUE SAYS. A product id posted by a browser is
   // a request to act on a queued row, not a licence to retitle anything in the
   // catalogue. The view already refuses a row whose title moved under us.
@@ -5791,6 +5976,13 @@ async function handlePost(req: Request, scope: Scope) {
     // was right, and its note is never read into an ask.
     if (decidedAs === "not-a-problem" && !String(body.reason || "").trim()) {
       return json({ error: "reason required", detail: "Say why the title is fine — that note is how a wrong rule gets fixed." }, 400);
+    }
+    // ⚠️ A REASON IS A SENTENCE (Ethan, 2026-12-02) — same test as every tool
+    // (reasonProblem in picture-quality / listing-review / listing-details).
+    if (decidedAs === "not-a-problem") {
+      const t = String(body.reason || "").trim();
+      if (t.length < 15 || t.split(/\s+/).filter(w => /[a-z0-9]/i.test(w)).length < 3)
+        return json({ error: "reason too short", detail: "Write a real reason — a short sentence (3 words or more) saying what the photo or the item shows. One-word answers like “Accurate” can’t be checked." }, 400);
     }
     await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`, {
       method: "PATCH", headers: { Prefer: "return=minimal" },
@@ -6142,6 +6334,16 @@ async function handlePost(req: Request, scope: Scope) {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ title: saved, updated_at: new Date().toISOString() }),
     }).catch(() => { /* cosmetic only; the next sweep fixes it */ });
+  } else if (body.resolve === "spec-conflict" && (specRows || metafieldsFixed)) {
+    // THE TITLE IS RIGHT (Ethan, 2026-12-02): a spec-conflict answered by fixing
+    // the field to match the title. The row is done — the title stays, so a
+    // recheck against the catalogue's day-old description would only flag it
+    // again. Still a flag (it was wrong when listed), the same as an approve.
+    await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`, {
+      method: "PATCH", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ status: "applied", applied_title: saved, decided_by: scope.name, decided_at: new Date().toISOString(),
+        decided_note: "the title was right — the spec table was changed to match it" }),
+    });
   }
 
   // descHits is reported because a SILENT no-op is what hid this for weeks: the

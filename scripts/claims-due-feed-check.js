@@ -1,4 +1,4 @@
-// THE 4PM "DUE TODAY" CLAIMS ALERT AS A FEED CARD (2026-10-08).
+// THE 4PM "DUE TODAY" CLAIMS ALERT AS A FEED CARD (2026-10-08). Never Overdue (2026-12-02).
 //
 //   powershell -File scripts/browser-check.ps1 claims-due-feed-check.js -Html index.html
 //
@@ -66,12 +66,21 @@ t('manager: shows, stays through Snooze and Mark-all-read, clears when resolved'
             _cdReply.dueAlerts = [];
             return checkClaimsDueAlerts().then(function () {
                 if (card()) return 'still in the feed with nothing left';
-                // Past its deadline: Overdue, and still there.
+                // NO OVERDUE CARD (Ethan, 2026-12-02): an overdue item alone shows
+                // nothing; beside one due today, only the due-today one is listed.
                 _cdReply.dueAlerts = [Object.assign({}, chargeback, { overdue: true, due: '2026-10-07' })];
                 return checkClaimsDueAlerts().then(function () {
+                    if (card()) return 'an overdue item put a card on the feed: ' + card().title;
+                    _cdReply.dueAlerts = [Object.assign({}, chargeback, { overdue: true, due: '2026-10-07' }), card2];
+                    return checkClaimsDueAlerts();
+                }).then(function (r) {
+                    if (typeof r === 'string') return r;
                     var d = card();
-                    if (!d) return 'overdue item not shown';
-                    if (d.title !== 'Claims & Disputes Overdue' || d.due !== 'Overdue') return 'title/badge: ' + d.title + ' / ' + d.due;
+                    if (!d) return 'the due-today item was dropped with the overdue one';
+                    if (/Chargeback|overdue/.test(d.snippet)) return 'overdue item listed: ' + d.snippet;
+                    // Title only: the badge is dated against the real clock, and this
+                    // reply is pinned to 2026-10-08, so any badge here reads as past.
+                    if (d.title !== 'Claims & Disputes Due Today') return 'title: ' + d.title;
                     // Store managers only (Ethan, 2026-10-08): the DM works from
                     // the 4pm emails, and the CEO keeps the tool without alerts.
                     // Neither asks the server, and a card already up is cleared.
