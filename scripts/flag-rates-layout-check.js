@@ -52,3 +52,17 @@ function mount(width) {
         return bad.length ? bad.join(', ') : true;
     });
 });
+
+// Ethan 2026-12-02: "line up the numbers on the flag rate better". Every bar
+// starts at the same x, and every count's "of" sits at the same x, whatever
+// the numbers (1 of 1 vs 18 of 21).
+t('flag rate cells line up down the table', function () {
+    var stage = mount(1440);
+    var bars = [].map.call(stage.querySelectorAll('td.fl-total .fl-mini'), function (b) { return Math.round(b.getBoundingClientRect().left); });
+    var ofs = [].map.call(stage.querySelectorAll('td.fl-total .fl-k-of'), function (k) { return Math.round(k.getBoundingClientRect().left); });
+    if (bars.length < 3 || ofs.length < 3) return 'cells missing';
+    var spread = function (xs) { return Math.max.apply(null, xs) - Math.min.apply(null, xs); };
+    if (spread(bars) > 1) return 'bars start at different x: ' + bars.join(',');
+    if (spread(ofs) > 1) return 'counts do not line up: ' + ofs.join(',');
+    return true;
+});

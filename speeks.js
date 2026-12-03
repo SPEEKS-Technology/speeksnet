@@ -72022,9 +72022,9 @@ function _flHtml(o = {}) {
                 return `<tr${r.lister === 'Unknown' ? ' class="fl-unknown"' : ''}>
                   <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td>
                   ${FL_TOOLS.map(([k]) => _flToolCell(r.tools ? r.tools[k] || 0 : null, r.listed, r.checked ? r.checked[k] || 0 : r.listed, tone)).join('')}
-                  <td class="fl-total"><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
+                  <td class="fl-total"><span class="fl-tot"><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
                     <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span>
-                    <span class="fl-n fl-n-in">${f} of ${r.listed} flagged</span></td></tr>`;
+                    <span class="fl-n fl-n-in"><span class="fl-k">${f}</span> of <span class="fl-k fl-k-of">${r.listed}</span> flagged</span></span></td></tr>`;
             }).join('')}</tbody></table></div>
         </section>`;
     }).join('');

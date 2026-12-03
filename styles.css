@@ -28161,7 +28161,17 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .fl-table col.fl-c-tool { width: 13%; }
 .fl-table col.fl-c-rate { width: 29%; }
 .fl-total { white-space: nowrap; }
-.fl-n-in { margin-top: 2px; }
+/* THE FLAG RATE CELL LINES UP DOWN THE TABLE (Ethan, 2026-12-02: "line up the
+   numbers on the flag rate better"). One fixed grid per cell — rate | bar, the
+   count under the bar — so every bar and every "of" sits at the same x
+   whatever the numbers are: the flagged count is right-aligned in a 2-digit
+   box. 42 + 8 + 120 = 170px, inside the column at the phone min-width. */
+.fl-tot { display: inline-grid; grid-template-columns: 42px 120px; column-gap: 8px; align-items: center; text-align: left; }
+.fl-tot .fl-rate { min-width: 0; text-align: right; }
+.fl-tot .fl-mini { margin-left: 0; width: 120px; }
+.fl-tot .fl-n-in { grid-column: 2; margin-top: 2px; }
+.fl-k { display: inline-block; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
+.fl-k-of { text-align: left; }
 .fl-n { display: block; font-size: 11px; font-weight: 700; color: var(--cb-faint); }
 .fl-table th { font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--cb-faint); padding: 9px 12px; border-bottom: 1px solid var(--cb-line); text-align: center; white-space: nowrap; }
 .fl-table td { padding: 9px 12px; border-bottom: 1px solid var(--cb-line-2); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
