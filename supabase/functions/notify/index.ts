@@ -250,13 +250,15 @@ const SUBS: Record<Category, Sub[]> = {
     // sub answers "do I want the requests that wait on me", and which kinds
     // those are is a fact about the role, not a thing to configure.
     { key: "req_in",  label: "Requests Coming In", blurb: "Purchase, recycle and delete requests waiting on a verdict.",
-      kinds: ["purchase_request", "recycle_request", "claim_delete_request", "recycle_delete_request"],
+      kinds: ["purchase_request", "recycle_request", "claim_delete_request", "recycle_delete_request",
+              "recycle_edit_request"],
       roles: new Set(["district manager", "ceo", "owner (manager)", "owner manager"]) },
     // Neutral wording: this sub reaches BOTH ends -- the store hears the DM's
     // verdict, the DM hears the store's reply -- so "the DM's answer" was wrong
     // for the one person most likely to read it.
     { key: "req_out", label: "Verdicts And Replies", blurb: "Verdicts, notes and replies on purchase and recycle requests already sent.",
-      kinds: ["recycle_verdict", "recycle_dm_note", "recycle_reply", "purchase_verdict"] },
+      kinds: ["recycle_verdict", "recycle_dm_note", "recycle_reply", "purchase_verdict",
+              "recycle_edit_verdict", "recycle_edited"] },
     // PROJECTS GET THEIR OWN SWITCH (Ethan, 2026-11-21: "a toggle … so people can
     // turn it on or off specifically for project alerts"). Both directions in one:
     // a project waiting on the DM (to start, or to sign off) and the DM's decision
@@ -377,6 +379,7 @@ const KIND_LABEL: Record<string, string> = {
   purchase_request: "Purchase Request", recycle_request: "Recycle Request",
   claim_delete_request: "Delete Request", recycle_delete_request: "Delete Request",
   recycle_verdict: "Recycle Verdict", recycle_dm_note: "Recycle Note", recycle_reply: "Recycle Reply",
+  recycle_edit_request: "Edit Request", recycle_edit_verdict: "Recycle Edit", recycle_edited: "Recycle Edit",
   variance_upload: "Variance", variance_upload_clear: "Variance", variance_dm_note: "Variance",
   variance_mgr_reply: "Variance",
   varianceDmReview: "Variance", varianceMgrReview: "Variance",
