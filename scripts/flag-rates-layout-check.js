@@ -47,6 +47,8 @@ function mount(width) {
             if (r.width < 55) bad.push(th.textContent + '=' + Math.round(r.width) + 'px');
         });
         tbl.querySelectorAll('.fl-rate').forEach(function (s) { if (s.getBoundingClientRect().height > 30) bad.push('a rate wraps'); });
+        // The total cell (rate, bar, "N of M flagged") stays inside its column.
+        tbl.querySelectorAll('td.fl-total').forEach(function (td) { if (td.scrollWidth > td.clientWidth + 1) bad.push('Flag Rate cell overflows'); });
         return bad.length ? bad.join(', ') : true;
     });
 });

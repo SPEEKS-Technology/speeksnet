@@ -28161,7 +28161,7 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .fl-table col.fl-c-tool { width: 13%; }
 .fl-table col.fl-c-rate { width: 29%; }
 .fl-total { white-space: nowrap; }
-.fl-n-in { display: inline-block; margin-left: 8px; }
+.fl-n-in { margin-top: 2px; }
 .fl-n { display: block; font-size: 11px; font-weight: 700; color: var(--cb-faint); }
 .fl-table th { font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--cb-faint); padding: 9px 12px; border-bottom: 1px solid var(--cb-line); text-align: center; white-space: nowrap; }
 .fl-table td { padding: 9px 12px; border-bottom: 1px solid var(--cb-line-2); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }

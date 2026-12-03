@@ -71964,13 +71964,21 @@ const _flFmt = day => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', {
 // today, or one the morning list missed, waits (that was the 333%). Checked
 // (was Listed) is new listings a check looked at — never POS checkout items.
 const FL_TOOLS = [['photos', 'Photos'], ['title', 'Title'], ['details', 'Details']];
-// Each tool's rate is over the listings THAT tool checked (r.checked, 2026-12-02);
-// a row from before that falls back to everything checked.
-function _flToolCell(n, of, tone) {
+// ⚠️ ONE NUMBER UNDER EVERY COLUMN (Ethan, 2026-12-02: "these numbers will
+// confuse people if they see 6/10, 2/9 and a total of 7/10"). Each tool's rate
+// is over the row's Checked count, the same as the total, and the tool cells
+// show only the percent: a manager reads "60% of my listings had a photo
+// problem" without doing sums. The checks look at the same listings; the title
+// check just runs less often, so a fast seller can miss it and Title reads a
+// point or two low. The overlap (a listing two tools flagged counts once in the
+// total) is in the Flag Rate header's tooltip.
+// A tool that checked NONE of the row's listings shows a dash, never 0% —
+// Details went live 12-02 and would otherwise read as a perfect score.
+function _flToolCell(n, listed, checkedByTool, tone) {
     if (n == null) return '<td class="fl-dim">—</td>';
-    if (!of) return '<td class="fl-dim" title="This tool checked none of these listings">—</td>';
-    const r = Math.round(n / of * 100);
-    return `<td${n ? '' : ' class="fl-dim"'}><span class="fl-rate ${n ? tone(r) : ''}">${r}%</span><span class="fl-n">${n}/${of}</span></td>`;
+    if (!checkedByTool || !listed) return '<td class="fl-dim" title="This check has not looked at any of these listings yet">—</td>';
+    const r = Math.round(n / listed * 100);
+    return `<td><span class="fl-rate ${n ? tone(r) : 'fl-dim'}">${r}%</span></td>`;
 }
 function _flHtml(o = {}) {
     if (o.embedded && _flOwnErr && !_flData) return `<div class="lh-unknown"><span class="lh-unknown-t">Could Not Load Flag Rates</span><span class="lh-why">${_ecEsc(_flOwnErr)}</span></div>`;
@@ -72008,15 +72016,15 @@ function _flHtml(o = {}) {
             <span class="fl-tag">${listed} Checked</span><span class="fl-tag fl-tag-bad">${flagged} Flagged</span>
             <span class="fl-pill ${tone(rate)}">${rate == null ? '—' : rate + '%'}</span></div>
           <div class="fl-scroll"><table class="fl-table"><colgroup><col class="fl-c-name"><col><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-tool"><col class="fl-c-rate"></colgroup>
-            <thead><tr><th>Lister</th><th title="New listings at least one check looked at — POS checkout items and listings that sold before a check are left out">Checked</th>${FL_TOOLS.map(([, lab]) => `<th class="fl-th-tool">${lab}</th>`).join('')}<th title="Listings any tool flagged, out of everything checked — a listing two tools flagged counts once">Flag Rate</th></tr></thead>
+            <thead><tr><th>Lister</th><th title="New listings at least one check looked at — POS checkout items and listings that sold before a check are left out">Checked</th>${FL_TOOLS.map(([, lab]) => `<th class="fl-th-tool">${lab}</th>`).join('')}<th title="Listings with any problem, out of everything checked. A listing with a photo AND a title problem counts once, so the tools can add up to more than this.">Flag Rate</th></tr></thead>
             <tbody>${mine.map(r => {
                 const f = r.flagged != null ? r.flagged : r.checkerFlags + r.ethanSendBacks;
                 return `<tr${r.lister === 'Unknown' ? ' class="fl-unknown"' : ''}>
                   <td>${r.lister === 'Unknown' ? 'Unknown — No Lister Tag' : _ecEsc(r.lister)}</td><td>${r.listed}</td>
-                  ${FL_TOOLS.map(([k]) => _flToolCell(r.tools ? r.tools[k] || 0 : null, r.checked ? r.checked[k] || 0 : r.listed, tone)).join('')}
+                  ${FL_TOOLS.map(([k]) => _flToolCell(r.tools ? r.tools[k] || 0 : null, r.listed, r.checked ? r.checked[k] || 0 : r.listed, tone)).join('')}
                   <td class="fl-total"><span class="fl-rate ${tone(r.rate)}">${r.rate == null ? '—' : r.rate + '%'}</span>
                     <span class="fl-mini"><span class="${tone(r.rate)}" style="width:${Math.min(100, r.rate || 0)}%"></span></span>
-                    <span class="fl-n fl-n-in">${f}/${r.listed}</span></td></tr>`;
+                    <span class="fl-n fl-n-in">${f} of ${r.listed} flagged</span></td></tr>`;
             }).join('')}</tbody></table></div>
         </section>`;
     }).join('');
