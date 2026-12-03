@@ -217,7 +217,7 @@ const VARIANT_BY_SKU_Q = `query($q: String!) {
 }`;
 
 const RESOLD_Q = `query($q: String!) {
-  orders(first: 15, query: $q) { nodes { id name createdAt cancelledAt displayFinancialStatus lineItems(first: 20) { nodes { sku } } } }
+  orders(first: 15, query: $q) { nodes { id name createdAt cancelledAt displayFinancialStatus lineItems(first: 20) { nodes { sku name } } } }
 }`;
 
 // Where the sale came from, in the words a manager uses.
@@ -343,6 +343,36 @@ async function judge(shop: string, token: string, o: any, c: Candidate, lost: Se
       (c.kind === "cancel" || x.createdAt > c.refundAt) &&
       (x.lineItems?.nodes || []).some((l: any) => String(l?.sku || "").trim() === c.sku));
     if (again) return { state: "ok", how: `sold again on ${again.name}` };
+  }
+
+  // OVERSOLD UNDER ANOTHER SKU (2026-12-03). The same unit can sit on two
+  // listings at once — BAL #MO04-4530 (SKU -R6R2) was cancelled because the
+  // HP Reverb G2 had already gone out the day before on #MO04-4512 under SKU
+  // -E10 (returned on #MO04-4209, restocked, resold). The SKU test above can't
+  // see that. So for a CANCEL only: an uncancelled, unrefunded sale of the
+  // exact same title, made in the week before the order up to the cancel
+  // itself, means the cancel was right not to restock. Bounded at the cancel
+  // so a later sale of a different unit can't clear it; the exact-title match
+  // is re-checked here because Shopify's text search is fuzzy.
+  if (c.kind === "cancel" && c.title) {
+    const from = addDays(chicagoDay(c.orderCreatedAt), -7);
+    // A quoted phrase finds nothing in Shopify's order search (tried on 4530
+    // 12-03), and `title:` is not an order field — bare words do work. So the
+    // first few plain words narrow it, and the exact title is checked below.
+    const words = c.title.split(/\s+/)
+      .map((w) => w.replace(/[^A-Za-z0-9.]/g, ""))
+      .filter((w) => w.length > 1 && !/^(and|or|not)$/i.test(w)).slice(0, 5);
+    const data: any = words.length ? await shopifyQuery(shop, token, RESOLD_Q,
+      { q: `${words.join(" ")} AND created_at:>=${from}` }) : null;
+    const want = c.title.trim().toLowerCase();
+    const twin = (data?.orders?.nodes || []).find((x: any) =>
+      String(x.id).split("/").pop() !== c.orderId && !x.cancelledAt &&
+      x.displayFinancialStatus !== "REFUNDED" && x.createdAt <= c.refundAt &&
+      (x.lineItems?.nodes || []).some((l: any) => String(l?.name || "").trim().toLowerCase() === want));
+    if (twin) {
+      const sku = ((twin.lineItems?.nodes || []).find((l: any) => String(l?.name || "").trim().toLowerCase() === want)?.sku || "").trim();
+      return { state: "ok", how: `oversold: same item sold on ${twin.name}${sku ? ` under SKU ${sku}` : ""}` };
+    }
   }
   return { state: "flag", flag: "not_restocked" };
 }
