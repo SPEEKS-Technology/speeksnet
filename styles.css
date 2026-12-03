@@ -18383,6 +18383,13 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
 .ns-cat-group.is-open { border-color: #cfe6d9; }
 .ns-cat-group.is-catoff { opacity: .55; }
 
+/* Every category tile the same height (Ethan 2026-12-03): sized for a two-line
+   explanation, with the box, text and tally centered, so a one-line tile like
+   Store Messages matches B2B Deals. 84px = 2px of border + a two-line tile. */
+.ns-cats > .ns-cat { min-height: 84px; box-sizing: border-box; align-items: center; }
+.ns-cats > .ns-cat-group > .ns-cat-head { min-height: 82px; box-sizing: border-box; }
+.ns-cats .ns-cat-group .ns-cat-lab { align-items: center; }
+
 /* The head row reuses .ns-cat for its padding and type, so a split category and
    a plain one line up to the pixel. Border and background come off, because the
    group wrapper is now drawing them. */
