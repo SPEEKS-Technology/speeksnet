@@ -18403,6 +18403,10 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
 
 .ns-cat-more {
     flex: 0 0 auto;
+    /* One width for every tally (All, 1 of 3, 2 of 2...), so the pills line up (Ethan 2026-12-03). */
+    width: 78px;
+    justify-content: center;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 6px;
