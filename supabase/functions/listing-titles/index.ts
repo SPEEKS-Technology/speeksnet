@@ -2340,6 +2340,120 @@ function labelVerdict(title: string, ms: LabelMismatch[], urls: string[],
   return null;
 }
 
+// ===================== THE 80-CHARACTER TITLE (see FIT_SYSTEM) ==============
+// A Shopify title over 80 reaches eBay cut at 80 (PayMore's tool sends the one
+// title to both). Ethan, 2026-12-03: "both titles should be the same, it just
+// needs to be good on both", with a one-click Approve. Rules could not write
+// that title — measured on all 22 live long titles, word-dropping rules turned
+// "GeForce GTX 950" into "GeForce 950", "Xbox Series X" into "Xbox X" and
+// "Broken Sony PlayStation 5" into "Broken 5". Which word can go is judgement,
+// so Sonnet writes it ("We can use Sonnet to pick").
+//
+// ⚠️ PAID ONCE PER TITLE, NEVER PER SWEEP. The answer is stored on the finding
+// (`fit`) and reused for as long as the Shopify title is unchanged, so the
+// twice-daily rules cron — which is what grades NEW listings — asks only about
+// titles it has not seen. ~$0.002 a title.
+//
+// ⚠️ THE MODEL'S TITLE IS CHECKED, NOT TRUSTED. fitAccept() refuses it unless
+// every token carrying a digit (serial, capacity, model number) and every
+// condition word in the original is still there. Refused or unanswered → the
+// finding is report-only and says to write it by hand; nothing is invented.
+const FIT_MODEL = PHOTO_MODEL;
+const FIT_PRICE = PHOTO_PRICE;
+const FIT_MAX = 40;            // per store per run; the rest are asked next run
+const FIT_CONCURRENCY = 6;
+const FIT_CONDITION = /\b(no|not|broken|parts|repair|cracked|damaged|untested|read|as-?is|locked|unclaimed|power|missing|only|new|used|refurbished|sealed|open|working|output)\b/gi;
+const FIT_SYSTEM = `You shorten one product title for a used-electronics store.
+The same title is shown on the store's website and on eBay, and eBay cuts every
+title at 80 characters, so the title must be 80 characters or fewer.
+
+Write the best title of 80 characters or fewer for this exact item:
+- Keep the brand, the product line and model ("Xbox Series X", "GeForce GTX 950",
+  "PlayStation 5 Disc"), and keep every number, capacity, model number and
+  serial number exactly as written.
+- Keep every condition word exactly ("Broken", "No Power", "No HDMI Output",
+  "Not For Resale", "CHARGER ONLY", "New"). A buyer must still see the condition.
+- Keep what is included, but you may write it more compactly ("2x Joy-Con",
+  "w/", dropping a repeated "Genuine", folding duplicate words).
+- Remove repetition and filler first; drop the least useful words last.
+- Use the room: remove only as much as it takes to get to 80 or fewer, so the
+  result is usually 72–80 characters. Never cut words out of a product's own
+  name (a set, game or collection title such as "Theme Selection: History of
+  Vegeta" or "The Jungle Book") — shorten the other words around it instead.
+- Never abbreviate a brand, platform or product-line name — buyers search for
+  them in full: "Nintendo Switch" never "NS", "PlayStation" never "PS",
+  "Microsoft" may be dropped before "Xbox" but "Xbox" stays.
+- Keep the title's own capitalisation and style. Do not add anything that is
+  not already in the title or the listing's fields.`;
+// Stored beside each answer. Bump it when FIT_SYSTEM changes so every long
+// title is asked again under the new instructions (once — then cached again).
+// fit-3 (2026-12-03): fit-2 wrote "(Nintendo Switch)" as "(NS)".
+// fit-4: answers over 80 are sent back with their length (see fitTitle).
+// fit-5: platform names enforced by fitAccept (FIT_PLATFORM).
+// fit-6: roman-numeral versions ("Charger II") enforced too.
+const FIT_RECIPE = "fit-6";
+const FitSchema = z.object({ title: z.string() });
+
+// Why a draft is not acceptable, in words the model can act on; null when it is.
+function fitProblem(original: string, fit: string): string | null {
+  const t = String(fit || "").replace(/\s+/g, " ").trim();
+  if (!t) return "The title is empty.";
+  if (t.length > EBAY_TITLE_MAX) {
+    return `That title is ${t.length} characters — ${t.length - EBAY_TITLE_MAX} over the ${EBAY_TITLE_MAX} limit. Shorten it by at least ${t.length - EBAY_TITLE_MAX} more characters.`;
+  }
+  const have = new Set(t.toLowerCase().split(/[\s,()\[\]+]+/));
+  const tl = t.toLowerCase();
+  for (const w of original.split(/[\s,()\[\]+]+/)) {
+    const k = w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9"]+$/g, "");
+    if (/\d/.test(k) && !have.has(k) && !tl.includes(k)) return `It lost "${w}" — keep every number, capacity, model and serial exactly as written.`;
+    // A version written as a roman numeral is a number too: fit-5 turned the
+    // Signia "Inductive Charger II" into a plain "Charger".
+    if (/^(II|III|IV|VI|VII|VIII|IX|XI|XII)$/.test(w.replace(/[^A-Za-z]/g, "")) && !new RegExp(`\\b${w.replace(/[^A-Za-z]/g, "")}\\b`).test(t)) {
+      return `It lost "${w}" — that is the model's version; keep it.`;
+    }
+  }
+  for (const m of original.matchAll(FIT_CONDITION)) {
+    if (!new RegExp(`\\b${m[0]}\\b`, "i").test(t)) return `It lost the condition word "${m[0]}" — keep it.`;
+  }
+  // Platform and product-line names buyers type in full. fit-3 was told so and
+  // still wrote "(Nintendo Switch)" as "(Switch)", so it is enforced here.
+  for (const m of original.matchAll(FIT_PLATFORM)) {
+    if (!new RegExp(`\\b${m[0]}\\b`, "i").test(t)) return `It lost "${m[0]}" — brand and platform names stay in full; shorten other words instead.`;
+  }
+  return null;
+}
+function fitAccept(original: string, fit: string): string | null {
+  return fitProblem(original, fit) ? null : String(fit).replace(/\s+/g, " ").trim();
+}
+const FIT_PLATFORM = /\b(nintendo|playstation|xbox|geforce|radeon|iphone|ipad|macbook|thinkpad|galaxy|pixel|surface|chromebook)\b/gi;
+
+async function fitTitle(client: any, title: string, specs: Record<string, string> | undefined)
+    : Promise<{ fit: string | null; raw: string | null; input: number; output: number }> {
+  const fields = Object.entries(nameCheckFields(specs)).map(([k, v]) => `${k}: ${v}`).join("\n");
+  // ⚠️ THE MODEL CANNOT COUNT CHARACTERS. First live run (fit-3, LEE): three of
+  // four answers came back at 81, 82 and 84. So the count is ours: an answer
+  // over 80 goes back with its exact length, up to two more times.
+  const messages: any[] = [{ role: "user", content: `TITLE (${title.length} characters): ${title}\n`
+    + (fields ? `THE LISTING'S FIELDS (context only):\n${fields}\n` : "") }];
+  let input = 0, output = 0, raw: string | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await client.messages.parse({
+      model: FIT_MODEL, max_tokens: 2000, system: FIT_SYSTEM, messages,
+      output_config: { effort: "low", format: zodOutputFormat(FitSchema) },
+    } as any);
+    input += Number(res?.usage?.input_tokens || 0);
+    output += Number(res?.usage?.output_tokens || 0);
+    const p = res?.parsed_output as { title: string } | null;
+    raw = p?.title ?? null;
+    if (!raw) break;
+    const why = fitProblem(title, raw);
+    if (!why) break;
+    messages.push({ role: "assistant", content: JSON.stringify({ title: raw }) });
+    messages.push({ role: "user", content: `${why} Write it again, following the same rules.` });
+  }
+  return { fit: raw ? fitAccept(title, raw) : null, raw, input, output };
+}
+
 async function labelCheck(client: any, title: string, specs: Record<string, string> | undefined,
                           urls: string[]): Promise<{ verdict: NameVerdict | null; input: number; output: number; photos: number }> {
   const fields = Object.entries(nameCheckFields(specs))
@@ -2387,6 +2501,9 @@ type Row = {
   // finding can tell "these two systems disagree" apart from "we corrected this
   // and eBay has not caught up yet" — opposite errands with the same symptom.
   ourMove?: { after_title: string; applied_at: string } | null;
+  // Sonnet's 80-character title for a longer one (see FIT_SYSTEM), already
+  // checked by fitAccept. Undefined: not asked. Null: asked, nothing usable.
+  fit?: string | null;
 };
 
 // ⚠️ HOW LONG EBAY GETS TO CATCH UP BEFORE WE CALL IT A PROBLEM.
@@ -2522,45 +2639,51 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
   // so were 3 more of the 5 over-80 drift rows that day (the 5th had different
   // wording, so it stays drift).
   //
-  // The errand is ours and it is precise: shorten the Shopify title so the
-  // words eBay drops come back. Those words are quoted, because sometimes they
-  // are the whole point — OVL's Mercury board lost "NO POWER" on eBay, which is
-  // a condition disclosure a buyer never saw, and that is why it is severity 3
-  // when the lost words describe condition and 2 when they are just detail.
-  // Ready titles drop ONE plain word (no digits — never a spec or part number,
-  // never the brand, never a condition word, never a PRODUCT_NOUNS word) and are offered for the reviewer to
-  // pick; nothing here edits the listing on its own.
-  const cutOff = !!row.ebay_title && original.length > EBAY_TITLE_MAX
+  // ONE TITLE, GOOD ON BOTH CHANNELS. Ethan, same day: "both titles should be
+  // the same, it just needs to be good on both. The motherboard combo one doesn't
+  // help when it's missing the GPU on eBay." So the fix is a single title of 80
+  // or fewer that keeps everything that matters, approved like any other: it
+  // goes on Shopify and PayMore's tool carries it to eBay overnight.
+  //
+  // It fires on LENGTH, not on our eBay snapshot: eBay cuts every title over 80,
+  // and the snapshot (ebay_live) is paused and patchy — 22 live titles were over
+  // 80 that day and only 4 had a snapshot to compare. Where we have eBay's copy
+  // it is quoted; otherwise the cut is worked out, because it is mechanical.
+  //
+  // The words eBay drops are quoted, because sometimes they are the whole point:
+  // OVL's Mercury board lost "NO POWER" on eBay, a condition disclosure no buyer
+  // saw — severity 3 when the lost words describe condition, 2 otherwise.
+  //
+  // The ready title is Sonnet's (row.fit, see FIT_SYSTEM), checked by
+  // fitAccept. Rules tried first and were worse than the long title — see the
+  // block above fitTitle for what they did to GTX, Series X and PlayStation.
+  // It becomes the row's suggestion, so the store's Approve is one click: it
+  // goes on Shopify and PayMore's tool carries the same title to eBay.
+  const cutOff = original.length > EBAY_TITLE_MAX;
+  const ebayIsCut = cutOff && !!row.ebay_title
     && norm(row.ebay_title).length < norm(original).length
     && norm(original).startsWith(norm(row.ebay_title));
   if (cutOff) {
-    const shown = row.ebay_title!.replace(/\s+/g, " ").trim();
-    const lost = original.replace(/\s+/g, " ").slice(shown.length).replace(/^[\s,\-–—]+/, "").trim();
-    const over = original.length - EBAY_TITLE_MAX;
-    const CONDITION = /\b(no|not|broken|parts|repair|cracked|damaged|untested|read|as-?is|locked|unclaimed|power|missing|only|new|used|refurbished|sealed)\b/i;
-    const words = original.split(/\s+/);
-    const ready: string[] = [];
-    for (let i = 1; i < words.length && ready.length < 3; i++) {
-      const w = words[i];
-      // Never the word saying what the thing IS — "Siemens … Ethernet Unclaimed"
-      // was the first draft's ready title for a switch.
-      if (/\d/.test(w) || CONDITION.test(w) || w.replace(/[^A-Za-z]/g, "").length < 3
-          || PRODUCT_NOUNS.includes(w.toLowerCase().replace(/[^a-z]/g, ""))) continue;
-      const t = words.filter((_, j) => j !== i).join(" ").replace(/\s+,/g, ",").trim();
-      if (t.length <= EBAY_TITLE_MAX && !ready.includes(t)) ready.push(t);
-    }
+    const flat = original.replace(/\s+/g, " ");
+    const shown = ebayIsCut ? row.ebay_title!.replace(/\s+/g, " ").trim() : flat.slice(0, EBAY_TITLE_MAX).trim();
+    const lost = flat.slice(shown.length).replace(/^[\s,\-–—]+/, "").trim();
+    const ready = row.fit ? fitAccept(original, row.fit) : null;
+    if (ready) { title = ready; fixable = true; }
     findings.push({
       code: "ebay-cut-off",
-      says: `This title is ${original.length} characters and eBay only takes ${EBAY_TITLE_MAX}, so on eBay it ends "…${shown.split(" ").slice(-3).join(" ")}" and buyers never see "${lost}". Nothing is wrong with the item — the Shopify title just needs ${over} character${over === 1 ? "" : "s"} taken out so all of it fits.`
-        + (ready.length
-          ? ` Ready title${ready.length === 1 ? "" : "s"} (pick one): ${ready.map(t => `"${t}"`).join(" or ")}.`
-          : ` No single plain word frees enough room, so it needs shortening by hand.`),
-      severity: CONDITION.test(lost) ? 3 : 2, fixable: false,
-    });
+      says: `This title is ${original.length} characters and eBay only shows ${EBAY_TITLE_MAX}, so on eBay it ends "…${shown.split(" ").slice(-3).join(" ")}" and buyers never see "${lost}".`
+        + (ready
+          ? ` Ready title for both Shopify and eBay: "${ready}". Approve puts it on Shopify and eBay picks it up overnight.`
+          : ` Write one title of ${EBAY_TITLE_MAX} characters or fewer that keeps the model, specs and condition, so Shopify and eBay show the same thing.`),
+      severity: new RegExp(FIT_CONDITION.source, "i").test(lost) ? 3 : 2, fixable: !!ready,
+      // Carried so the next sweep reuses it instead of paying again; only
+      // trusted while the Shopify title is the one it was written for.
+      ...(row.fit !== undefined ? { fit: row.fit ?? null, fitRecipe: FIT_RECIPE } : {}),
+    } as Finding);
   }
   const sameItem = row.ebay_title
     ? driftOverlap(original, row.ebay_title) >= 65 : false;
-  if (!cutOff && row.ebay_title && norm(row.ebay_title) !== norm(original) && sameItem) {
+  if (!ebayIsCut && row.ebay_title && norm(row.ebay_title) !== norm(original) && sameItem) {
     // ⚠️ THIS IS THE ONE FINDING THAT DOES NOT READ LIVE DATA, and it has to say
     // so. `ebay_live` is filled by the five `ebay-live-sweep-*` crons, which are
     // PAUSED (see [[ebay-exposure-false-positives]]) — 73 hours stale when this
@@ -4148,6 +4271,44 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     }
   }
 
+  // ===================== THE 80-CHARACTER TITLE (see FIT_SYSTEM) ============
+  // Every pass, rules-only included — the twice-daily rules cron is what grades
+  // new listings, and Ethan wants them graded the same way. Reused from the last
+  // sweep while the Shopify title is unchanged, so each title is paid for once.
+  const fitBy = new Map<string, string | null>();
+  const fitUsage = { asked: 0, input: 0, output: 0, refused: 0, deferred: 0, failed: [] as string[],
+                     refusedSamples: [] as string[] };
+  {
+    const long = cands.filter(c => (c.title || "").trim().length > EBAY_TITLE_MAX);
+    const ask: Row[] = [];
+    for (const c of long) {
+      const p = prior.get(c.product_id);
+      const was = p && p.current_title === c.title
+        ? (p.findings || []).find((f: any) => f?.code === "ebay-cut-off" && "fit" in f
+                                   && f.fitRecipe === FIT_RECIPE) : null;
+      if (was) fitBy.set(c.product_id, was.fit ?? null);
+      else ask.push(c);
+    }
+    const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
+    const client = apiKey && ask.length ? new Anthropic({ apiKey }) : null;
+    const now = client ? ask.slice(0, FIT_MAX) : [];
+    fitUsage.deferred = ask.length - now.length;
+    for (let i = 0; i < now.length; i += FIT_CONCURRENCY) {
+      await Promise.all(now.slice(i, i + FIT_CONCURRENCY).map(async c => {
+        try {
+          const r = await fitTitle(client, c.title.trim(), extras[c.product_id]?.specs);
+          fitUsage.asked++; fitUsage.input += r.input; fitUsage.output += r.output;
+          if (!r.fit) { fitUsage.refused++; fitUsage.refusedSamples.push(`${c.title.trim()} => ${r.raw}`); }
+          fitBy.set(c.product_id, r.fit);
+        } catch (e) {
+          // Not asked is not "nothing usable": no `fit` is stored, so the next
+          // run asks again.
+          fitUsage.failed.push(`${c.sku}: ${String(e).slice(0, 120)}`);
+        }
+      }));
+    }
+  }
+
   const out: any[] = [];
   // Pairs where the eBay listing mapped to this SKU is a DIFFERENT PRODUCT. Not
   // queued (they are not titles to rewrite) but counted, because silently
@@ -4159,6 +4320,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     row.ebay_title = lv?.title || null;
     row.ebay_seen_at = lv?.seen_at || null;
     row.ourMove = moveBy.get(row.product_id) || null;
+    if (fitBy.has(row.product_id)) row.fit = fitBy.get(row.product_id);
     const c = catBy.get(row.sku);
     row.category_id = c?.category_id || null;
     row.category_name = c?.category_name || null;
@@ -4417,6 +4579,28 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
       console.error("ai_usage_log write failed (the sweep itself is fine):", String(e));
     }
   }
+  // The 80-character title's bill — any pass, since the rules cron asks too.
+  if (save && fitUsage.asked) {
+    try {
+      await sb("ai_usage_log", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          tool: "listing-titles:fit-80",
+          store_code: store,
+          model: FIT_MODEL,
+          effort: "low",
+          batches: fitUsage.asked,
+          items: fitUsage.asked,
+          input_tokens: fitUsage.input,
+          output_tokens: fitUsage.output,
+          cost_usd: fitUsage.input / 1e6 * FIT_PRICE[0] + fitUsage.output / 1e6 * FIT_PRICE[1],
+        }),
+      });
+    } catch (e) {
+      console.error("ai_usage_log write failed (the sweep itself is fine):", String(e));
+    }
+  }
   // The label check's bill, its own row — the number Ethan approved at ~$30 a
   // month (2026-11-05). If it runs well past that, LABEL_MAX or hasPartCode is
   // letting too much through.
@@ -4479,6 +4663,14 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
           + labelUsage.output / 1e6 * PHOTO_PRICE[1]) * 100) / 100,
         ...(labelUsage.failed.length ? { failed: labelUsage.failed.slice(0, 5) } : {}),
       },
+    } } : {}),
+    // The 80-character titles Sonnet was asked for on this run (cached ones are
+    // not counted — they cost nothing). `refused` failed fitAccept.
+    ...(fitUsage.asked || fitUsage.deferred || fitUsage.failed.length ? { fit80: {
+      asked: fitUsage.asked, refused: fitUsage.refused, deferred: fitUsage.deferred,
+      estCostUsd: Math.round((fitUsage.input / 1e6 * FIT_PRICE[0] + fitUsage.output / 1e6 * FIT_PRICE[1]) * 1000) / 1000,
+      ...(fitUsage.failed.length ? { failed: fitUsage.failed.slice(0, 5) } : {}),
+      ...(fitUsage.refusedSamples.length ? { refusedSamples: fitUsage.refusedSamples.slice(0, 10) } : {}),
     } } : {}),
     saved: save,
     rows: out.map(o => ({
@@ -4623,7 +4815,7 @@ const CODE_LABEL: Record<string, string> = {
   "repeated-phrase": "A phrase repeated in the title",
   "title-drift": "Shopify and eBay disagree",
   "ebay-not-synced": "eBay has not picked up our fix",
-  "ebay-cut-off": "Too long for eBay's 80 characters",
+  "ebay-cut-off": "Too long — eBay cuts it at 80",
   "missing-noun": "No noun saying what the thing is",
   "truncated-title": "Title cut off mid-word",
   "lazy-title": "Specs in the listing but not the title",
