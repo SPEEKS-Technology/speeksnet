@@ -18403,6 +18403,10 @@ body.is-store-board .nav-bar a.nav-link[href="operations.html"] { display: flex 
 
 .ns-cat-more {
     flex: 0 0 auto;
+    /* One width for every tally (All, 1 of 3, 2 of 2...), so the pills line up (Ethan 2026-12-03). */
+    width: 78px;
+    justify-content: center;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -28150,10 +28154,29 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .fl-tag-bad { background: var(--cb-red-tint); color: #b4352d; }
 .fl-pill { margin-left: auto; min-width: 44px; text-align: center; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800; background: #eef1f4; }
 .fl-pill.fl-bad { background: var(--cb-red-tint); } .fl-pill.fl-warn { background: var(--cb-gold-tint); } .fl-pill.fl-good { background: var(--cb-sage-tint); }
-.fl-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; }
-.fl-c-name { width: 26%; }
-.fl-table col:nth-child(2), .fl-table col:nth-child(3), .fl-table col:nth-child(4) { width: 13%; }
-.fl-table col:nth-child(5) { width: 35%; }
+/* One column per tool (2026-12-02) makes six; below ~680px the table keeps its
+   width and scrolls sideways inside the card, which clips (overflow: hidden for
+   the radius) — so the scroll lives on this wrapper, never on the card. */
+.fl-scroll { overflow-x: auto; }
+.fl-table { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; }
+/* No Flagged / Dismissed columns (2026-12-02): the total Flag Rate takes their room. */
+.fl-table col.fl-c-name { width: 22%; }
+.fl-table col { width: 10%; }
+.fl-table col.fl-c-tool { width: 13%; }
+.fl-table col.fl-c-rate { width: 29%; }
+.fl-total { white-space: nowrap; }
+/* THE FLAG RATE CELL LINES UP DOWN THE TABLE (Ethan, 2026-12-02: "line up the
+   numbers on the flag rate better"). One fixed grid per cell — rate | bar, the
+   count under the bar — so every bar and every "of" sits at the same x
+   whatever the numbers are: the flagged count is right-aligned in a 2-digit
+   box. 42 + 8 + 120 = 170px, inside the column at the phone min-width. */
+.fl-tot { display: inline-grid; grid-template-columns: 42px 120px; column-gap: 8px; align-items: center; text-align: left; }
+.fl-tot .fl-rate { min-width: 0; text-align: right; }
+.fl-tot .fl-mini { margin-left: 0; width: 120px; }
+.fl-tot .fl-n-in { grid-column: 2; margin-top: 2px; }
+.fl-k { display: inline-block; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
+.fl-k-of { text-align: left; }
+.fl-n { display: block; font-size: 11px; font-weight: 700; color: var(--cb-faint); }
 .fl-table th { font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--cb-faint); padding: 9px 12px; border-bottom: 1px solid var(--cb-line); text-align: center; white-space: nowrap; }
 .fl-table td { padding: 9px 12px; border-bottom: 1px solid var(--cb-line-2); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
 .fl-table th:first-child, .fl-table td:first-child { text-align: left; padding-left: 16px; }
@@ -28161,7 +28184,7 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .fl-unknown td { color: var(--cb-faint); }
 .fl-dim { color: var(--cb-faint); }
 .fl-rate { font-weight: 800; display: inline-block; min-width: 38px; }
-.fl-mini { display: inline-block; vertical-align: middle; width: 160px; height: 6px; margin-left: 8px; border-radius: 3px; background: #eef1f4; overflow: hidden; }
+.fl-mini { display: inline-block; vertical-align: middle; width: 120px; height: 6px; margin-left: 8px; border-radius: 3px; background: #eef1f4; overflow: hidden; }
 .fl-mini > span { display: block; height: 100%; }
 .fl-mini > .fl-bad { background: #d1443b; } .fl-mini > .fl-warn { background: #d69e2e; } .fl-mini > .fl-good { background: var(--cb-sage); }
 .fl-good { color: #178048; } .fl-warn { color: #b7791f; } .fl-bad { color: #d1443b; }

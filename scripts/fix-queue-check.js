@@ -239,23 +239,44 @@ t('Today has the two jobs, a tile per store, the listers and the notes', functio
     } finally { _FR_PAUSED = true; }
 });
 
-t('the Spot Check is back, mixed: one card per pass, which check passed it, answered ones last', function () {
+t('the Spot Check is back, mixed: one card per pass, which check passed it, answered ones gone', function () {
     fqAs('District Manager'); tdSetup(); _lrMode = 'spot'; _spListErr = null;
     _spData = { day: '2026-12-02', shops: {}, items: [
         { id: 2, rank: 2, store: 'LEE', kind: 'category', result: 'agree', title: 'Done One', said: 'Filed under Car Electronics', photos: [] },
+        { id: 3, rank: 3, store: 'OVL', kind: 'photos', result: 'pending', title: 'Other Open', said: 'Passed', photos: [] },
         { id: 1, rank: 1, store: 'WSP', kind: 'title', result: 'pending', title: 'Open One', said: 'The title check found nothing to change', photos: [] }] };
     try {
         var h = _dmHtml();
-        if (h.indexOf('The Title Check') < 0 || h.indexOf('The Category Check') < 0) return 'does not say which check passed it';
+        if (h.indexOf('The Title Check') < 0 || h.indexOf('The Photo Check') < 0) return 'does not say which check passed it';
         if (h.indexOf('spAgree(1)') < 0 || h.indexOf('spMiss(1)') < 0) return 'no Agree / Should Have Flagged on the open one';
-        if (h.indexOf('spAgree(2)') >= 0) return 'an answered one still has buttons';
-        if (h.indexOf('Open One') > h.indexOf('Done One')) return 'answered ones are not last';
-        if (h.indexOf('1 of 2 left') < 0) return 'no count left';
+        // Ethan 2026-12-02: answered listings leave the screen.
+        if (h.indexOf('Done One') >= 0) return 'an answered listing is still on screen';
+        if (h.indexOf('2 of 3 left') < 0) return 'no count left';
         // The old per-photo grading is not back.
         var gone = ['spOpen', 'spTick', 'spGrade', 'spPickPhoto'].filter(function (n) { return typeof window[n] !== 'undefined'; });
         return !gone.length || 'still defined: ' + gone.join(', ');
     } finally { _lrMode = 'today'; _spData = null; }
 });
+
+t('the last Spot Check answer clears the screen and goes back to Today', function () {
+    fqAs('District Manager'); tdSetup(); _lrMode = 'spot'; _spListErr = null;
+    _spData = { day: '2026-12-02', shops: {}, items: [
+        { id: 2, rank: 2, store: 'LEE', kind: 'category', result: 'agree', title: 'Done One', photos: [] },
+        { id: 1, rank: 1, store: 'WSP', kind: 'title', result: 'graded', title: 'Done Two', photos: [] }] };
+    var went = null, was = window.lrSetMode, keepTimeout = window.setTimeout;
+    window.setTimeout = function (fn) { fn(); return 0; };
+    lrSetMode = function (m) { went = m; };
+    try {
+        _spSaving = 1;   // a save still in flight: wait, do not go home yet
+        var h = _dmHtml();
+        if (h.indexOf('Done One') >= 0 || h.indexOf('Done Two') >= 0) return 'answered listings still drawn';
+        if (went) return 'went home before the last answer saved';
+        _spSaving = 0; _dmHtml();
+        if (went !== 'today') return 'did not go back to Today after the last answer';
+        var card = _tdSpotJob({ spotLeft: 0, spotTotal: 10, spotKinds: {} });
+        return (card.indexOf('lr-job-off') >= 0 && card.indexOf('disabled') >= 0) || 'Spot Check card is not greyed out at 0';
+    } finally { lrSetMode = was; window.setTimeout = keepTimeout; _spSaving = 0; _lrMode = 'today'; _spData = null; }
+});
 
 t('Confirm Fixes is its own screen', function () {
     fqAs('District Manager'); tdSetup(); _lrMode = 'confirm';
@@ -281,9 +302,36 @@ t('All Listers opens on this week through yesterday, one card per store', functi
     // Ethan 2026-12-02: no lister tag shows as its own row, last, and counts in the store total.
     if (h.indexOf('Unknown — No Lister Tag') < 0) return 'Unknown listers are hidden';
     if (h.indexOf('Unknown — No Lister Tag') < h.indexOf('Josiah Dixon')) return 'Unknown should sit last';
-    if (h.indexOf('20 Listed') < 0) return 'Unknown not counted in the store total';
+    if (h.indexOf('20 Checked') < 0) return 'Unknown not counted in the store total';
     if (/spot check|Listed =/.test(h)) return 'the explanation block is back';
     return (h.match(/class="fl-card"/g) || []).length === 1 || 'not one card per store';
+});
+
+t('All Listers splits the flag rate by tool, and an old payload still renders', function () {
+    fqAs('District Manager');
+    var keep = _flData;
+    _flData = { through: '2026-11-17', rows: [
+        { week: '2026-11-16', store: 'OVL', lister: 'Rorie Moore', listed: 10, flagged: 4, checkerFlags: 4, ethanSendBacks: 0, dismissed: 0, rate: 40,
+          tools: { photos: 3, title: 2, details: 0, ethan: 0 }, checked: { photos: 6, title: 10, details: 0 } }] };
+    _flWeek = null;
+    var h = _flHtml();
+    _flData = keep;
+    if (!/<th class="fl-th-tool">Photos<\/th><th class="fl-th-tool">Title<\/th><th class="fl-th-tool">Details<\/th>/.test(h)) return 'no tool columns';
+    // Every tool over Checked (10), percent only (2026-12-02): photos 3 → 30%, title 2 → 20%; details checked nothing → dash.
+    if (h.indexOf('>30%</span></td>') < 0) return 'photos rate should be 30% of Checked';
+    if (h.indexOf('>20%</span></td>') < 0) return 'title rate should be 20% of Checked';
+    if (/class="fl-n">\d+\/\d+</.test(h)) return 'per-tool fractions are back';
+    if (h.indexOf('has not looked at any of these listings yet">—') < 0) return 'details should be a dash';
+    if (h.indexOf('1 Checked') < 0 && h.indexOf('10 Checked') < 0) return 'Checked tag missing';
+    if (h.indexOf('40%') < 0) return 'overall rate missing';
+    if (h.indexOf('fl-scroll') < 0) return 'table not in its own scroller';
+    if (/<th>Flagged<\/th>|<th>Dismissed<\/th>/.test(h)) return 'Flagged / Dismissed columns are back';
+    if (h.indexOf('fl-n-in"><span class="fl-k">4</span> of <span class="fl-k fl-k-of">10</span> flagged<') < 0) return 'total count missing from the Flag Rate cell';
+    // Before the function is redeployed, rows have no tools: a dash, not 0.
+    _flData = { through: '2026-11-17', rows: [{ week: '2026-11-16', store: 'OVL', lister: 'A', listed: 2, flagged: 1, checkerFlags: 1, ethanSendBacks: 0, dismissed: 0, rate: 50 }] };
+    var old = _flHtml();
+    _flData = keep;
+    return (old.match(/<td class="fl-dim">—<\/td>/g) || []).length === 3 || 'old rows should show dashes';
 });
 
 t('All Listers steps back through the last weeks and no further', function () {
