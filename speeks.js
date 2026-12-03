@@ -41524,19 +41524,17 @@ function _claimsDueScope() {
     if (!_jumpFeatureVisible('tool-claims-store')) return [];
     return _claimStores();
 }
-// RETIRED 2026-12-02 (Ethan: "Get rid of the claims and disputes overdue feed
-// card. I will be reaching out when something is overdue and the email does a
-// good job of alerting me on that"). The card stuck on a manager's feed for
-// days. The 4pm / overdue mails are untouched — only the on-screen card goes.
-// Its entry in _samReminderCfg is gone too, so nothing can surface it; the
-// function stays as a no-op because the claims reload list and an init path
-// still call it. To bring it back, delete the RETIRED return below and restore
-// the 'claimsDue' cfg entry (git history, 9b7cf45).
-const _CLAIMS_DUE_CARD_RETIRED = true;
+// NO OVERDUE CARD (Ethan, 2026-12-02: "Get rid of the claims and disputes
+// overdue feed card. I will be reaching out when something is overdue and the
+// email does a good job of alerting me on that"). Only the OVERDUE card goes —
+// the due-today card stays ("the claims and disputes due card was not supposed
+// to be gone off the feed, only the overdue card"; the first pass retired both).
+// An item the server marks overdue (past its deadline, or mailed on an earlier
+// day with no deadline of its own) is left off, so the card never reads
+// Overdue and never sits on a manager's feed for days. The mails are untouched.
 async function checkClaimsDueAlerts() {
     const stores = _claimsDueScope();
     const hide = () => { const b = document.getElementById('claimsDueAlertBubble'); if (b) b.style.display = 'none'; };
-    if (_CLAIMS_DUE_CARD_RETIRED) { hide(); return; }
     if (!stores.length) { hide(); return; }
     if (!_claimsDuePollStarted) { _claimsDuePollStarted = true; setInterval(checkClaimsDueAlerts, 30 * 60 * 1000); }
     try {
@@ -41554,8 +41552,8 @@ async function checkClaimsDueAlerts() {
         // the same test, for a cached older answer. A card authorization is the
         // one thing allowed a day early — it runs out mid-morning.
         const _cdNow = j.today || _kpiCentralToday();
-        const items = (j.dueAlerts || []).filter(it => it.overdue || !it.due
-            || _b2bDayDiff(_cdNow, String(it.due).slice(0, 10)) <= (it.type === 'payment' ? 1 : 0));
+        const items = (j.dueAlerts || []).filter(it => !it.overdue && (!it.due
+            || _b2bDayDiff(_cdNow, String(it.due).slice(0, 10)) <= (it.type === 'payment' ? 1 : 0)));
         if (!items.length) { hide(); return; }
         const b = _claimsDueBubbleEl();
         const t = document.getElementById('claimsDueAlertBubbleText');
@@ -61469,6 +61467,17 @@ function _samReminderCfg() {
     // (2026-11-13). Stamped by checkAgingClaimsDM, so never set for a manager.
     const _clT = document.getElementById('claimAlertBubbleText');
     const _clDel = (_clT && _clT.dataset && _clT.dataset.del) || '';
+    // The 4pm due-today card: stamped by checkClaimsDueAlerts off the same items
+    // as its summary. The tab is one of a fixed four, never free text. Never
+    // Overdue since 2026-12-02 — overdue items are left off (checkClaimsDueAlerts).
+    const _cdT = document.getElementById('claimsDueAlertBubbleText');
+    // "Due Today" only when the earliest item really is due today (or has no
+    // date); a card whose soonest deadline is Dec 3 is just "Due" — the badge
+    // beside it carries the date (2026-11-06).
+    const _cdDueOn = (_cdT && _cdT.dataset && _cdT.dataset.dueOn) || '';
+    const _cdIsToday = !_cdDueOn || _b2bDayDiff(_kpiCentralToday(), _cdDueOn) <= 0;
+    const _cdTab = ['cases', 'payments', 'mismatch'].includes(_cdT && _cdT.dataset && _cdT.dataset.tab)
+        ? _cdT.dataset.tab : 'cases';
     // kind: 'due' marks a card that answers to a DEADLINE, which is what puts it
     // under Due on the QuickPortal feed tabs (_samFeedKind). Everything else with
     // a badge is To Do, and a noDue card is News. A card whose deadline comes and
@@ -61503,8 +61512,10 @@ function _samReminderCfg() {
         { key: 'claimsConfirm', id: 'claimsConfirmAlertBubble', text: 'claimsConfirmAlertBubbleText',
           title: 'Resolutions to Confirm', urgency: 2, due: 'Confirm', cls: 'sam-due-amber', noSnooze: true,
           action: "openClaimsTool('confirm')" },
-        // 'claimsDue' (the 4pm due / overdue card) RETIRED 2026-12-02 — see
-        // checkClaimsDueAlerts. The mails carry it now.
+        { key: 'claimsDue', id: 'claimsDueAlertBubble', text: 'claimsDueAlertBubbleText',
+          title: _cdIsToday ? 'Claims & Disputes Due Today' : 'Claims & Disputes Due',
+          urgency: 3, due: 'Due Today', cls: 'sam-due-red', noSnooze: true, kind: 'due',
+          action: `openClaimsTool('${_cdTab}')` },
         // openRecycleFocused, not the two calls inline: it also carries the alert's
         // month across, so a card about a July request doesn't open on August.
         // data-replyonly: no line is actually awaiting a verdict, a manager just
@@ -61831,6 +61842,7 @@ function _samSetDismissedRem(map) { try { localStorage.setItem(_samDismKey(), JS
 // A due card's fourth field is when it is due, in days from today ('mon' = the
 // coming Monday, null = no set date); a past one reads as overdue.
 const _SAM_TEST_REMS = [
+    ['claimsDue', 'm', 'An INR and an unpaid order are due today', 0],
     ['kpiWeekly', 'm', 'This week’s KPIs — enter them by 8:30am on Monday', 'mon'],
     ['b2bPricing', 'mde', 'ACME-003 · Acme Corp — 22 units, 2 days left to price', 2],
     ['listingGoalsDaily', 'm', 'Today’s roles and goals aren’t set yet for 4 people', 0],
