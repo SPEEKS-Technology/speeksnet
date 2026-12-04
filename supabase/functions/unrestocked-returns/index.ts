@@ -588,7 +588,7 @@ const C = {
   bad: "#b3261e", warn: "#8a5a00", chip: "#eef5f1",
 };
 
-type Row = Candidate & { flag: string; ageDays: number; attempts?: any[]; nb?: any; claimHint?: string; claimDead?: string };
+type Row = Candidate & { flag: string; ageDays: number; attempts?: any[]; nb?: any; claimHint?: string; claimDead?: string; recycleHint?: string };
 
 // Where the mail's "Restocked Under Another SKU" link lands: the dashboard,
 // which is also the login page, so the hash survives the PIN screen and the
@@ -662,6 +662,7 @@ function rowHtml(r: Row) {
         ${nbLine(r)}
         ${r.claimDead ? `<br><span style="color:${C.bad};">${esc(r.claimDead)}</span>` : ""}
         ${r.claimHint ? `<br><span style="color:${C.warn};font-weight:600;">${esc(r.claimHint)}</span>` : ""}
+        ${r.recycleHint ? `<br><span style="color:${C.warn};font-weight:600;">${esc(r.recycleHint)}</span>` : ""}
       </div>
       <div style="margin-top:8px;font-size:12px;">
         <a href="${shopUrl}" style="color:#1c6b47;">Open In Shopify</a>
@@ -1107,6 +1108,26 @@ Deno.serve(async (req: Request) => {
         if (cn) r.claimHint = `Claim ${cn} Is Filed For This SKU — Link It With On A Claim`;
       }
     } catch (_) { /* hint only */ }
+    // RECYCLE APPROVED, NOT TICKED (Ethan, 2026-12-04). BAL #MO04-4331 and
+    // #MO04-4482 had recycle requests approved 12-03 and looked "still open for
+    // no reason" on the 12-04 mail: a line only closes once the store ticks
+    // Recycled In POS (see RECYCLED in collect()). Say so on the line. Hint only
+    // — it closes nothing. Counts a request filed from a day before the refund
+    // (BAL #MO04-4137 was filed 51s before its refund).
+    try {
+      const { data: rr } = await sb.from("recycle_requests").select("store, sku, created_at, reviewed_at")
+        .in("store", wantStores).in("review_verdict", ["for", "against"]).is("pos_done_at", null);
+      for (const r of rows) {
+        if (!r.sku) continue;
+        const floor = r.refundAt ? Date.parse(r.refundAt) - 86400000 : 0;
+        const hit = (rr || []).find((x: any) => x.store === r.store && skuKey(x.sku) === skuKey(r.sku)
+          && Date.parse(x.created_at) >= floor);
+        if (hit) {
+          r.recycleHint = `Recycle Request Approved${hit.reviewed_at ? ` ${shortAt(hit.reviewed_at)}` : ""}`
+            + ` — Tick Recycled In POS To Close This`;
+        }
+      }
+    } catch (_) { /* hint only */ }
     // Closed from the app since the last mail (RESTOCKED UNDER ANOTHER SKU).
     // Only for the stores this run covers, so &store=BAL doesn't eat OVL's.
     const closed = (prior || []).filter((r: any) =>
@@ -1155,7 +1176,7 @@ Deno.serve(async (req: Request) => {
         }))),
         rows: rows.map((r) => ({
           store: r.store, order: r.orderName, channel: r.channel, kind: r.kind, day: r.refundDay,
-          sku: r.sku, title: r.title, amount: r.amount, flag: r.flag, new: fresh.includes(r), recheck: r.recheck || null,
+          sku: r.sku, title: r.title, amount: r.amount, flag: r.flag, new: fresh.includes(r), recheck: r.recheck || null, recycleHint: r.recycleHint || null,
         })),
       });
     }
