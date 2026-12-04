@@ -39442,6 +39442,12 @@ async function loadHoldItems(ctx, opts = {}) {
                 renderHoldItems(ctx);
             }
         }
+        // The 4pm feed card only polls every 30 minutes, so after the tool has
+        // just read eBay it could still list something the tab no longer calls
+        // due (Nick, 2026-12-04: two OVL returns whose labels had gone out, card
+        // still said "due today", tool showed nothing). Re-ask now so the card and
+        // the tab agree the moment the tool opens. It scopes itself to managers.
+        if (typeof checkClaimsDueAlerts === 'function') checkClaimsDueAlerts();
     } catch (e) {
         if (!_holdData[ctx]) wraps.forEach(w => { w.innerHTML = '<div style="color:var(--red-alert); padding:24px; text-align:center; font-weight:700;">Could not load. Try again in a minute.</div>'; });
     } finally {
@@ -39857,8 +39863,10 @@ function _holdToolbar(ctx, type, opts) {
           + _HOLD_KINDS.map(k => `<option value="${k.key}" ${k.key === (v.kind || '') ? 'selected' : ''}>${k.label}</option>`).join('')
           + `</select>`
         : '';
-    return `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">${showSel}${kindSel}${storeSel}
-        <button onclick="loadHoldItems('${ctx}')" class="btn-secondary" style="font-size:12px; padding:7px 12px; margin-left:auto;">Refresh</button></div>`;
+    // ⚠️ NO REFRESH BUTTON (Ethan, 2026-12-04: "not needed anymore for anyone").
+    // Opening the tool already loads and asks eBay/Shopify for a fresh read
+    // (loadHoldItems, throttled per store); reopening it is the way to re-read.
+    return `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">${showSel}${kindSel}${storeSel}</div>`;
 }
 
 // How fresh the eBay list is, and which stores could not be read. A store that
@@ -39900,7 +39908,7 @@ function _holdAgeLine(syncRows, sites) {
         : Math.round(h / 24) + ' days ago';
     const were = sites.indexOf(' and ') >= 0 ? 'were' : 'was';
     return h > _HOLD_STALE_H
-        ? `<div style="font-size:12px; color:#b3261e; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:8px 10px; margin-bottom:10px;">⚠️ ${escapeHtml(sites)} ${were} last read ${escapeHtml(ago)}. Anything newer is not on this list yet. Press Refresh, and tell Ethan if this stays red.</div>`
+        ? `<div style="font-size:12px; color:#b3261e; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:8px 10px; margin-bottom:10px;">⚠️ ${escapeHtml(sites)} ${were} last read ${escapeHtml(ago)}. Anything newer is not on this list yet. It reads again each time this opens; reach out to your DM if this stays red.</div>`
         : `<div style="font-size:11.5px; color:#94a3b8; margin-bottom:10px;">${escapeHtml(sites)} last read ${escapeHtml(ago)}.</div>`;
 }
 
