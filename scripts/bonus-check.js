@@ -171,7 +171,7 @@ t('the headline, the four gates and the three scorecard rows are drawn', functio
 });
 t('part-time shows as half, with the person\'s first name', function () {
     load(payload(false, ['LEE']), 'LEE');
-    return /Buyer · Cy · half/.test(text()) ? true : text().slice(0, 300);
+    return /Buyer · Cy · Half/.test(text()) ? true : text().slice(0, 300);
 });
 t('recycled cost shows its percentage and the through date, nothing about the scorecard', function () {
     load(payload(false, ['LEE']), 'LEE');
@@ -232,11 +232,11 @@ function spyFetch(fn) {
     try { fn(); } finally { window.fetch = real; }
     return calls;
 }
-t('a manager\'s rating and over-30 entries save themselves when the box is left', function () {
+t('a manager\'s rating entry saves itself when the box is left', function () {
     load(payload(false, ['LEE']), 'LEE');
-    bonusInput({ dataset: { bk: 'aged' }, value: '38', type: 'number' });
-    var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'aged' } }); });
-    return calls.length === 1 && calls[0].action === 'save-inputs' && calls[0].store === 'LEE' && calls[0].aged === 38 ? true : JSON.stringify(calls);
+    bonusInput({ dataset: { bk: 'rat' }, value: '4.9', type: 'number' });
+    var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'rat' } }); });
+    return calls.length === 1 && calls[0].action === 'save-inputs' && calls[0].store === 'LEE' && calls[0].rating === 4.9 ? true : JSON.stringify(calls);
 });
 t('nothing else saves: net profit and unlisted are never posted', function () {
     load(payload(false, ['LEE']), 'LEE');
@@ -245,7 +245,7 @@ t('nothing else saves: net profit and unlisted are never posted', function () {
     var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'np' } }); bonusCommit({ dataset: { bk: 'unl' } }); });
     return calls.length === 0 ? true : JSON.stringify(calls);
 });
-t('the DM\'s what-ifs on rating and over-30 are never saved', function () {
+t('the DM\'s what-ifs on rating are never saved', function () {
     load(payload(true, ['OVL', 'LEE']), 'LEE');
     bonusInput({ dataset: { bk: 'rat' }, value: '4.1', type: 'number' });
     var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'rat' } }); });
@@ -315,4 +315,12 @@ t('the Bonus view says it is a calculator and the DM sets the final numbers afte
     load(payload(false, ['LEE']), 'LEE');
     var x = text();
     return /Calculator Only/.test(x) && /final bonus numbers come from the DM after month end/.test(x) ? true : 'no disclaimer';
+});
+t('stock over 30 days always starts blank, even if a number was saved before, and is never saved', function () {
+    var p = payload(false, ['LEE']); p.byStore.LEE.saved = { rating: 4.8, aged: 44 };
+    load(p, 'LEE');
+    if (_bnCur.aged !== null) return 'prefilled with ' + _bnCur.aged;
+    bonusInput({ dataset: { bk: 'aged' }, value: '38', type: 'number' });
+    var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'aged' } }); });
+    return calls.length === 0 ? true : JSON.stringify(calls);
 });

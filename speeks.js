@@ -36241,7 +36241,7 @@ const BONUS_DEFAULTS = {
     rec: [[0.25, 5], [0.5, 0], [1, -15]], recTop: -30,
 };
 const BONUS_KEYS = ['np', 'sales', 'rev', 'rat', 'rec', 'unl', 'aged'];
-const BONUS_TYPED = { rat: 'rating', aged: 'aged' };   // input key -> POST field (saved on its own when a manager enters it)
+const BONUS_TYPED = { rat: 'rating' };   // input key -> POST field (saved on its own when a manager enters it). Stock over 30 days is deliberately NOT here: it starts blank every visit (Ethan 2026-12-05).
 const BONUS_LABEL = { np: 'Net profit so far', sales: 'Net sales so far', rev: 'New 5-star reviews', rat: 'Google rating', rec: 'Recycled cost', unl: 'Unlisted value, last day', aged: 'Stock over 30 days' };
 const BONUS_UNIT = { np: ['$', ''], sales: ['$', ''], rec: ['$', ''], unl: ['$', ''], aged: ['', '%'], rev: ['', ''], rat: ['', ''] };
 const BONUS_STEP = { np: 500, sales: 1000, rev: 1, rat: 0.1, rec: 50, unl: 500, aged: 1 };
@@ -36309,7 +36309,7 @@ function _bnTeam(sd) {
 function _bnLiveFor(store) {
     const sd = _bn.byStore[store], sv = sd.saved || {};
     return { goal: sd.goal, np: sd.np, sales: sd.sales, rev: sd.reviews, rec: sd.recycled,
-        rat: sv.rating == null ? null : Number(sv.rating), aged: sv.aged == null ? null : Number(sv.aged),
+        rat: sv.rating == null ? null : Number(sv.rating), aged: null,   // always starts blank; the manager types it from the POS Live Product page
         // Unlisted = Day End's in-stock value, the same number the weekly Sales Summary is keyed from. (Ethan 2026-12-05)
         unl: sd.inStockValue == null ? null : Number(sd.inStockValue) };
 }
@@ -36446,7 +36446,7 @@ function _bnHero(r, rl, S) {
     }
     const people = r.pay.map(p => {
         const first = p.name ? escapeHtml(String(p.name).split(' ')[0]) : '';
-        return '<div class="bn-person"><b>' + _bnMoney(p.amt) + '</b><span>' + p.role + (first ? ' · ' + first : '') + (p.ft ? '' : ' · half') + '</span></div>';
+        return '<div class="bn-person"><b>' + _bnMoney(p.amt) + '</b><span>' + p.role + (first ? ' · ' + first : '') + (p.ft ? '' : ' · Half') + '</span></div>';
     }).join('');
     return '<div class="bn-hero"><div><div class="bn-big">' + _bnMoney(r.total) + '</div><div class="bn-muted">Team bonus ' + (chg ? 'at these numbers' : 'if the month ended today') + '</div>' +
 '</div><div class="bn-people">' + people + '</div></div><div class="bn-next">' + next + '</div>';
