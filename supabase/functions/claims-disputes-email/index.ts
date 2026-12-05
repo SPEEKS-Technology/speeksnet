@@ -312,6 +312,34 @@ function paymentRow(p: any): Row {
   };
 }
 
+// NOT SCANNED (0229, Ethan 2026-12-05). A label the carrier hasn't scanned 24
+// hours after it was made, Sundays not counted. OVL's buyer saw a label with no
+// movement, decided we never shipped and left bad reviews; a call to USPS or UPS
+// a day in finds the parcel before the buyer starts wondering. Due today, every
+// day, until the carrier scans it (clears by itself) or someone calls the
+// carrier and checks it in — then quiet for the check-in, like everything else.
+const hoursSince = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 3600e3));
+function labelRow(l: any): Row {
+  const handle = SHOP_HANDLE[l.store_code];
+  const carrier = l.carrier || "the carrier";
+  return {
+    type: "label", key: l.label_key, store: l.store_code, state: l.state, note: l.state_note || null,
+    kindLabel: `Not scanned by ${carrier}`,
+    title: l.item_title || l.order_name || "Shopify order",
+    facts: [
+      l.order_name ? `Order ${l.order_name}` : "",
+      l.tracking_number ? `${carrier} ${l.tracking_number}` : "",
+      l.label_at ? `Label made ${prettyDay(chicagoDay(l.label_at))} (${hoursSince(l.label_at)}h ago)` : "",
+    ].filter(Boolean),
+    amount: l.amount == null ? null : Number(l.amount),
+    due: l.due_on || "",
+    link: handle && l.order_id ? `https://admin.shopify.com/store/${handle}/orders/${l.order_id}` : (l.tracking_url || ""),
+    linkLabel: handle && l.order_id ? "Open in Shopify" : "Track it",
+    quiet: null, missed: false,
+    contestedSince: l.resolution_disputed_since || null, openedAt: l.label_at || "",
+  };
+}
+
 // A plain return is a list to read, not a list to work (Ethan, 2026-09-22), and
 // the stores go through them every morning anyway. They are counted, never
 // itemised, so they cannot bury the things that do need doing.
@@ -470,6 +498,7 @@ function allRows(d: any): Row[] {
     ...(d.cases || []).filter(returnActNow).map(tag(returnRow)),
     ...(d.mismatches || []).map(tag(mismatchRow)),
     ...(d.payments || []).map(tag(paymentRow)),
+    ...(d.labels || []).map(tag(labelRow)),
   ];
 }
 
@@ -508,16 +537,18 @@ const dueToday = (r: Row) => r.urgency === "today";
 // always sum to the manager's "need you". A refunded INR the carrier sent back
 // to us ("Returned to us after we refunded") counts as a return: the job is
 // restocking a returned device.
-const BUCKETS = ["disputes", "inrs", "cases", "returns", "mismatch", "payments"] as const;
+const BUCKETS = ["disputes", "inrs", "cases", "returns", "mismatch", "payments", "labels"] as const;
 const BUCKET_WORD: Record<string, [string, string]> = {
   disputes: ["dispute", "disputes"], inrs: ["item not received", "items not received"],
   cases: ["eBay case", "eBay cases"], returns: ["return", "returns"],
   mismatch: ["refund mismatch", "refund mismatches"], payments: ["unpaid order", "unpaid orders"],
+  labels: ["label not scanned", "labels not scanned"],
 };
 function bucketOf(r: Row): string {
   if (r.type === "dispute") return "disputes";
   if (r.type === "mismatch") return "mismatch";
   if (r.type === "payment") return "payments";
+  if (r.type === "label") return "labels";
   if (r.actNow || r.note === "returned_to_us") return "returns";
   if (/item not received|refunded|delivered after/i.test(r.kindLabel)) return "inrs";
   return "cases";
@@ -627,6 +658,53 @@ function itemRow(r: Row, today: string, isNew = false) {
   </td></tr>`;
 }
 
+// NOT SCANNED IS ONE BLOCK, NOT ONE ROW EACH (Ethan, 2026-12-05: "in case one
+// whole day didn't get scanned and that is like 30 items ... the email can be
+// generic"). A missed pickup means a whole day's labels at once, and thirty
+// near-identical rows would bury everything else in the mail. So every label
+// row in a list is drawn as ONE summary block — how many, which carriers, how
+// much, how old — pointing at the Not Scanned tab, where every tracking number
+// is. Each label is still its own row underneath: the counts, the buckets and
+// hold_email_log (which drives the 4pm mails) all see every one.
+function labelBlock(rows: Row[], today: string) {
+  const byCarrier: Record<string, number> = {};
+  for (const r of rows) {
+    const c = (r.kindLabel.replace(/^Not scanned by /, "") || "the carrier");
+    byCarrier[c] = (byCarrier[c] || 0) + 1;
+  }
+  const carriers = Object.keys(byCarrier).sort((a, b) => byCarrier[b] - byCarrier[a]);
+  const who = carriers.length === 1 ? carriers[0] : carriers.slice(0, -1).join(", ") + " and " + carriers[carriers.length - 1];
+  const total = rows.reduce((s, r) => s + (r.amount || 0), 0);
+  const days = rows.map((r) => r.openedAt ? chicagoDay(r.openedAt) : "").filter(Boolean).sort();
+  const made = !days.length ? "" : days[0] === days[days.length - 1]
+    ? `Labels made ${prettyDay(days[0])}` : `Labels made ${prettyDay(days[0])} – ${prettyDay(days[days.length - 1])}`;
+  const n = rows.length;
+  const facts = [
+    carriers.length > 1 ? carriers.map((c) => `${c} ${byCarrier[c]}`).join(" · ") : "",
+    made,
+  ].filter(Boolean).map(esc).join(" &nbsp;·&nbsp; ");
+  const backs = rows.filter((r) => r.sentBack || r.notDone).length;
+  return `<tr><td style="padding:14px;border-top:1px solid ${C.line};border-left:4px solid ${C.bad};">
+    <div style="font-size:11px;color:${C.faint};letter-spacing:.04em;text-transform:uppercase;">Not scanned by the carrier<span style="color:${C.bad};font-weight:700;"> · due today</span></div>
+    <div style="font-size:15px;font-weight:700;color:${C.ink};margin:4px 0 6px;">${n} ${n === 1 ? "parcel" : "parcels"} ${esc(who)} ${carriers.length > 1 ? "haven't" : "hasn't"} scanned</div>
+    <div style="font-size:13px;color:${C.ink};line-height:1.6;"><b>${money(total)}</b>${facts ? ` &nbsp;·&nbsp; ${facts}` : ""}
+      <br><span style="color:${C.faint};">${n === 1 ? "The buyer sees a label that never shipped." : "Their buyers see labels that never shipped — often a missed pickup."} Call ${esc(who)} with the tracking ${n === 1 ? "number" : "numbers"} in the Not Scanned tab, then check each one in with what they said. A scan clears it by itself.${backs ? ` ${backs} of these ${backs === 1 ? "was" : "were"} sent back or marked resolved and not done — see the tab.` : ""}</span>
+    </div>
+    <div style="margin-top:8px;font-size:12px;"><a href="${TOOL_URL}/workspace.html#claims" style="color:#1c6b47;">Open the Not Scanned tab</a></div>
+  </td></tr>`;
+}
+// Every list in every mail is drawn through this, so the labels collapse
+// wherever they land. The block goes where the first label would have.
+function rowsHtml(list: Row[], today: string, isNew?: (r: Row) => boolean) {
+  const labels = list.filter((r) => r.type === "label");
+  let out = "", done = false;
+  for (const r of list) {
+    if (r.type !== "label") { out += itemRow(r, today, isNew ? isNew(r) : false); continue; }
+    if (!done) { out += labelBlock(labels, today); done = true; }
+  }
+  return out;
+}
+
 // The one-line "so what" under an item, in the same words the card uses.
 function noteLine(r: Row): string {
   const base = noteBase(r);
@@ -645,6 +723,10 @@ function noteBase(r: Row): string {
     if (r.note === "resolution_disputed") return "Someone marked this resolved, but Shopify can still charge the card — the order was not charged or cancelled.";
     if (r.missed) return "Shopify can't charge this card any more. Collect it another way, or cancel or refund what didn't ship.";
     return "Fulfil the order to charge the card, or cancel it if it isn't going.";
+  }
+  if (r.type === "label") {
+    if (r.note === "resolution_disputed") return "Someone marked this resolved, but the carrier still hasn't scanned it.";
+    return "The carrier hasn't scanned this parcel, so the buyer sees a label that never shipped. Call them today with the tracking number, then check it in with what they said. A scan clears it by itself.";
   }
   if (r.note === "return_delivered")
     return `The return is back with us. Check it over and issue the refund${r.due ? ` by ${prettyDay(r.due)}, eBay's deadline` : ""}.`;
@@ -696,13 +778,13 @@ function managerDaily(store: string, rows: Row[], seen: Set<string>, extras: { r
 
   if (now.length) {
     body += sectionRow(`Due today — ${now.length}`, C.bad);
-    body += now.map((r) => itemRow(r, today, isNew(r))).join("");
+    body += rowsHtml(now, today, isNew);
   } else if (list.length) {
     body += `<tr><td style="padding:12px 14px;border-top:1px solid ${C.line};font-size:13px;color:${C.ink};">Nothing is due today.</td></tr>`;
   }
   if (later.length) {
     body += sectionRow(`Open — due later, soonest first — ${later.length}`, C.warn);
-    body += later.map((r) => itemRow(r, today, isNew(r))).join("");
+    body += rowsHtml(later, today, isNew);
   }
 
   const quiet: string[] = [];
@@ -733,7 +815,7 @@ function managerDaily(store: string, rows: Row[], seen: Set<string>, extras: { r
 // ---------------------------------------------------------------------------
 function managerNudge(store: string, rows: Row[], today: string) {
   const total = rows.reduce((s, r) => s + (r.amount || 0), 0);
-  const body = rows.sort(bySoonest).map((r) => itemRow(r, today)).join("");
+  const body = rowsHtml(rows.sort(bySoonest), today);
   return shell(
     `${money(total)} due today`,
     // "Still open on the site" rather than "no response from us": since 0119 a
@@ -756,7 +838,7 @@ function dmDigest(byStore: Record<string, Row[]>, counts: Record<string, any>, n
   // Zeros are regular weight, not just a pale colour: dark-mode clients repaint
   // the pale grey nearly as bright as the real numbers, so colour alone lost them.
   const rule = (lastRow: boolean) => lastRow ? "" : `border-bottom:1px solid ${C.line};`;
-  const col = (n: number, lastRow: boolean, color?: string, w = "11.5%") =>
+  const col = (n: number, lastRow: boolean, color?: string, w = "9.5%") =>
     `<td width="${w}" style="text-align:center;padding:11px 3px;${rule(lastRow)}font-size:15px;font-weight:${n ? 700 : 400};color:${n ? (color || C.ink) : "#c9d5cd"};">${n || "—"}</td>`;
 
   // SHORT HEADERS (Ethan's phone, 2026-10-02). Eight full-word headers with no
@@ -767,8 +849,10 @@ function dmDigest(byStore: Record<string, Row[]>, counts: Record<string, any>, n
   // 360px at an even 12%), the other six 11.5%.
   // 2026-11-20: Ret added (returns, see bucketOf); store narrowed 17%→14% to
   // make room — a three-letter code still fits — and Claims keeps its 14%.
-  const widths = ["14%", "10.2%", "10.2%", "10.2%", "10.2%", "10.2%", "10.2%", "14%", "10.2%"];
-  const head = ["Store", "Disp", "INR", "Case", "Ret", "Mism", "Pay", "Claims", "Due"];
+  // 2026-12-05: Scan added (labels not scanned, 0229); store and Claims 12%,
+  // the other eight 9.5%.
+  const widths = ["12%", "9.5%", "9.5%", "9.5%", "9.5%", "9.5%", "9.5%", "9.5%", "12%", "9.5%"];
+  const head = ["Store", "Disp", "INR", "Case", "Ret", "Mism", "Pay", "Scan", "Claims", "Due"];
   const last = head.length - 1;
   let table = `<tr><td style="padding:14px 12px 6px;border-top:1px solid ${C.line};">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;table-layout:fixed;">
@@ -776,7 +860,7 @@ function dmDigest(byStore: Record<string, Row[]>, counts: Record<string, any>, n
 
   const shown = STORES.filter((s) => {
     const c = counts[s];
-    return c && (c.disputes || c.inrs || c.cases || c.returns || c.mismatch || c.payments || c.claims || c.dueToday);
+    return c && (c.disputes || c.inrs || c.cases || c.returns || c.mismatch || c.payments || c.labels || c.claims || c.dueToday);
   });
   const any = shown.length > 0;
   shown.forEach((s, i) => {
@@ -784,7 +868,7 @@ function dmDigest(byStore: Record<string, Row[]>, counts: Record<string, any>, n
     const lastRow = i === shown.length - 1;
     table += `<tr>
       <td width="${widths[0]}" style="padding:11px 3px;${rule(lastRow)}font-size:13px;font-weight:700;color:${C.ink};">${esc(s)}</td>
-      ${col(c.disputes, lastRow)}${col(c.inrs, lastRow)}${col(c.cases, lastRow)}${col(c.returns, lastRow)}${col(c.mismatch, lastRow)}${col(c.payments, lastRow)}${col(c.claims, lastRow, C.warn, widths[7])}${col(c.dueToday, lastRow, C.bad)}
+      ${col(c.disputes, lastRow)}${col(c.inrs, lastRow)}${col(c.cases, lastRow)}${col(c.returns, lastRow)}${col(c.mismatch, lastRow)}${col(c.payments, lastRow)}${col(c.labels, lastRow)}${col(c.claims, lastRow, C.warn, widths[8])}${col(c.dueToday, lastRow, C.bad)}
     </tr>`;
   });
   table += `</table></td></tr>`;
@@ -803,7 +887,7 @@ function dmDigest(byStore: Record<string, Row[]>, counts: Record<string, any>, n
     for (const s of stores) {
       const list = stillOpen.filter((r) => r.store === s).sort(bySoonest);
       body += `<tr><td style="padding:10px 14px 0;border-top:1px solid ${C.line};font-size:13px;font-weight:800;color:${C.ink};">${esc(STORE_NAME[s] || s)} — ${list.length}</td></tr>`;
-      body += list.map((r) => itemRow(r, today)).join("");
+      body += rowsHtml(list, today);
     }
   }
   if (newMissed.length) {
@@ -857,7 +941,7 @@ function dmDigest(byStore: Record<string, Row[]>, counts: Record<string, any>, n
     body += toConfirm.map((q) => {
       const days = q.resolved_at ? Math.max(0, Math.round((Date.parse(today) - Date.parse(chicagoDay(q.resolved_at))) / 86400000)) : 0;
       const what = q.type === "unrestocked" ? "Returned, not back in stock"
-        : q.type === "mismatch" ? "Refund mismatch" : q.type === "payment" ? "Unpaid order"
+        : q.type === "mismatch" ? "Refund mismatch" : q.type === "payment" ? "Unpaid order" : q.type === "label" ? "Label not scanned"
         : q.type === "dispute" ? (q.source === "ebay" ? "eBay payment dispute" : "Shopify chargeback")
         : (q.kind === "inquiry" || q.case_type === "ITEM_NOT_RECEIVED") ? "Item not received" : "eBay case";
       return `<tr><td style="padding:14px;border-top:1px solid ${C.line};">
@@ -874,7 +958,7 @@ function dmDigest(byStore: Record<string, Row[]>, counts: Record<string, any>, n
     "What is still sitting with the managers",
     "Counts are items still needing a person to do something. Anything already answered or settled is left out.",
     body,
-    `Disp = disputes · INR = item not received · Case = eBay cases · Ret = returns that need us (back with us, needs our label, or sent back by the carrier) · Mism = refund mismatches · Pay = unpaid orders · Claims = claims over 7 days · Due = due today (a card authorization the day before it runs out).<br>Sent on the mornings the managers are emailed, so this is what went out to them today.<br>A store with nothing outstanding is left out of the table entirely.`,
+    `Disp = disputes · INR = item not received · Case = eBay cases · Ret = returns that need us (back with us, needs our label, or sent back by the carrier) · Mism = refund mismatches · Pay = unpaid orders · Scan = labels the carrier hasn't scanned after 24 hours · Claims = claims over 7 days · Due = due today (a card authorization the day before it runs out).<br>Sent on the mornings the managers are emailed, so this is what went out to them today.<br>A store with nothing outstanding is left out of the table entirely.`,
   );
 }
 
@@ -887,7 +971,7 @@ function dmDueToday(byStore: Record<string, Row[]>, today: string) {
   let body = "";
   for (const s of stores) {
     body += sectionRow(`${STORE_NAME[s] || s} — ${byStore[s].length} still open`, C.bad);
-    body += byStore[s].sort(bySoonest).map((r) => itemRow(r, today)).join("");
+    body += rowsHtml(byStore[s].sort(bySoonest), today);
   }
   return shell(
     `${money(total)} due today and still unanswered`,
@@ -1058,7 +1142,7 @@ Deno.serve(async (req: Request) => {
     const counts: Record<string, any> = {
       BAL: { disputes: 2, inrs: 5, cases: 2, mismatch: 8, payments: 0, claims: 2, dueToday: 0 },
       MPL: { disputes: 2, inrs: 6, cases: 0, mismatch: 7, payments: 0, claims: 1, dueToday: 0 },
-      WSP: { disputes: 3, inrs: 6, cases: 0, mismatch: 2, payments: 2, claims: 0, dueToday: 3 },
+      WSP: { disputes: 3, inrs: 6, cases: 0, mismatch: 2, payments: 2, labels: 1, claims: 0, dueToday: 4 },
       LEE: { disputes: 0, inrs: 3, cases: 0, mismatch: 2, payments: 3, claims: 1, dueToday: 0 },
       OVL: { disputes: 1, inrs: 3, cases: 0, mismatch: 0, payments: 0, claims: 0, dueToday: 0 },
     };

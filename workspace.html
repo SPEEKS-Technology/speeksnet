@@ -23,7 +23,7 @@
   <!-- SheetJS: parses the DM's variance-report Excel upload client-side.
        Vendored locally — the CDN copy kept getting blocked on some networks. -->
   <script src="xlsx.full.min.js?v=0.18.5"></script>
-  <script src="speeks.js?v=20261205c" defer></script>
+  <script src="speeks.js?v=20261205d" defer></script>
 </head>
 <body class="preload">
 
@@ -700,6 +700,7 @@
                       <button id="claims-tab-returns" class="tab-btn" onclick="switchClaimsTab('returns')">Returns<span id="hold-mgr-badge-returns" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                       <button id="claims-tab-cases" class="tab-btn" onclick="switchClaimsTab('cases')">Cases &amp; Disputes<span id="hold-mgr-badge-cases" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                       <button id="claims-tab-payments" class="tab-btn" onclick="switchClaimsTab('payments')">Payments<span id="hold-mgr-badge-payments" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
+                      <button id="claims-tab-scans" class="tab-btn" onclick="switchClaimsTab('scans')">Not Scanned<span id="hold-mgr-badge-scans" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                   </div>
               </div>
 
@@ -787,6 +788,10 @@
                       <div style="font-size:12px; color:#64748b; margin-bottom:10px;">Shopify orders we haven't been paid for: a card about to run out before the order ships, or one that already has. Charge or cancel it on Shopify; if the card can't be charged any more, collect another way and say what happened here.</div>
                       <div id="hold-mgr-payments"></div>
                   </div>
+                  <div id="claims-panel-scans" style="display:none;">
+                      <div style="font-size:12px; color:#64748b; margin-bottom:10px;">Parcels the carrier hasn't scanned 24 hours after the label was made (Sundays don't count). The buyer sees a label that never shipped. Call USPS or UPS with the tracking number, then check it in with what they said. A carrier scan clears it by itself.</div>
+                      <div id="hold-mgr-scans"></div>
+                  </div>
               </div>
 
               <div class="manage-footer" id="claimsFooter" style="display:none;">
@@ -803,6 +808,7 @@
                       <button id="ov-tab-returns" class="tab-btn" onclick="switchOversightTab('returns')">Returns<span id="hold-ov-badge-returns" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                       <button id="ov-tab-cases" class="tab-btn" onclick="switchOversightTab('cases')">Cases &amp; Disputes<span id="hold-ov-badge-cases" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                       <button id="ov-tab-payments" class="tab-btn" onclick="switchOversightTab('payments')">Payments<span id="hold-ov-badge-payments" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
+                      <button id="ov-tab-scans" class="tab-btn" onclick="switchOversightTab('scans')">Not Scanned<span id="hold-ov-badge-scans" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                   </div>
               </div>
               <div class="manage-content">
@@ -812,6 +818,7 @@
                   <div id="ov-panel-returns" style="display:none;"><div id="hold-ov-returns"></div></div>
                   <div id="ov-panel-cases" style="display:none;"><div id="hold-ov-cases"></div></div>
                   <div id="ov-panel-payments" style="display:none;"><div id="hold-ov-payments"></div></div>
+                  <div id="ov-panel-scans" style="display:none;"><div style="font-size:12px; color:#64748b; margin-bottom:10px;">Parcels the carrier hasn't scanned 24 hours after the label was made (Sundays don't count), across every store. The store calls USPS or UPS and checks it in with what they said; a carrier scan clears it by itself.</div><div id="hold-ov-scans"></div></div>
               </div>
             </div>
           </div>

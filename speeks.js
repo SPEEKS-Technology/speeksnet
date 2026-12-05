@@ -38641,7 +38641,7 @@ const _claimsIsOversight = () =>
 // on the Workspace page that switches to the tab, anywhere else it carries the
 // tab across in sessionStorage and goes there.
 //
-// tab: 'view' (the claims list) | 'mismatch' | 'returns' | 'cases' | 'payments'
+// tab: 'view' (the claims list) | 'mismatch' | 'returns' | 'cases' | 'payments' | 'scans'
 let _claimsPendingTab = null;
 // 'store' | 'ov' when a tab button chose the view; null = by role (_claimsIsOversight).
 let _claimsView = null;
@@ -38740,7 +38740,7 @@ function _onClaimReasonChange() {
 // the form is up, Claims stays the lit tab, because that is where Cancel and Save
 // both land.
 function switchClaimsTab(tab) {
-    ['new', 'view', 'mismatch', 'returns', 'cases', 'payments'].forEach(t => {
+    ['new', 'view', 'mismatch', 'returns', 'cases', 'payments', 'scans'].forEach(t => {
         const b = document.getElementById(`claims-tab-${t}`);
         const p = document.getElementById(`claims-panel-${t}`);
         if (b) b.classList.toggle('active', t === tab || (tab === 'new' && t === 'view'));
@@ -38757,7 +38757,7 @@ function switchClaimsTab(tab) {
     if (tab === 'view') fetchMyClaims();
     // openClaimsModal already started a load (for the tab badges); only fetch
     // again if that one has finished, and without re-asking eBay.
-    if (tab === 'mismatch' || tab === 'returns' || tab === 'cases' || tab === 'payments') {
+    if (tab === 'mismatch' || tab === 'returns' || tab === 'cases' || tab === 'payments' || tab === 'scans') {
         if (_holdLoading.mgr) renderHoldItems('mgr');
         else loadHoldItems('mgr', { sync: !_holdData.mgr });
     }
@@ -39268,6 +39268,14 @@ function _holdStateLabel(type, it, s) {
         if (it.state === 'due') return 'Card expired — not collected';
         return s.label;
     }
+    // 0229: a label the carrier hasn't scanned. Checked in = someone called them.
+    if (type === 'label') {
+        if (it.state === 'due' && it.state_note === 'resolution_disputed') return 'Marked resolved — still no scan';
+        if (it.state === 'due') return `Call ${it.carrier || 'the carrier'} today`;
+        if (it.state === 'checked') return 'Carrier called';
+        if (it.state === 'settled') return it.outcome === 'voided' ? 'Label voided' : it.outcome === 'gone' ? 'Label gone' : it.outcome === 'delivered' ? 'Delivered' : 'Scanned by the carrier';
+        return s.label;
+    }
     // 0164: the DM sent a resolution back. Said on the chip, because the card
     // looks exactly like any other due item otherwise. Not when hushed (2026-11-10):
     // a send-back on a missed-window case only undoes the resolution, so the card
@@ -39316,6 +39324,7 @@ function _holdKindChip(type, it) {
         if (fs === 'PENDING') return 'Payment pending';
         return it.capturable ? 'Card authorized' : 'Card expired';
     }
+    if (type === 'label') return `${it.carrier || 'Carrier'} label`;
     if (type === 'dispute') {
         if (it.source === 'ebay') return 'Payment dispute';
         return it.dispute_type === 'INQUIRY' ? 'Bank inquiry' : 'Chargeback';
@@ -39393,7 +39402,7 @@ const _holdItemKey = entry => _holdKeyFor(entry.type, entry.it);
 // use three different ones and getting it wrong silently posts against nothing.
 const _holdKeyFor = (type, it) =>
     type === 'mismatch' ? it.issue_key : type === 'dispute' ? it.dispute_key
-    : type === 'payment' ? it.order_key : it.case_key;
+    : type === 'payment' ? it.order_key : type === 'label' ? it.label_key : it.case_key;
 const _holdDelivered = it => /DELIVERED/i.test(String(it.tracking_status || ''));
 // Returns run delivered → on its way back → not shipped yet → needs a label
 // (Ethan, 2026-09-22): the ones closest to a refund first, the ones we have not
@@ -39424,7 +39433,7 @@ const _holdKeyOf = e => `${e.type}|${_holdKeyFor(e.type, e.it)}`;
 
 async function loadHoldItems(ctx, opts = {}) {
     const stores = _holdStores(ctx);
-    const wraps = ['mismatch', 'returns', 'cases', 'payments'].map(t => _holdWrap(ctx, t)).filter(Boolean);
+    const wraps = ['mismatch', 'returns', 'cases', 'payments', 'scans'].map(t => _holdWrap(ctx, t)).filter(Boolean);
     if (!stores.length) { _holdNotLive(ctx); return; }
     if (!_holdData[ctx]) wraps.forEach(w => { w.innerHTML = '<div style="padding:24px; text-align:center; color:#94a3b8; font-weight:600;">Loading…</div>'; });
     _holdLoading[ctx] = true;
@@ -39477,11 +39486,12 @@ const _HOLD_TAB_NOUN = {
     returns: 'eBay returns',
     cases: 'eBay cases and disputes',
     payments: 'Unpaid Shopify orders',
+    scans: 'Labels the carrier never scanned',
 };
 function _holdNotLive(ctx) {
     const mine = _holdStores(ctx);
     const who = mine.length ? mine.join(' and ') : 'your store';
-    ['mismatch', 'returns', 'cases', 'payments'].forEach(t => {
+    ['mismatch', 'returns', 'cases', 'payments', 'scans'].forEach(t => {
         const w = _holdWrap(ctx, t);
         if (!w) return;
         w.innerHTML = `<div style="padding:28px 20px; text-align:center; color:#94a3b8; font-weight:600; line-height:1.7;">
@@ -39502,7 +39512,7 @@ function _holdDueCounts(ctx, want) {
     const d = _holdData[ctx];
     const need = x => _HOLD_VIEWS.due.states.includes(x.state) && !x.hush
         && (!want || _holdUrgency(x) === want);
-    if (!d) return { mismatch: 0, returns: 0, cases: 0, payments: 0 };
+    if (!d) return { mismatch: 0, returns: 0, cases: 0, payments: 0, scans: 0 };
     const due = (d.cases || []).filter(need);
     return {
         mismatch: (d.mismatches || []).filter(need).length,
@@ -39511,6 +39521,7 @@ function _holdDueCounts(ctx, want) {
         // expensive thing the badge can be counting.
         cases: due.filter(c => !_holdIsReturn(c)).length + (d.disputes || []).filter(need).length,
         payments: (d.payments || []).filter(need).length,
+        scans: (d.labels || []).filter(need).length,
     };
 }
 function _holdPaintBadges(ctx) {
@@ -39519,7 +39530,7 @@ function _holdPaintBadges(ctx) {
     // 0164: the DM's To Confirm count — only the oversight view has that tab.
     const conf = ctx === 'ov' ? (((_holdData[ctx] || {}).dmQueue) || []).length : 0;
     [['mismatch', n.mismatch, o.mismatch], ['returns', n.returns, o.returns], ['cases', n.cases, o.cases],
-     ['payments', n.payments, o.payments], ['confirm', conf, 0]].forEach(([t, v, open]) => {
+     ['payments', n.payments, o.payments], ['scans', n.scans, o.scans], ['confirm', conf, 0]].forEach(([t, v, open]) => {
         const b = document.getElementById(`hold-${ctx}-badge-${t}`);
         if (!b) return;
         const show = v || open;
@@ -39544,7 +39555,7 @@ function _holdPaintBadges(ctx) {
 function _holdKeepTyped(ctx) {
     const kept = [];
     const act = document.activeElement;
-    ['mismatch', 'returns', 'cases', 'payments', 'confirm'].forEach(t => {
+    ['mismatch', 'returns', 'cases', 'payments', 'scans', 'confirm'].forEach(t => {
         const w = _holdWrap(ctx, t);
         if (!w) return;
         w.querySelectorAll('textarea[id], input[id], select[id]').forEach(el => {
@@ -39625,6 +39636,10 @@ function _holdDrawItems(ctx) {
     // because nothing here involves eBay and the fix is always on Shopify.
     const pw = _holdWrap(ctx, 'payments');
     if (pw) pw.innerHTML = _holdToolbar(ctx, 'payment') + _holdPaymentSyncLine(d) + _holdList(ctx, 'payment', d.payments || [], null);
+    // Not Scanned (0229): labels the carrier hasn't touched 24h in. Shopify
+    // only, like Payments, so its read line blames only Shopify.
+    const lw = _holdWrap(ctx, 'scans');
+    if (lw) lw.innerHTML = _holdToolbar(ctx, 'label') + _holdLabelSyncLine(d) + _holdList(ctx, 'label', d.labels || [], null);
     // 0164: the DM's queue of resolutions the sites don't back up.
     const fw = _holdWrap(ctx, 'confirm');
     if (fw) fw.innerHTML = _holdConfirmList(ctx, d);
@@ -39652,17 +39667,18 @@ function _holdConfirmList(ctx, d) {
     if (!q.length) return `<div style="padding:28px 20px; text-align:center; color:#94a3b8; font-weight:600; line-height:1.7;">Nothing to confirm.<div style="margin-top:4px; font-weight:600; color:#cbd5e1;">When a manager marks something resolved and eBay or Shopify don't back it up, it lands here.</div></div>`;
     // The full item, from the lists already loaded, for the facts line.
     const find = x => {
-        const list = x.type === 'mismatch' ? d.mismatches : x.type === 'dispute' ? d.disputes : x.type === 'payment' ? d.payments : d.cases;
+        const list = x.type === 'mismatch' ? d.mismatches : x.type === 'dispute' ? d.disputes : x.type === 'payment' ? d.payments : x.type === 'label' ? d.labels : d.cases;
         return (list || []).find(it => _holdKeyFor(x.type, it) === x.key) || {};
     };
-    const tabOf = x => x.type === 'mismatch' ? 'mismatch' : x.type === 'payment' ? 'payments' : 'cases';
+    const tabOf = x => x.type === 'mismatch' ? 'mismatch' : x.type === 'payment' ? 'payments' : x.type === 'label' ? 'scans' : 'cases';
     const sBtn = 'font-size:11.5px; font-weight:800; border-radius:8px; padding:7px 11px; cursor:pointer; line-height:1; white-space:nowrap;';
     const total = q.reduce((n, x) => n + (Number(x.amount) || 0), 0);
     return `<div style="font-size:12px; color:#64748b; margin:2px 0 12px; line-height:1.6;"><b style="color:var(--slate-charcoal);">${q.length} resolution${q.length === 1 ? '' : 's'} · ${_holdMoney(total)}</b> — marked resolved by a manager (or Never Came Back on the restock report), not backed up by eBay or Shopify. Oldest first.</div>
     <div style="display:flex; flex-direction:column; gap:10px;">${q.map((x, i) => {
         const it = find(x);
         const nbk = x.type === 'unrestocked';
-        const kind = nbk ? 'Not back in stock' : (_holdKindChip(x.type, it.type ? it : x) || (x.type === 'mismatch' ? 'Refund mismatch' : 'eBay case'));
+        // A label's chip names its carrier, which only the full item carries.
+        const kind = nbk ? 'Not back in stock' : (_holdKindChip(x.type, it.type || (x.type === 'label' && it.label_key) ? it : x) || (x.type === 'mismatch' ? 'Refund mismatch' : 'eBay case'));
         const title = nbk ? (x.title || 'Returned item') : x.type === 'mismatch'
             ? (it.direction === 'ebay_only' ? 'Refunded on eBay — still a sale in Shopify' : 'Refunded in Shopify — still a sale on eBay')
             : (x.title || it.item_title || kind);
@@ -39691,7 +39707,7 @@ function _holdConfirmList(ctx, d) {
                     <button onclick="_holdDmAnswer(${i}, 'dm_send_back')" style="${sBtn} background:${_HOLD_C.red.bg}; border:1.5px solid ${_HOLD_C.red.line}; color:${_HOLD_C.red.fg};">Send back to manager</button>
                     ${nbk
                         ? `<a href="index.html#restock=${encodeURIComponent(x.key)}" style="${sBtn} text-decoration:none; background:#f8fafc; border:1.5px solid #cbd5e1; color:#475569;">Open the restock card</a>`
-                        : `<button onclick="switchOversightTab('${tabOf(x)}')" style="${sBtn} background:#f8fafc; border:1.5px solid #cbd5e1; color:#475569;">See it in ${tabOf(x) === 'mismatch' ? 'Mismatches' : tabOf(x) === 'payments' ? 'Payments' : 'Cases'}</button>`}
+                        : `<button onclick="switchOversightTab('${tabOf(x)}')" style="${sBtn} background:#f8fafc; border:1.5px solid #cbd5e1; color:#475569;">See it in ${tabOf(x) === 'mismatch' ? 'Mismatches' : tabOf(x) === 'payments' ? 'Payments' : tabOf(x) === 'scans' ? 'Not Scanned' : 'Cases'}</button>`}
                 </div>
             </div>
         </div>`;
@@ -39740,6 +39756,12 @@ async function _holdDmAnswer(i, action) {
 // is close to running out. There was one ("13 more orders are authorized and
 // not shipped yet — normal…") and Ethan had it taken off on 2026-09-28: those
 // orders are normal, and a line about them on every open is noise.
+function _holdLabelSyncLine(d) {
+    const bad = (d.labelSync || []).filter(r => !r.ok);
+    const age = _holdAgeLine(d.labelSync, 'Shopify');
+    if (!bad.length) return age;
+    return age + `<div style="font-size:12px; color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:8px 10px; margin-bottom:10px;">⚠️ Couldn't read Shopify shipping labels for ${bad.map(r => escapeHtml(r.store_code)).join(', ')} — showing the last list that loaded. ${escapeHtml(bad[0].detail || '')}</div>`;
+}
 function _holdPaymentSyncLine(d) {
     const bad = (d.paymentSync || []).filter(r => !r.ok);
     const age = _holdAgeLine(d.paymentSync, 'Shopify');
@@ -39969,6 +39991,11 @@ function _holdList(ctx, type, items, casesByOrder, opts) {
         rows.sort((a, b) => (_HOLD_STATE[a.state] || _HOLD_STATE.due).rank - (_HOLD_STATE[b.state] || _HOLD_STATE.due).rank
             || (b.capturable ? 1 : 0) - (a.capturable ? 1 : 0) || when(a) - when(b));
     }
+    // Not Scanned: the label that has gone longest without a scan first.
+    else if (type === 'label') {
+        const made = it => new Date(it.label_at || 0).getTime();
+        rows.sort((a, b) => (_HOLD_STATE[a.state] || _HOLD_STATE.due).rank - (_HOLD_STATE[b.state] || _HOLD_STATE.due).rank || made(a) - made(b));
+    }
     else rows.sort((a, b) => (_HOLD_STATE[a.state] || _HOLD_STATE.due).rank - (_HOLD_STATE[b.state] || _HOLD_STATE.due).rank || at(a) - at(b));
     if (!rows.length) {
         const empty = returns ? 'No open returns right now.'
@@ -39976,11 +40003,13 @@ function _holdList(ctx, type, items, casesByOrder, opts) {
             ? (type === 'mismatch' ? 'Nothing needs attention — eBay and Shopify agree, or every open one is checked in.'
                : type === 'dispute' ? 'No dispute needs a reply from us.'
                : type === 'payment' ? 'No card is close to running out, and nothing is left uncollected.'
+               : type === 'label' ? 'Every label from the last two weeks has been scanned by the carrier.'
                : 'Nothing needs attention on eBay right now.')
             // Status Changed/Claim Open: say what would be here, not "this view"
             : (type === 'mismatch' ? 'Nothing is checked in or waiting on an insurance claim.'
                : type === 'dispute' ? 'No dispute is answered and waiting on a decision.'
                : type === 'payment' ? 'No unpaid order is checked in or resolved.'
+               : type === 'label' ? 'No label is checked in, cleared or resolved.'
                : 'Nothing is checked in or waiting on a claim.');
         // A section with nothing in THIS view says nothing at all — its heading
         // is dropped by the caller too. Four headings each followed by "nothing
@@ -40219,6 +40248,37 @@ function _holdCard(ctx, type, it, multi, casesByOrder, opts) {
         } else if (st === 'settled') {
             extra = `<div style="font-size:11.5px; color:#64748b; margin-top:6px;">${it.outcome ? `Shopify: ${escapeHtml(_holdPretty(it.outcome))}` : 'Nothing owed'}${it.closed_at ? ` · ${_holdDate(it.closed_at)}` : ''} — nothing to do.</div>`;
         }
+    } else if (type === 'label') {
+        // ⚠️ NOT SCANNED (0229, Ethan 2026-12-05). OVL shipped a parcel USPS
+        // never scanned; the buyer saw a label with no movement, decided we never
+        // sent it and left bad reviews. The server lists a label only once it is
+        // 24h old (Sundays not counted) with no carrier scan, and takes it off by
+        // itself the moment Shopify sees one. The card's job is the phone call:
+        // carrier, tracking number to read out, and how long it has sat.
+        title = it.item_title ? escapeHtml(it.item_title) : escapeHtml(it.order_name || 'Shopify order');
+        const carrier = it.carrier || 'the carrier';
+        const hrs = it.label_at ? Math.max(0, Math.round((Date.now() - new Date(it.label_at).getTime()) / 3600000)) : null;
+        const ago = hrs == null ? '' : hrs < 48 ? `${hrs} hours ago` : `${Math.floor(hrs / 24)} days ago`;
+        subtitle = it.is_open ? `Label made ${ago} — ${escapeHtml(carrier)} hasn't scanned it yet` : '';
+        const shop = CB_SHOP_DOMAINS[it.store_code];
+        const link = shop && it.order_id ? `https://admin.shopify.com/store/${shop.replace('.myshopify.com', '')}/orders/${encodeURIComponent(it.order_id)}` : '';
+        facts = [
+            it.tracking_number ? kv(escapeHtml(carrier), `<b>${escapeHtml(it.tracking_number)}</b>${siteCopyBtn(it.tracking_number, 'tracking number')}`) : '',
+            it.order_name ? kv('Order', `<b>${escapeHtml(it.order_name)}</b>${siteCopyBtn(it.order_name, 'Shopify order')}`) : '',
+            it.label_at ? kv('Label made', escapeHtml(_holdChiWhen(it.label_at))) : '',
+            it.display_status ? kv('Shopify says', escapeHtml(_holdPretty(it.display_status))) : '',
+            it.tracking_url ? `<a href="${escapeHtml(it.tracking_url)}" target="_blank" rel="noopener" style="font-weight:800; color:#1d4ed8; white-space:nowrap;">Track it ↗</a>` : '',
+            link ? `<a href="${link}" target="_blank" rel="noopener" style="font-weight:800; color:#1d4ed8; white-space:nowrap;">Open in Shopify ↗</a>` : '',
+        ];
+        if (st === 'due' && it.state_note !== 'resolution_disputed') {
+            extra = `<div style="font-size:12px; background:${_HOLD_C.red.bg}; border:1px solid ${_HOLD_C.red.line}; border-radius:8px; padding:8px 10px; margin-top:8px; color:${_HOLD_C.red.fg};"><b>Call ${escapeHtml(carrier)} today</b> — the buyer is looking at a label that never shipped. Give them the tracking number and ask where the parcel is, then press <b>Called the carrier</b> and say what they told you. A scan clears this by itself; if it's still not scanned in ${(((_holdData[ctx] || {}).timers || {}).label) || 2} days it comes back.</div>`;
+        } else if (st === 'settled') {
+            const why = it.outcome === 'delivered' ? `Delivered${it.delivered_at ? ' ' + _holdDate(it.delivered_at) : ''}`
+                : it.outcome === 'voided' ? 'The label was voided in Shopify'
+                : it.outcome === 'gone' ? 'Shopify no longer has this label'
+                : `${escapeHtml(carrier)} scanned it${it.first_scan_at ? ' ' + _holdDate(it.first_scan_at) : ''}`;
+            extra = `<div style="font-size:11.5px; color:#64748b; margin-top:6px;">${why} — nothing to do.</div>`;
+        }
     } else {
         // Seller Hub leads with the item, so the card does too; the kind of case
         // moves under it.
@@ -40353,7 +40413,7 @@ function _holdCard(ctx, type, it, multi, casesByOrder, opts) {
             const ok = dmx && dmx.status === 'confirmed' ? ` · confirmed by ${escapeHtml(dmx.by || 'the DM')}` : '';
             said = `<div style="font-size:12px; background:${_HOLD_C.green.bg}; border:1px solid ${_HOLD_C.green.line}; border-radius:8px; padding:8px 10px; margin-top:8px; color:${_HOLD_C.green.fg};"><b>Resolved by ${who}</b> · ${_holdDate(rv.updated_at)}${ok}<div style="margin-top:2px;">${escapeHtml(rv.note || '')}</div></div>`;
         } else {
-            said = `<div style="font-size:12px; background:${_HOLD_C.amber.bg}; border:1px solid ${_HOLD_C.amber.line}; border-radius:8px; padding:8px 10px; margin-top:8px; color:${_HOLD_C.amber.fg};"><b>Still open</b> — ${who}, ${_holdDate(rv.updated_at)}${st === 'checked' && it.due_on ? ` · back on the list ${_holdDay(it.due_on)}` : ''}${rv.note ? `<div style="margin-top:2px;">${escapeHtml(rv.note)}</div>` : ''}</div>`;
+            said = `<div style="font-size:12px; background:${_HOLD_C.amber.bg}; border:1px solid ${_HOLD_C.amber.line}; border-radius:8px; padding:8px 10px; margin-top:8px; color:${_HOLD_C.amber.fg};"><b>${type === 'label' ? 'Carrier called' : 'Still open'}</b> — ${who}, ${_holdDate(rv.updated_at)}${st === 'checked' && it.due_on ? ` · back on the list ${_holdDay(it.due_on)}` : ''}${rv.note ? `<div style="margin-top:2px;">${escapeHtml(rv.note)}</div>` : ''}</div>`;
         }
     }
     // 0107/0108. Said plainly, because the move is on eBay and nothing pressed
@@ -40367,11 +40427,12 @@ function _holdCard(ctx, type, it, multi, casesByOrder, opts) {
         const days = ((_holdData[ctx] || {}).resolutionGraceDays) || 2;
         const since = it.resolution_disputed_since;
         const age = since ? Math.floor((Date.now() - new Date(since).getTime()) / 86400000) : 0;
-        const site = type === 'dispute' ? (it.source === 'ebay' ? 'eBay' : 'Shopify') : type === 'payment' ? 'Shopify' : 'eBay';
+        const site = type === 'dispute' ? (it.source === 'ebay' ? 'eBay' : 'Shopify') : type === 'payment' || type === 'label' ? 'Shopify' : 'eBay';
         // A payment has nothing to "respond" to: what Shopify still shows is a
         // card it can charge and an order nobody charged or cancelled.
         const still = type === 'payment'
             ? 'Shopify can still charge this card — the order was not charged or cancelled.'
+            : type === 'label' ? `${it.carrier || 'the carrier'} still hasn't scanned it.`
             : `${site} still shows no response from us.`;
         said += `<div style="font-size:12px; background:${_HOLD_C.red.bg}; border:1px solid ${_HOLD_C.red.line}; border-radius:8px; padding:8px 10px; margin-top:8px; color:${_HOLD_C.red.fg};">
             <b>${escapeHtml(rv && rv.by_name || 'Someone')} marked this resolved${since ? ` on ${_holdDate(since)}` : ''}, but ${escapeHtml(still)}</b>
@@ -40394,7 +40455,7 @@ function _holdCard(ctx, type, it, multi, casesByOrder, opts) {
     } else if (type === 'ebay_case' && it.is_open && it.seller_replied_at) {
         said += `<div style="font-size:11.5px; color:#64748b; margin-top:6px;">We answered eBay ${_holdDate(it.seller_replied_at)} — waiting on the buyer.</div>`;
     }
-    if (st === 'settled' && !it.claim && type !== 'dispute' && type !== 'payment') {
+    if (st === 'settled' && !it.claim && type !== 'dispute' && type !== 'payment' && type !== 'label') {
         said += `<div style="font-size:11.5px; color:#64748b; margin-top:6px;">${type === 'mismatch'
             ? `Both sites agree now${it.resolved_at ? ' (' + _holdDate(it.resolved_at) + ')' : ''} — nothing to do.`
             : `Closed on eBay${it.closed_at ? ' (' + _holdDate(it.closed_at) + ')' : ''}${inr && it.outcome === 'no_refund' ? ' — no refund to the buyer.' : '.'}`}</div>`;
@@ -40442,6 +40503,7 @@ function _holdCard(ctx, type, it, multi, casesByOrder, opts) {
                 placeholder="${type === 'mismatch' ? 'e.g. Won the Shopify insurance claim SHPJG-0709… — money recovered, no Shopify refund needed'
                     : type === 'dispute' ? 'e.g. Refunded the buyer and accepted it — cheaper than losing the chargeback fee too'
                     : type === 'payment' ? 'e.g. Customer paid the $28.20 in store 9/29, receipt #…'
+                    : type === 'label' ? 'e.g. Called USPS 12/5, ref #… — they say it is at the local office and will scan tomorrow'
                     : 'e.g. Buyer shipped the return, tracking 1Z…; refund once it arrives'}"></textarea>
             <div style="font-size:11px; color:#64748b; margin:4px 0 8px;">${refInr
                 ? `The buyer has already been refunded, so this can't be checked in — it stays on the list every day until it's dealt with. Say what happened: what eBay did, or that the device is back in stock.`
@@ -40453,6 +40515,8 @@ function _holdCard(ctx, type, it, multi, casesByOrder, opts) {
                         ? `The response window has closed, so there is nothing to check in. <b>Resolved</b> records what happened and needs a reason.`
                         : `<b>Still open</b> is off the table until ${escapeHtml(it.source === 'ebay' ? 'eBay' : 'Shopify')} shows our response — that is the point of this one. <b>Resolved</b> is here for a dispute we settled another way (refunded the buyer, accepted it), and needs a reason.`)
                     : `<b>Still open</b> is off the table until eBay shows our reply — that is the point of this one. <b>Resolved</b> is still here for a case that ended some other way, and needs a reason.`)
+                : type === 'label'
+                ? `<b>Called the carrier</b> takes it off the list for ${days} day${days === 1 ? '' : 's'} — say what they told you (needed). If it's still not scanned by then it comes back. <b>Resolved</b> is for a parcel that never went (found in the store, re-shipped on a new label) and needs a reason.`
                 : type === 'mismatch'
                 ? `<b>Insurance Claim</b> opens the claim form and takes this off the list for ${days} day${days === 1 ? '' : 's'}. <b>Resolved</b> needs a reason — why it is fine that the two sites don’t match, or what you fixed.`
                 : `<b>Still open</b> takes it off the list for ${days} day${days === 1 ? '' : 's'} (note optional). <b>Resolved</b> needs a reason.`}
@@ -40461,7 +40525,7 @@ function _holdCard(ctx, type, it, multi, casesByOrder, opts) {
                 ${st === 'needs_reply' || refInr ? ''
                     : type === 'mismatch'
                     ? `<button onclick="_holdInsuranceClaim('${ctx}', ${idx})" style="${sBtn} background:${_HOLD_C.amber.bg}; border:1.5px solid ${_HOLD_C.amber.line}; color:${_HOLD_C.amber.fg};">Insurance Claim</button>`
-                    : `<button onclick="_holdSave('${ctx}', ${idx}, 'still_open')" style="${sBtn} background:${_HOLD_C.amber.bg}; border:1.5px solid ${_HOLD_C.amber.line}; color:${_HOLD_C.amber.fg};">Still open</button>`}
+                    : `<button onclick="_holdSave('${ctx}', ${idx}, 'still_open')" style="${sBtn} background:${_HOLD_C.amber.bg}; border:1.5px solid ${_HOLD_C.amber.line}; color:${_HOLD_C.amber.fg};">${type === 'label' ? 'Called the carrier' : 'Still open'}</button>`}
                 <button onclick="_holdSave('${ctx}', ${idx}, 'resolved')" style="${sBtn} background:${_HOLD_C.green.bg}; border:1.5px solid ${_HOLD_C.green.line}; color:${_HOLD_C.green.fg};">Mark resolved</button>
                 ${inr && !refInr ? `<button onclick="_holdToggleForm('${ctx}', ${idx}, 'claim')" style="${sBtn} background:#fff; border:1.5px solid ${_HOLD_C.red.line}; color:${_HOLD_C.red.fg};">Refunding the buyer? Open a claim</button>` : ''}
             </div>
@@ -40578,6 +40642,12 @@ async function _holdSave(ctx, idx, status) {
         if (ta) ta.focus();
         return;
     }
+    // 0229: a call to the carrier is only worth recording with what they said.
+    if (status === 'still_open' && entry.type === 'label' && note.length < HOLD_MIN_REASON) {
+        alert('Please say what the carrier told you — a claim or reference number, or where they say the parcel is.');
+        if (ta) ta.focus();
+        return;
+    }
     try {
         await _holdPost({ action: 'review', item_type: entry.type,
             item_key: _holdItemKey(entry), status, note });
@@ -40640,13 +40710,13 @@ async function _holdOpenClaim(ctx, idx) {
 // DM/CEO oversight view: the claims summary plus the same two tabs across
 // every rolled-out store.
 function switchOversightTab(tab) {
-    ['claims', 'confirm', 'mismatch', 'returns', 'cases', 'payments'].forEach(t => {
+    ['claims', 'confirm', 'mismatch', 'returns', 'cases', 'payments', 'scans'].forEach(t => {
         const b = document.getElementById(`ov-tab-${t}`);
         const p = document.getElementById(`ov-panel-${t}`);
         if (b) b.classList.toggle('active', t === tab);
         if (p) p.style.display = t === tab ? 'block' : 'none';
     });
-    if (tab === 'confirm' || tab === 'mismatch' || tab === 'returns' || tab === 'cases' || tab === 'payments') {
+    if (tab === 'confirm' || tab === 'mismatch' || tab === 'returns' || tab === 'cases' || tab === 'payments' || tab === 'scans') {
         if (_holdLoading.ov) renderHoldItems('ov');
         else loadHoldItems('ov', { sync: !_holdData.ov });
     }
