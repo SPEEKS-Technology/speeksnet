@@ -204,7 +204,26 @@ const VARIANCE_API_URL  = `${_BASE}/variance`;
 const HUB_URL           = `${_BASE}/hub`;
 const WEEKLY_KPI_URL    = `${_BASE}/weekly-kpi`;
 const AUTH_URL          = `${_BASE}/auth`;
+const FILE_UPLOAD_URL   = `${_BASE}/file-upload`;
 const RECORDS_URL       = `${_BASE}/records`;
+
+// Every file the site puts in Storage goes through the file-upload function,
+// which checks the PIN (2026-12-05 security review): the buckets no longer let
+// the anon key write, because that key is public. Resolves to the fetch
+// Response, so callers keep their `.ok` / `.text()` handling; the public URL
+// they build is unchanged.
+function _storageUpload(bucket, name, file) {
+    return fetch(FILE_UPLOAD_URL, {
+        method: 'POST',
+        headers: {
+            'x-user-pin': sessionStorage.getItem('speeksUserPin') || '',
+            'x-bucket': bucket,
+            'x-path': name,
+            'Content-Type': file.type || 'application/octet-stream',
+        },
+        body: file,
+    });
+}
 const QUICK_MSG_URL     = `${_BASE}/quick-messages`;
 const GOALS_API_URL     = `${_BASE}/listing-goals`;
 const STORE_TARGETS_URL = `${_BASE}/store-targets`;
@@ -2415,16 +2434,7 @@ async function annDocAddSave(btn) {
         // Same bucket and same name-safing as the announcement composer, so the two
         // paths can't drift into producing differently-shaped URLs.
         const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const up = await fetch(`${_SUPABASE_URL}/storage/v1/object/ann-docs/${safeName}`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${_SUPABASE_ANON_KEY}`,
-                'apikey': _SUPABASE_ANON_KEY,
-                'Content-Type': file.type || 'application/octet-stream',
-                'x-upsert': 'true',
-            },
-            body: file,
-        });
+        const up = await _storageUpload('ann-docs', safeName, file);
         if (!up.ok) throw new Error('Upload failed: ' + (await up.text()).slice(0, 200));
 
         if (btn) btn.textContent = 'Saving…';
@@ -10708,16 +10718,7 @@ async function pgUploadShotPhoto(shotId, input) {
     try {
         const file = await _pgShrinkPhoto(picked);
         const safe = `${Date.now()}_${Math.round(Math.random() * 1e6)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const resp = await fetch(`${_SUPABASE_URL}/storage/v1/object/picture-guide/${safe}`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${_SUPABASE_ANON_KEY}`,
-                'apikey': _SUPABASE_ANON_KEY,
-                'Content-Type': file.type || 'application/octet-stream',
-                'x-upsert': 'true',
-            },
-            body: file,
-        });
+        const resp = await _storageUpload('picture-guide', safe, file);
         if (!resp.ok) throw new Error(await resp.text());
         const s = _pgShotById(shotId);
         if (!s) throw new Error('That photo is no longer on the sheet.');
@@ -35075,19 +35076,7 @@ async function publishAnnouncement() {
         btn.innerHTML = "Uploading document...";
         try {
             const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-            const uploadResp = await fetch(
-                `${_SUPABASE_URL}/storage/v1/object/ann-docs/${safeName}`,
-                {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${_SUPABASE_ANON_KEY}`,
-                        'apikey': _SUPABASE_ANON_KEY,
-                        'Content-Type': file.type || 'application/octet-stream',
-                        'x-upsert': 'true'
-                    },
-                    body: file
-                }
-            );
+            const uploadResp = await _storageUpload('ann-docs', safeName, file);
             if (uploadResp.ok) {
                 docUrl = `${_SUPABASE_URL}/storage/v1/object/public/ann-docs/${safeName}`;
                 docName = file.name;
@@ -38031,16 +38020,7 @@ function captureAuditPhoto(sIdx) {
 // Upload one image to the audit-photos bucket; returns {url, path, name}.
 async function _uploadAuditPhoto(file) {
     const safeName = `${Date.now()}_${Math.round(Math.random() * 1e6)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const resp = await fetch(`${_SUPABASE_URL}/storage/v1/object/audit-photos/${safeName}`, {
-        method: 'POST',
-        headers: {
-            'Authorization': `Bearer ${_SUPABASE_ANON_KEY}`,
-            'apikey': _SUPABASE_ANON_KEY,
-            'Content-Type': file.type || 'application/octet-stream',
-            'x-upsert': 'true',
-        },
-        body: file,
-    });
+    const resp = await _storageUpload('audit-photos', safeName, file);
     if (!resp.ok) throw new Error(await resp.text());
     return { url: `${_SUPABASE_URL}/storage/v1/object/public/audit-photos/${safeName}`, path: safeName, name: file.name };
 }

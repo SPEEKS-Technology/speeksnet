@@ -12,12 +12,17 @@
 // One fake server for the whole file — async tests run side by side, so the
 // answer is chosen by the PIN in the body, not by a per-test switch.
 var SENT = [];
+var UPLOADS = [];
 var LEGACY_ROSTER = { users: [{ name: 'Legacy Person', pin: '9999', store: 'OVL', role: 'manager' }], test_users: [] };
 window.fetch = function (url, init) {
     var method = String((init && init.method) || 'GET').toUpperCase();
     var reply = function (status, body) {
         return Promise.resolve(new Response(JSON.stringify(body), { status: status, headers: { 'Content-Type': 'application/json' } }));
     };
+    if (String(url).indexOf('/file-upload') !== -1) {
+        UPLOADS.push({ url: String(url), headers: init.headers, body: init.body });
+        return reply(200, { url: 'x', path: 'y' });
+    }
     if (String(url).indexOf('/auth') === -1) return Promise.reject(new Error('unexpected ' + url));
     if (method === 'GET') return reply(200, LEGACY_ROSTER);   // the old function's open read
     var b = {};
@@ -120,4 +125,29 @@ t('PIN pad: wrong PIN says Incorrect PIN; a lockout says to wait', function () {
             return true;
         });
     });
+});
+
+// Uploads (file-upload function, migration 0231): the PIN goes with the file,
+// the anon key doesn't, and no call site still writes to Storage directly.
+t('_storageUpload sends the PIN, bucket and name to file-upload — not Storage', function () {
+    var file = new File(['x'], 'a.jpg', { type: 'image/jpeg' });
+    var before = sessionStorage.getItem('speeksUserPin');
+    sessionStorage.setItem('speeksUserPin', '4321');
+    var p = _storageUpload('audit-photos', '123_a.jpg', file);
+    if (before === null) sessionStorage.removeItem('speeksUserPin'); else sessionStorage.setItem('speeksUserPin', before);
+    return p.then(function (res) {
+        var u = UPLOADS.filter(function (x) { return x.headers['x-path'] === '123_a.jpg'; })[0];
+        if (!res.ok || !u) return 'upload did not reach file-upload';
+        if (u.headers['x-user-pin'] !== '4321') return 'PIN header was ' + u.headers['x-user-pin'];
+        if (u.headers['x-bucket'] !== 'audit-photos') return 'bucket header was ' + u.headers['x-bucket'];
+        if (u.headers['Authorization'] || u.headers['apikey']) return 'anon key still sent';
+        if (u.body !== file) return 'file body not sent as-is';
+        return true;
+    });
+});
+
+t('no code uploads to Storage directly any more', function () {
+    var src = [checkPIN, _uploadAuditPhoto].map(String).join('\n');
+    if (/storage\/v1\/object\/(?!public)/.test(src)) return 'a direct Storage write remains';
+    return String(_uploadAuditPhoto).indexOf('_storageUpload') !== -1 || '_uploadAuditPhoto does not use _storageUpload';
 });
