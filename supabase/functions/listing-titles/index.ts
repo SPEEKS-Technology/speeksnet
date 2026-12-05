@@ -3458,6 +3458,32 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     fixable = true;
   }
 
+  // ⚠️ A CONDITION WORD AT BOTH ENDS SAYS IT TWICE. Ethan, 2026-12-05, going
+  // through the backfill: "Broken Unlocked Apple iPhone 13 Pro Max 128GB 27.2.1
+  // MLEG3LL/A BROKEN" — "no reason for the title to say Broken twice." The
+  // repeated-phrase rule above only sees a repeat side by side, so a first word
+  // that comes round again as the LAST word went unflagged (five in stock that
+  // day: three MPL iPhones, a BAL iPad, an OVL 3DO). The leading one stays — it
+  // is where a buyer looks for the condition — and the trailing one goes.
+  // Only these words, only when the title STARTS with the word and ENDS with it,
+  // and only with a real title between them. "Broken Screen … No Power" and
+  // "Parts Only … For Parts" are different words or different claims; they are
+  // not touched.
+  const COND_ENDS = /^(broken|untested|damaged|cracked|locked|sealed|refurbished)$/i;
+  const endsMatch = original.trim().match(/^(\S+)\s+(.+?)\s+(\S+)$/);
+  if (endsMatch && COND_ENDS.test(endsMatch[1].replace(/[^A-Za-z]/g, ""))
+      && endsMatch[1].replace(/[^A-Za-z]/g, "").toLowerCase()
+         === endsMatch[3].replace(/[^A-Za-z]/g, "").toLowerCase()
+      && endsMatch[2].split(/\s+/).length >= 3) {
+    findings.push({
+      code: "repeated-condition",
+      says: `"${endsMatch[1]}" is at the start of the title and again at the end ("${endsMatch[3]}"). Once is enough — the start is where a buyer looks for the condition — and the second one costs ${endsMatch[3].length + 1} characters.`,
+      severity: 1, fixable: true,
+    });
+    title = title.trim().replace(/\s+\S+$/, "");
+    fixable = true;
+  }
+
   // UNDECLARED BUNDLE — two distinct MAJOR product categories named in one
   // title, and no word that says so. See MAJOR_CATEGORIES for why this reads the
   // title rather than the accessory metafield.
@@ -4033,7 +4059,17 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     const p = prior.get(productId);
     if (!p || p.status !== "denied") return false;
     if (p.current_title !== title) return false;
-    const priorCodes = new Set((p.findings || []).map((f: any) => String(f?.code || "")));
+    // ⚠️ THE THREE NAME CODES ARE ONE QUESTION. BAL's Anker Prime dock
+    // (MO04-2540A-R4R2): Justin dismissed a name finding on 2026-12-02 with
+    // "A83B5 is the MPN for this product". Two days later the same unchanged
+    // title came back as name-disputed — a different code for the same "is the
+    // model in this title right?" — so "a code appeared that was not on the row"
+    // reopened it, a label misread "A2X06" went to the store, and the store
+    // retitled a correct listing. A dismissal with a note says the NAME is
+    // right; the model rewording its doubt (garbled → wrong → disputed) is not
+    // new work. Only a title change, or a non-name code, reopens it.
+    const family = (c: string) => NAME_CODES.has(c) ? "name" : c;
+    const priorCodes = new Set((p.findings || []).map((f: any) => family(String(f?.code || ""))));
     // Note the test is on the drift we have NOW, not the drift it had then: a
     // listing whose eBay copy has since CAUGHT UP has lost its drift finding,
     // and nothing new has happened for a reviewer to look at.
@@ -4041,7 +4077,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
         && String(p.ebay_title ?? "") !== String(ebayTitle ?? "")) {
       return false;
     }
-    return codes.every(c => priorCodes.has(c));
+    return codes.every(c => priorCodes.has(family(c)));
   };
 
   // Our OWN live eBay item ids, for the model check's corpus exclusion. Every
@@ -4820,6 +4856,7 @@ const CODE_LABEL: Record<string, string> = {
   "name-disputed": "The listing and our knowledge disagree",
   "missing-screen-size": "Screen size missing from the title",
   "repeated-phrase": "A phrase repeated in the title",
+  "repeated-condition": "The condition is said at both ends",
   "title-drift": "Shopify and eBay disagree",
   "ebay-not-synced": "eBay has not picked up our fix",
   "ebay-cut-off": "Too long — eBay cuts it at 80",
