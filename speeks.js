@@ -36374,10 +36374,12 @@ function _bnNext(S, k) {
     const lab = k === 'unl' ? _bnMoney(t[0]) + ' or less' : k === 'aged' ? t[0] + '% or less' : t[0] + '% of sales or less';
     return 'Next: ' + lab + ' for ' + (t[1] > 0 ? '+' : '') + t[1] + ' points';
 }
+// The per-field Reset sits on the same line as the label, never under it.
+const _bnRs = k => BONUS_KEYS.includes(k) && _bnIsChg(k) ? '<a class="bn-undo" onclick="bonusUndo(\'' + k + '\')">Reset</a>' : '';
 function _bnSub(k, r, S) {
     let t = _bnInfo(k, r, S)[1];
     if (BONUS_KEYS.includes(k) && _bnIsChg(k)) {
-        t += (t ? ' · ' : '') + '<a class="bn-undo" onclick="bonusUndo(\'' + k + '\')">Reset</a>';
+        // (the Reset link lives on the label line now, see _bnRs)
     }
     return t;
 }
@@ -36388,7 +36390,7 @@ function _bnCtl(k, r) {
     const u = BONUS_UNIT[k], c = _bnCur[k], sd = _bn.byStore[_bnStore];
     let lo = 0, hi;
     if (k === 'np') hi = Math.max(sd.goal * 1.6, (c || 0) * 1.5, 10000);
-    else if (k === 'sales') hi = Math.max((c || 0) * 2, 50000);
+    else if (k === 'sales') hi = Math.max((c || 0) * 2, 200000);
     else if (k === 'rev') hi = Math.max(80, (c || 0) * 1.5);
     else if (k === 'rat') { lo = 4; hi = 5; }
     else if (k === 'rec') hi = Math.max((c || 0) * 3, 2000);
@@ -36401,7 +36403,7 @@ function _bnCtl(k, r) {
 }
 function _bnRow(k, label, r, S) {
     const i = _bnInfo(k, r, S);
-    return '<div class="bn-r2"><div><div class="lb">' + label + '</div><div class="sb" id="bn-sub-' + k + '">' + _bnSub(k, r, S) + '</div></div>' + _bnCtl(k, r) + '<div class="bn-pc" id="bn-p-' + k + '">' + i[0] + '</div></div>';
+    return '<div class="bn-r2"><div><div class="lb">' + label + '<span class="rs" id="bn-rs-' + k + '">' + _bnRs(k) + '</span></div><div class="sb" id="bn-sub-' + k + '">' + _bnSub(k, r, S) + '</div></div>' + _bnCtl(k, r) + '<div class="bn-pc" id="bn-p-' + k + '">' + i[0] + '</div></div>';
 }
 function _bnProg(r, S) {
     const mx = Math.max(1.3, r.att), c = r.att >= 1 ? '#178048' : r.att * 100 >= S.goalGate ? '#d97706' : '#dc2626';
@@ -36446,7 +36448,7 @@ function _bnHero(r, rl, S) {
     }
     const people = r.pay.map(p => {
         const first = p.name ? escapeHtml(String(p.name).split(' ')[0]) : '';
-        return '<div class="bn-person"><b>' + _bnMoney(p.amt) + '</b><span>' + p.role + (first ? ' · ' + first : '') + (p.ft ? '' : ' · Half') + '</span></div>';
+        return '<div class="bn-person"><b>' + _bnMoney(p.amt) + '</b><span>' + p.role + (first ? ' · ' + first : '') + '' + '</span></div>';
     }).join('');
     return '<div class="bn-hero"><div><div class="bn-big">' + _bnMoney(r.total) + '</div><div class="bn-muted">Team bonus ' + (chg ? 'at these numbers' : 'if the month ended today') + '</div>' +
 '</div><div class="bn-people">' + people + '</div></div><div class="bn-next">' + next + '</div>';
@@ -36471,7 +36473,7 @@ function _bnUpdate() {
     h.forEach((t, i) => { g('bn-hd' + i).textContent = t; });
     ['rev', 'rat', 'mar', 'att', 'unl', 'aged', 'rec'].forEach(k => { g('bn-p-' + k).innerHTML = _bnInfo(k, r, S)[0]; });
     ['rev', 'rat', 'mar', 'att', 'unl', 'aged', 'rec', 'np', 'sales'].forEach(k => { g('bn-sub-' + k).innerHTML = _bnSub(k, r, S); });
-    BONUS_KEYS.forEach(k => { const n = g('bn-num-' + k); if (n) n.classList.toggle('chg', _bnIsChg(k)); });
+    BONUS_KEYS.forEach(k => { const n = g('bn-num-' + k); if (n) n.classList.toggle('chg', _bnIsChg(k)); const x = g('bn-rs-' + k); if (x) x.innerHTML = _bnRs(k); });
     g('bn-v-mar').textContent = r.npPct.toFixed(1) + '%';
     g('bn-v-att').textContent = Math.round(r.att * 100) + '%';
     const b = g('bonus-reset'); if (b) b.style.display = _bnAnyChg() ? 'inline-block' : 'none';

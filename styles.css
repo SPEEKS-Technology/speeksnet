@@ -28804,6 +28804,7 @@ div.lr-part-note { margin-top: 6px; }
 #bonusModal .bn-num input { width: 88px; }
 #bonusModal .bn-num.chg input, #bonusModal .bn-in.chg input { border-color: #d97706; background: #fffbeb; }
 #bonusModal .bn-static { font-weight: 800; font-size: 13px; text-align: right; color: #0f172a; padding-right: 15px; }
+#bonusModal .lb .rs { margin-left: 10px; font-size: 12px; }
 #bonusModal .bn-undo { color: #178048; font-weight: 800; cursor: pointer; text-decoration: underline; }
 #bonusModal .bn-pill { display: inline-block; font-size: 11.5px; font-weight: 800; padding: 4px 0; border-radius: 999px; width: 64px; text-align: center; }
 #bonusModal .bn-pill.ok { background: #e8f7ee; color: #178048; }
@@ -28811,8 +28812,9 @@ div.lr-part-note { margin-top: 6px; }
 #bonusModal .bn-pill.zero { background: #f1f5f9; color: #647082; }
 #bonusModal .bn-disc { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 10px; padding: 10px 14px; margin-top: 14px; font-size: 12.5px; font-weight: 600; line-height: 1.45; }
 #bonusModal .bn-disc b { font-weight: 800; }
-#bonusModal .bn-btn.bn-reset { background: #b91c1c; border-color: #b91c1c; color: #fff; }
-#bonusModal .bn-btn.bn-reset:hover { background: #991b1b; border-color: #991b1b; }
+/* The site's own red (--red-alert), the same as its other solid red buttons. */
+#bonusModal .bn-btn.bn-reset { background: var(--red-alert); border-color: var(--red-alert); color: #fff; }
+#bonusModal .bn-btn.bn-reset:hover { background: #dc2626; border-color: #dc2626; }
 /* Settings */
 #bonusModal .bn-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 14px; }
 #bonusModal .bn-side { position: sticky; top: 6px; display: flex; flex-direction: column; gap: 12px; }

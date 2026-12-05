@@ -169,9 +169,20 @@ t('the headline, the four gates and the three scorecard rows are drawn', functio
     for (var i = 0; i < need.length; i++) if (x.indexOf(need[i]) < 0) return 'missing: ' + need[i];
     return /4 of 4 passed/.test(x) ? true : 'gates summary: ' + x.slice(0, 200);
 });
-t('part-time shows as half, with the person\'s first name', function () {
+t('a part-time person is shown by name only; "Half" is backend', function () {
     load(payload(false, ['LEE']), 'LEE');
-    return /Buyer · Cy · Half/.test(text()) ? true : text().slice(0, 300);
+    var x = text();
+    return /Buyer · Cy/.test(x) && !/half/i.test(document.getElementById('bn-hero').textContent) ? true : document.getElementById('bn-hero').textContent;
+});
+t('the per-field Reset sits on the label line, not under it', function () {
+    load(payload(false, ['LEE']), 'LEE');
+    bonusInput({ dataset: { bk: 'sales' }, value: '150000', type: 'number' });
+    var rs = document.getElementById('bn-rs-sales');
+    return rs && /Reset/.test(rs.textContent) && rs.parentNode.classList.contains('lb') && !/Reset/.test(document.getElementById('bn-sub-sales').textContent) ? true : 'reset not on the label line';
+});
+t('the net sales slider reaches $200,000', function () {
+    load(payload(false, ['LEE']), 'LEE');
+    return Number(document.querySelector('input[type=range][data-bk=sales]').max) >= 200000 ? true : document.querySelector('input[type=range][data-bk=sales]').max;
 });
 t('recycled cost shows its percentage and the through date, nothing about the scorecard', function () {
     load(payload(false, ['LEE']), 'LEE');
