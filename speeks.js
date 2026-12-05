@@ -45790,6 +45790,10 @@ const EMAIL_LIST_GROUPS = [
             ...EMAIL_LIST_STORES.map(s => ({ key: `lister_returns_${s}`, label: `Returns By Lister — ${s}`,
               desc: `Monday 8:45am — the same email, just ${s}'s listers, for the store's manager. `
                   + 'Left empty, the store gets nothing.' })),
+            { key: 'ship_check_CORP', label: 'Shipping Check',
+              desc: '8:20am, only on mornings a store missed shipping: orders sold before the 3am cutoff that '
+                  + 'weren't shipped the next day (Sunday closed, so Saturday and Sunday sales ship Monday), '
+                  + 'plus any older order still unshipped, until it ships. Left empty, nobody gets it.' },
             { key: 'usage_report', label: 'Site Usage',
               desc: 'Nightly 8pm, plus the Saturday and month-end summaries.' },
             { key: 'recycle_report', label: 'Recycle Month-End Report',

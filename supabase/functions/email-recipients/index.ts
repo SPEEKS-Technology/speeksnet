@@ -95,6 +95,10 @@ const LIST_KEYS = new Set([
   // for its manager. No fallback: an empty list gets nothing.
   "lister_returns_CORP",
   ...STORES.map((s) => `lister_returns_${s}`),
+  // ship_check_CORP: the 8:20am Shipping Check mail (ship-check, 0233, 2026-12-05) —
+  // sent only on mornings a store missed the 3am ship rule or an older order is
+  // still unshipped. No fallback: an empty list gets nothing.
+  "ship_check_CORP",
 ]);
 
 // Only these roles may add/remove recipients (frontend hides the tool for
