@@ -90,6 +90,11 @@ const LIST_KEYS = new Set([
   // 0196, 2026-11-21) — a key/secret/token is within 60 days of expiring.
   // Empty, it falls back to Ethan.
   "credential_expiry",
+  // lister_returns_CORP / _<STORE>: the Monday Returns By Lister mail
+  // (lister-returns, 0232, 2026-12-05) — the district, and each store's copy
+  // for its manager. No fallback: an empty list gets nothing.
+  "lister_returns_CORP",
+  ...STORES.map((s) => `lister_returns_${s}`),
 ]);
 
 // Only these roles may add/remove recipients (frontend hides the tool for

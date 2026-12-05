@@ -45783,6 +45783,13 @@ const EMAIL_LIST_GROUPS = [
             ...EMAIL_LIST_STORES.map(s => ({ key: `unrestocked_returns_${s}`, label: `Returned But Not Back In Stock — ${s}`,
               desc: `7:35am, only on mornings ${s} has something open: the same email, just ${s}'s lines. `
                   + 'Left empty, the store gets nothing.' })),
+            { key: 'lister_returns_CORP', label: 'Returns By Lister — CORP',
+              desc: 'Monday 8:45am — eBay returns by who listed the item, all five stores: each lister\'s '
+                  + 'return rate over the last 30 days (returns ÷ items they sold, buyer\'s remorse kept out) '
+                  + 'and the returns opened last week. Left empty, nobody gets it.' },
+            ...EMAIL_LIST_STORES.map(s => ({ key: `lister_returns_${s}`, label: `Returns By Lister — ${s}`,
+              desc: `Monday 8:45am — the same email, just ${s}'s listers, for the store's manager. `
+                  + 'Left empty, the store gets nothing.' })),
             { key: 'usage_report', label: 'Site Usage',
               desc: 'Nightly 8pm, plus the Saturday and month-end summaries.' },
             { key: 'recycle_report', label: 'Recycle Month-End Report',
