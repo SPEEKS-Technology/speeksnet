@@ -7694,6 +7694,8 @@ input.kpi-grid-input.kpi-cell-red:disabled   { background: #fee2e2 !important; c
 .badge-current { background: #dcfce7; color: #166534; }
 .badge-prev    { background: #dbeafe; color: #1d4ed8; }
 .badge-old     { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
+/* A week nobody entered — it stays on the grid as a blank table to backfill (2026-12-05). */
+.badge-missed  { background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; margin-left: 6px; }
 
 .kpi-readonly-label {
     font-size: 11px;

@@ -5249,9 +5249,34 @@ function _kpiSectionDividerHtml(label, badge, badgeClass, controls, borderColor)
         '</div></td></tr>';
 }
 
-function _kpiSectionControls(periodDate, isEditing, isEditable) {
-    if (isEditing) return '<span class="kpi-editing-label">✏️ Editing</span>';
-    return '';
+// Each week's (and month's) own Edit button — Ethan, 2026-12-05: "an edit button
+// next to each table", so a missed week can be backfilled from the table it
+// belongs to instead of the header Edit, which only ever opens the current one.
+// The CURRENT period gets none: the green header Edit is its button (Ethan,
+// 2026-12-05: "no reason to have the white edit button" on the top table).
+// While one period is open the others show nothing: opening a second would
+// re-render the first back to text, and its typed-but-unsaved numbers would
+// never be sent.
+function _kpiSectionControls(periodDate, isEditing, canEdit) {
+    if (isEditing) {
+        return '<span class="kpi-editing-label">✏️ Editing</span>' +
+            '<button type="button" class="kpi-edit-section-btn" onclick="kpiHeaderCancel()">Cancel</button>' +
+            '<button type="button" class="kpi-save-section-btn" onclick="kpiHeaderSave()">Save</button>';
+    }
+    if (!canEdit || _kpiEditingPeriod) return '';
+    return '<button type="button" class="kpi-edit-section-btn" onclick="_kpiStartEdit(\'' + periodDate + '\')">✏️ Edit</button>';
+}
+
+// May this user change THIS period's numbers? Anyone _kpiCanEditNumbers
+// allows, for ANY period on screen — current or closed. Closed periods used to
+// be locked; Ethan, 2026-12-05, opened them to the DM and then the same day to
+// the store managers too ("Managers should also be able to edit their previous
+// weeks too, that is okay"). A manager is still held to their own store by
+// _kpiCanEditNumbers and by kpi-manage's store scoping.
+//
+// ⚠️ Paired with the period check in supabase/functions/kpi-manage/index.ts.
+function _kpiCanEditPeriod(p) {
+    return !!p && _kpiCanEditNumbers();
 }
 
 function _kpiEmpRowsHtml(entries, periodDate, isEditing, isAvg) {
@@ -5304,7 +5329,7 @@ function _kpiDmName() {
 }
 
 function _kpiAddSelfRowHtml(p, isEditing) {
-    if (!isEditing || !p.is_editable) return '';
+    if (!isEditing) return '';
     const role = (sessionStorage.getItem('speeksUserRole') || '').toLowerCase().trim();
     const inEntries = function(nm) { return (p.entries || []).some(function(e) { return e.employee_name === nm; }); };
 
@@ -5407,8 +5432,8 @@ function _kpiIsRemovableExtra(entry) {
 }
 
 // Never-saved row: just drop it. Saved row: delete it on the server now, through
-// the same delete_entry action the emptied-row save uses (period lock applies
-// server-side, so only the current period can lose one).
+// the same delete_entry action the emptied-row save uses (any period on screen
+// since 2026-12-05; kpi-manage only checks it is a real, already-reached one).
 async function _kpiRemoveExtra(periodDate, empIdx) {
     const p = (_kpiPeriodsData || []).find(function(x) { return x.period_end_date === periodDate; });
     if (!p || !p.entries || !p.entries[empIdx]) return;
@@ -5713,17 +5738,15 @@ function _kpiRenderWeekly(periods) {
     const sub = document.getElementById('kpiModalSubtitle');
     if (sub) sub.textContent = store + ' · 4-Week View';
 
-    // Always show the current (editable) week plus any past weeks with saved data.
-    // Rendering it even in view mode means clicking Edit just swaps its cells from
-    // text to inputs IN PLACE — no new section appears, so nothing on the page shifts.
-    // A period with a note but no numbers still has to render, or the note it
-    // holds becomes unreachable the moment it exists.
-    let visible = (periods || []).filter(function(p) { return p.is_editable || !!(p.note) || p.entries.some(function(e) { return e.id; }); });
-    if (_kpiEditingPeriod) {
-        const ep = periods.find(function(p) { return p.period_end_date === _kpiEditingPeriod; });
-        if (ep && !visible.find(function(p) { return p.period_end_date === ep.period_end_date; })) visible.unshift(ep);
-        else if (ep) { visible = visible.filter(function(p) { return p.period_end_date !== ep.period_end_date; }); visible.unshift(ep); }
-    }
+    // EVERY week kpi-manage sends (the four most recent) renders, entered or not.
+    // This used to show only weeks with saved rows, so a week a store missed
+    // simply vanished — the grid jumped from Nov 23 to Nov 9 with nothing to say
+    // a week was gone, and no table to backfill it in (Ethan, 2026-12-05: "the
+    // table should stay blank for that week instead of disappearing"). A missed
+    // week now shows its roster with empty cells and a "Not Entered" tag.
+    // Order is the server's (newest first) and never changes while editing, so
+    // opening a week swaps its cells to inputs IN PLACE and nothing shifts.
+    const visible = (periods || []).slice();
 
     _kpiSyncHeaderBtns();
     if (!visible.length) {
@@ -5735,8 +5758,11 @@ function _kpiRenderWeekly(periods) {
     let tbody = '';
     visible.forEach(function(p, i) {
         const isEd = _kpiEditingPeriod === p.period_end_date;
-        tbody += _kpiSectionDividerHtml('📅 ' + _kpiWeekRangeLabel(p.period_end_date), wkBadges[i] || '', wkBClass[i] || 'badge-old',
-            _kpiSectionControls(p.period_end_date, isEd, p.is_editable), '#3b82f6');
+        const missed = !p.is_editable && !p.entries.some(function(e) { return e.id; });
+        const label = '📅 ' + _kpiWeekRangeLabel(p.period_end_date) +
+            (missed ? ' <span class="kpi-section-badge badge-missed">Not Entered</span>' : '');
+        tbody += _kpiSectionDividerHtml(label, wkBadges[i] || '', wkBClass[i] || 'badge-old',
+            _kpiSectionControls(p.period_end_date, isEd, !p.is_editable && _kpiCanEditPeriod(p)), '#3b82f6');
         tbody += _kpiHeaderRowsHtml();
         tbody += _kpiEmpRowsHtml(p.entries, p.period_end_date, isEd, false);
         tbody += _kpiAddSelfRowHtml(p, isEd);
@@ -7330,12 +7356,9 @@ function _kpiRenderMonthly(periods) {
     // text to inputs IN PLACE — no new section appears, so nothing on the page shifts.
     // A period with a note but no numbers still has to render, or the note it
     // holds becomes unreachable the moment it exists.
-    let visible = (periods || []).filter(function(p) { return p.is_editable || !!(p.note) || p.entries.some(function(e) { return e.id; }); });
-    if (_kpiEditingPeriod) {
-        const ep = periods.find(function(p) { return p.period_end_date === _kpiEditingPeriod; });
-        if (ep && !visible.find(function(p) { return p.period_end_date === ep.period_end_date; })) visible.unshift(ep);
-        else if (ep) { visible = visible.filter(function(p) { return p.period_end_date !== ep.period_end_date; }); visible.unshift(ep); }
-    }
+    // A past month opened for edit keeps its place — with an Edit button on every
+    // month (2026-12-05) it no longer jumps to the top of the list.
+    const visible = (periods || []).filter(function(p) { return p.is_editable || p.period_end_date === _kpiEditingPeriod || !!(p.note) || p.entries.some(function(e) { return e.id; }); });
 
     _kpiSyncHeaderBtns();
     if (!visible.length) {
@@ -7348,7 +7371,7 @@ function _kpiRenderMonthly(periods) {
     visible.forEach(function(p, i) {
         const isEd = _kpiEditingPeriod === p.period_end_date;
         tbody += _kpiSectionDividerHtml('📆 ' + p.period_label, i < 2 ? moBadges[i] : null, i < 2 ? moBClass[i] : '',
-            _kpiSectionControls(p.period_end_date, isEd, p.is_editable), '#7c3aed');
+            _kpiSectionControls(p.period_end_date, isEd, !p.is_editable && _kpiCanEditPeriod(p)), '#7c3aed');
         tbody += _kpiHeaderRowsHtml();
         tbody += _kpiEmpRowsHtml(p.entries, p.period_end_date, isEd, false);
         tbody += _kpiAddSelfRowHtml(p, isEd);
