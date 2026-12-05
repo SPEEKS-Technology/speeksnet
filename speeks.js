@@ -72260,7 +72260,7 @@ function _cfScreenHtml() {
           <button type="button" class="lr-btn lr-btn-no" ${busy} onclick="cfSendBack('${_ecEsc(it.store)}','${_ecEsc(it.productId)}')">Send Back</button>
         </div>
         <span class="lr-hint">Send Back puts it on top of ${_ecEsc(it.store)}’s list as “Fix Not Accepted”. It does not count against the lister a second time.</span>
-        <button type="button" class="lr-link lr-skip" onclick="cfSkip('${_ecEsc(it.store + it.productId)}')">Skip For Now ›</button>
+        ${items.length < 2 ? '' : `<button type="button" class="lr-link lr-skip" onclick="cfSkip('${_ecEsc(it.store + it.productId)}')">Skip For Now ›</button>`}
       </aside>
     </div>`;
 }
@@ -72485,7 +72485,16 @@ async function lrOpenStore(st, backfill) {
     // header line agree with the list.
     if (typeof ecLoad === 'function') await ecLoad(); else await _fqReload();
 }
-function cfSkip(k) { _cfSkipped.add(k); ecRender(); }
+// SKIP GOES ROUND (Ethan, 2026-12-05: "The skip for now button isn't working?").
+// Once every listing left had been skipped the screen fell back to the first one,
+// so with two left Skip seemed to do nothing. Now skipping the last unskipped one
+// starts the round again with only that one skipped, so it moves to the next.
+function cfSkip(k) {
+    const left = (_cfData?.items || []).filter(i => !_cfGone.has(i.store + i.productId));
+    _cfSkipped.add(k);
+    if (left.every(i => _cfSkipped.has(i.store + i.productId))) { _cfSkipped.clear(); _cfSkipped.add(k); }
+    ecRender(); window.scrollTo({ top: 0 });
+}
 // ⚠️ CONFIRM AND SEND BACK SAVE BEHIND THE SCREEN (Ethan, 2026-12-05: "load in
 // the background instead of making me wait 10 seconds while it loads when I
 // click confirm or send back. Same change we made for the SPEEKS Connect stuff
