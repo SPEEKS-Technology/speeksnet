@@ -28777,12 +28777,12 @@ div.lr-part-note { margin-top: 6px; }
 #bonusModal .bn-flash.bad { background: #fee2e2; color: #b91c1c; }
 #bonusModal .bn-hero { display: flex; gap: 18px; align-items: center; justify-content: space-between; flex-wrap: wrap; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 22px; margin-top: 14px; }
 #bonusModal .bn-big { font-size: 34px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; color: #0f172a; }
-#bonusModal .bn-delta { font-size: 13px; font-weight: 800; }
 #bonusModal .pos { color: #178048; } #bonusModal .neg { color: #b91c1c; }
-#bonusModal .bn-people { display: flex; gap: 10px; flex-wrap: wrap; }
-#bonusModal .bn-person { background: #f8fafc; border-radius: 10px; padding: 8px 14px; min-width: 86px; }
-#bonusModal .bn-person b { display: block; font-size: 17px; font-weight: 800; color: #0f172a; }
-#bonusModal .bn-person span { font-size: 11.5px; color: #647082; font-weight: 700; }
+/* Every team tile is the same size, with the dollars and the name centred. */
+#bonusModal .bn-people { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+#bonusModal .bn-person { background: #f8fafc; border-radius: 10px; padding: 8px 6px; flex: 0 0 118px; width: 118px; height: 62px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+#bonusModal .bn-person b { display: block; font-size: 17px; font-weight: 800; color: #0f172a; line-height: 1.2; }
+#bonusModal .bn-person span { font-size: 11.5px; color: #647082; font-weight: 700; line-height: 1.25; }
 #bonusModal .bn-next { margin: 10px 2px 16px; font-size: 13px; font-weight: 700; color: #334155; }
 #bonusModal .bn-sec { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 4px 22px 6px; margin-bottom: 12px; }
 #bonusModal .bn-sh { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 0 8px; font-size: 14px; font-weight: 800; color: #0f172a; }
@@ -28791,24 +28791,28 @@ div.lr-part-note { margin-top: 6px; }
 #bonusModal .bn-prog { position: relative; height: 12px; background: #eef2f6; border-radius: 6px; margin: 6px 0 4px; }
 #bonusModal .bn-prog i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; }
 #bonusModal .bn-prog u { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #0f172a; text-decoration: none; }
-#bonusModal .bn-r2 { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 118px 72px; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid #eef2f6; }
+#bonusModal .bn-r2 { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 124px 68px; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid #eef2f6; }
 #bonusModal .bn-r2 .lb, #bonusModal .bn-srow .lb { font-weight: 700; font-size: 13px; color: #0f172a; }
 #bonusModal .bn-r2 .sb, #bonusModal .bn-srow .sb { font-size: 11.5px; color: #8a94a3; font-weight: 600; margin-top: 1px; }
 #bonusModal .bn-sl { display: flex; align-items: center; }
 #bonusModal .bn-sl input[type=range] { width: 100%; accent-color: #178048; }
 #bonusModal .bn-pc { text-align: right; }
-#bonusModal .bn-num { display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-weight: 800; font-size: 13px; color: #64748b; }
+/* Unit slots are always there (empty or not), so every box ends on the same line. */
+#bonusModal .bn-num { display: grid; grid-template-columns: 12px 88px 12px; gap: 3px; align-items: center; justify-content: end; font-weight: 800; font-size: 13px; color: #64748b; }
+#bonusModal .bn-num i { font-style: normal; text-align: center; }
 #bonusModal .bn-num input, #bonusModal .bn-in input { width: 92px; height: 34px; border: 1.5px solid #cbd5e1; border-radius: 8px; text-align: right; padding: 0 8px; font: 800 13px inherit; color: #0f172a; background: #fff; }
+#bonusModal .bn-num input { width: 88px; }
 #bonusModal .bn-num.chg input, #bonusModal .bn-in.chg input { border-color: #d97706; background: #fffbeb; }
-#bonusModal .bn-static { font-weight: 800; font-size: 13px; text-align: right; color: #0f172a; }
+#bonusModal .bn-static { font-weight: 800; font-size: 13px; text-align: right; color: #0f172a; padding-right: 15px; }
 #bonusModal .bn-undo { color: #178048; font-weight: 800; cursor: pointer; text-decoration: underline; }
-#bonusModal .bn-pill { display: inline-block; font-size: 11.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; min-width: 58px; text-align: center; }
+#bonusModal .bn-pill { display: inline-block; font-size: 11.5px; font-weight: 800; padding: 4px 0; border-radius: 999px; width: 64px; text-align: center; }
 #bonusModal .bn-pill.ok { background: #e8f7ee; color: #178048; }
 #bonusModal .bn-pill.no { background: #fee2e2; color: #b91c1c; }
 #bonusModal .bn-pill.zero { background: #f1f5f9; color: #647082; }
 #bonusModal .bn-disc { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 10px; padding: 10px 14px; margin-top: 14px; font-size: 12.5px; font-weight: 600; line-height: 1.45; }
 #bonusModal .bn-disc b { font-weight: 800; }
-#bonusModal .bn-foot { font-size: 11.5px; color: #8a94a3; font-weight: 600; margin: 4px 2px 0; }
+#bonusModal .bn-btn.bn-reset { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+#bonusModal .bn-btn.bn-reset:hover { background: #991b1b; border-color: #991b1b; }
 /* Settings */
 #bonusModal .bn-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 14px; }
 #bonusModal .bn-side { position: sticky; top: 6px; display: flex; flex-direction: column; gap: 12px; }
@@ -28834,7 +28838,8 @@ div.lr-part-note { margin-top: 6px; }
 @media (max-width: 860px) { #bonusModal .bn-grid { grid-template-columns: minmax(0, 1fr); } #bonusModal .bn-side { position: static; } }
 /* A phone drops the sliders (the number box is the control) and the third column. */
 @media (max-width: 640px) {
-    #bonusModal .bn-r2 { grid-template-columns: minmax(0, 1fr) 118px 72px; }
+    #bonusModal .bn-r2 { grid-template-columns: minmax(0, 1fr) 124px 68px; }
     #bonusModal .bn-sl { display: none; }
+    #bonusModal .bn-r2 > span:empty { display: none; }
     #bonusModal .bn-lad { grid-template-columns: 70px auto 1fr auto; }
 }

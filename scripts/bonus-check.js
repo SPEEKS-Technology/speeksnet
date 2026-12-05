@@ -128,10 +128,10 @@ t('bonusBase: the same rule the Settings example uses', function () {
 // ---- what is drawn ----------------------------------------------------------
 document.body.insertAdjacentHTML('beforeend',
     '<div id="bonusModal"><span id="bonus-sub"></span><div id="bonus-tabs" style="display:none"><button class="tab-btn" data-v="bonus"></button><button class="tab-btn" data-v="settings"></button></div>' +
-    '<select id="bonus-store" style="display:none"></select><button id="bonus-reset" style="display:none"></button><div id="bonus-body"></div></div>');
+    '<select id="bonus-store" data-dd="off" style="display:none"></select><button id="bonus-reset" style="display:none"></button><div id="bonus-body"></div></div>');
 
 function payload(canSettings, stores) {
-    var one = function (g) { return { goal: g, np: 45500, sales: 128000, npThrough: '2026-12-04', reviews: 46, reviewsAsOf: '2026-12-04', recycled: 300, recycledPending: 120, recycledPendingLines: 2, inStockValue: 38384, saved: { rating: 4.8, aged: 44, unlisted: 24000 }, team: team(true) }; };
+    var one = function (g) { return { goal: g, np: 45500, sales: 128000, npThrough: '2026-12-04', reviews: 46, reviewsAsOf: '2026-12-04', recycled: 300, recycledPending: 120, recycledPendingLines: 2, inStockValue: 24000, inStockAsOf: '2026-12-04', saved: { rating: 4.8, aged: 44 }, team: team(true) }; };
     var by = {}; stores.forEach(function (s, i) { by[s] = one(43000 + i * 1000); });
     return { success: true, today: '2026-12-05', ym: '2026-12', name: 'Test', role: canSettings ? 'district manager' : 'manager', canSettings: canSettings, stores: stores, settings: JSON.parse(JSON.stringify(BONUS_DEFAULTS)), byStore: by, log: canSettings ? [{ summary: 'NP % of sales gate 28 → 30', changed_by: 'Ethan', changed_at: '2026-12-05T20:00:00Z' }] : null };
 }
@@ -173,13 +173,34 @@ t('part-time shows as half, with the person\'s first name', function () {
     load(payload(false, ['LEE']), 'LEE');
     return /Buyer · Cy · half/.test(text()) ? true : text().slice(0, 300);
 });
-t('recycled cost says how much is not reviewed yet', function () {
+t('recycled cost shows its percentage and the through date, nothing about the scorecard', function () {
     load(payload(false, ['LEE']), 'LEE');
-    return /\$120 not reviewed yet/.test(text()) ? true : 'no pending note';
+    var x = document.getElementById('bn-sub-rec').textContent;
+    return /^0\.23% of sales · Through Dec 5$/.test(x) ? true : x;
 });
-t('all stock in stock is shown as a reference on unlisted, never used as it', function () {
+t('unlisted is prefilled from Day End and says Through its date', function () {
     load(payload(false, ['LEE']), 'LEE');
-    return /all stock in stock is \$38,384/.test(text()) && _bnCur.unl === 24000 ? true : 'unl ' + _bnCur.unl;
+    var x = document.getElementById('bn-sub-unl').textContent;
+    return _bnCur.unl === 24000 && /Through Dec 4/.test(x) && !/you enter/.test(x) ? true : _bnCur.unl + ' / ' + x;
+});
+t('the reviews line shows only the Through date; no Live, no POS-can-lag', function () {
+    load(payload(false, ['LEE']), 'LEE');
+    var x = document.getElementById('bn-sub-rev').textContent;
+    return /Through Dec 4/.test(x) && !/Live|lag/i.test(x) ? true : x;
+});
+t('stock over 30 days with nothing entered points at the POS Live Product page', function () {
+    var p = payload(false, ['LEE']); p.byStore.LEE.saved = null;
+    load(p, 'LEE');
+    var x = document.getElementById('bn-sub-aged').textContent;
+    return /POS Live Product page/.test(x) && !/Counts as 0/.test(x) ? true : x;
+});
+t('no footer paragraph, no shipping note, no Save links anywhere', function () {
+    load(payload(false, ['LEE']), 'LEE');
+    bonusInput({ dataset: { bk: 'aged' }, value: '30', type: 'number' });
+    var h = BODY().innerHTML;
+    if (/bn-foot|All four gates must pass/.test(h)) return 'footer still there';
+    if (/shipping/i.test(h)) return 'shipping note still there';
+    return /bonusSaveInput/.test(h) ? 'Save link still there' : true;
 });
 t('editing a number moves the headline; Back To Live undoes it', function () {
     load(payload(false, ['LEE']), 'LEE');
@@ -187,7 +208,8 @@ t('editing a number moves the headline; Back To Live undoes it', function () {
     bonusInput({ dataset: { bk: 'unl' }, value: '14000', type: 'number' });
     var after = document.getElementById('bn-hero').textContent;
     if (before === after) return 'headline did not move';
-    if (!/at these numbers/.test(after) || !/vs\. live/.test(after)) return 'no what-if label: ' + after.slice(0, 120);
+    if (!/at these numbers/.test(after)) return 'no what-if label: ' + after.slice(0, 120);
+    if (/vs\. live/.test(after)) return 'the vs. live line is still there';
     if (document.getElementById('bonus-reset').style.display === 'none') return 'Back To Live hidden';
     bonusBackToLive();
     return _bnCur.unl === 24000 && /if the month ended today/.test(document.getElementById('bn-hero').textContent) ? true : 'not restored';
@@ -204,11 +226,34 @@ t('a typed field can be cleared (not entered yet) and the rating gate then misse
     bonusInput({ dataset: { bk: 'rat' }, value: '', type: 'number' });
     return _bnCur.rat === null && /Miss/.test(document.getElementById('bn-p-rat').textContent + document.getElementById('bn-hero').textContent) || /Enter/.test(document.getElementById('bn-p-rat').textContent) ? true : 'rat ' + _bnCur.rat;
 });
-t('only the three typed fields offer Save', function () {
+function spyFetch(fn) {
+    var calls = [], real = window.fetch;
+    window.fetch = function (u, o) { calls.push(JSON.parse(o.body)); return Promise.resolve({ ok: true, json: function () { return Promise.resolve({ success: true, saved: {} }); } }); };
+    try { fn(); } finally { window.fetch = real; }
+    return calls;
+}
+t('a manager\'s rating and over-30 entries save themselves when the box is left', function () {
+    load(payload(false, ['LEE']), 'LEE');
+    bonusInput({ dataset: { bk: 'aged' }, value: '38', type: 'number' });
+    var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'aged' } }); });
+    return calls.length === 1 && calls[0].action === 'save-inputs' && calls[0].store === 'LEE' && calls[0].aged === 38 ? true : JSON.stringify(calls);
+});
+t('nothing else saves: net profit and unlisted are never posted', function () {
     load(payload(false, ['LEE']), 'LEE');
     bonusInput({ dataset: { bk: 'np' }, value: '50000', type: 'number' });
-    bonusInput({ dataset: { bk: 'aged' }, value: '30', type: 'number' });
-    return !/bonusSaveInput\('np'\)/.test(document.getElementById('bn-sub-np').innerHTML) && /bonusSaveInput\('aged'\)/.test(document.getElementById('bn-sub-aged').innerHTML) ? true : 'save links wrong';
+    bonusInput({ dataset: { bk: 'unl' }, value: '10000', type: 'number' });
+    var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'np' } }); bonusCommit({ dataset: { bk: 'unl' } }); });
+    return calls.length === 0 ? true : JSON.stringify(calls);
+});
+t('the DM\'s what-ifs on rating and over-30 are never saved', function () {
+    load(payload(true, ['OVL', 'LEE']), 'LEE');
+    bonusInput({ dataset: { bk: 'rat' }, value: '4.1', type: 'number' });
+    var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'rat' } }); });
+    return calls.length === 0 ? true : JSON.stringify(calls);
+});
+t('the team tiles carry no stray vs. live line and every tile is drawn', function () {
+    load(payload(false, ['LEE']), 'LEE');
+    return BODY().querySelectorAll('.bn-person').length === 4 ? true : 'tiles ' + BODY().querySelectorAll('.bn-person').length;
 });
 t('no sign of a half-pay setting on the Settings page; the goal gate is there', function () {
     load(payload(true, ['OVL', 'LEE']), 'OVL');

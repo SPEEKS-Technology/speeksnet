@@ -33,9 +33,13 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //                    separately) so mid-month is not a flattering $0.
 //   Team             users at the store: Manager, Assistant Manager = ASM,
 //                    Employee = Buyer. Part-time (employment_type) is paid half.
-//   Rating, aged %,  typed by the manager (bonus_inputs, per store per month).
-//   unlisted $       Day End's available_value is ALL stock in stock, not the
-//                    unlisted pile, so it is shown as a reference and never used.
+//   Rating, aged %   typed by the manager (bonus_inputs, per store per month).
+//   Unlisted $       Day End's available_value (inStockValue, dated inStockAsOf).
+//                    The weekly Sales Summary's unlisted value is keyed from this
+//                    same Day End number (MPL 139K vs 132K, LEE 40.8K vs 38.4K,
+//                    2026-12), so it IS the unlisted figure; the tool prefills it.
+//                    (First built as typed, on the wrong belief it was a different
+//                    number; the unlisted_value column is now unused.)
 //
 // GET   ?                 everything for the stores you may see
 // POST  save-inputs       { store, rating?, aged?, unlisted? }       manager+ for their store
@@ -260,6 +264,7 @@ Deno.serve(async (req: Request) => {
       recycledPending: round2(pending),
       recycledPendingLines: pendingLines,
       inStockValue: lastFact ? Number(lastFact.available_value) : null,
+      inStockAsOf: lastFact ? lastFact.date : null,
       saved: saved ? { rating: saved.google_rating, aged: saved.aged_pct, unlisted: saved.unlisted_value, by: saved.updated_by, at: saved.updated_at } : null,
       team,
     };
