@@ -151,6 +151,9 @@ type Row = {
   // (claims-disputes EBAY_PAYBACK_DAYS), and whether a delivered one is in its
   // last week — those go in the DM digest every morning.
   paybackBy?: string | null; paybackClosing?: boolean;
+  // 2026-12-04 (0227): what eBay and Shopify each show, on an open INR whose
+  // tracking doesn't match (claims-disputes checkInrTracking).
+  trackingDetail?: string | null;
   // 2026-11-07: replied to, or past a reply window that can't reopen — listed in
   // the tool, never mailed to the manager (claims-disputes hushOf).
   hush?: string | null;
@@ -201,6 +204,7 @@ function caseRow(c: any): Row {
       : c.state_note === "delivered_after_refund" ? "Delivered after we refunded"
       : c.state_note === "returned_to_us" ? "Returned to us after we refunded"
       : c.state_note === "never_scanned" ? "Refunded — carrier never scanned it"
+      : c.state_note === "tracking_mismatch" ? "Item not received — eBay has the wrong tracking"
       : inr ? (escalated ? "Item not received — escalated" : "Item not received")
       : "eBay case",
     title: unentity(c.item_title) || (inr ? "Item not received" : "eBay case"),
@@ -224,6 +228,7 @@ function caseRow(c: any): Row {
     contestedSince: c.resolution_disputed_since || null, openedAt: c.opened_at || "",
     paybackBy: c.payback_by || null, paybackClosing: !!c.payback_closing,
     hush: c.hush || null,
+    trackingDetail: c.state_note === "tracking_mismatch" ? (c.tracking_check_detail || null) : null,
   };
 }
 
@@ -651,6 +656,8 @@ function noteBase(r: Row): string {
     return "The carrier sent it back to us. Put it back in stock in Shopify, then mark it resolved — the system checks Shopify.";
   if (r.note === "never_scanned")
     return "The carrier never scanned it, so a claim won't work. Find the device — it may never have left the store — and restock it.";
+  if (r.note === "tracking_mismatch")
+    return `eBay's tracking doesn't match the label we shipped on${r.trackingDetail ? ` (${r.trackingDetail})` : ""}. Give eBay the right tracking on the request today — the buyer sees a parcel that never shipped.`;
   if (r.note === "resolution_disputed")
     return "Someone marked this resolved and the site still shows no response.";
   if (r.note === "missed_window")

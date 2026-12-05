@@ -39298,6 +39298,8 @@ function _holdStateLabel(type, it, s) {
     if (it.state_note === 'written_off') return "Written off — eBay's window closed";
     if (it.state_note === 'returned_to_us') return 'Returned to us — restock it';
     if (it.state_note === 'never_scanned') return 'Never scanned — find it';
+    // 0227: eBay's tracking isn't the label we shipped on (often a voided one).
+    if (it.state_note === 'tracking_mismatch') return 'eBay has the wrong tracking';
     if (it.state_note === 'partial_refund_matched') return 'Partial refund — books match';
     return s.label;
 }
@@ -40289,6 +40291,14 @@ function _holdCard(ctx, type, it, multi, casesByOrder, opts) {
             extra = box(_HOLD_C.amber, `<b>The carrier sent this back to us</b> — after the buyer was refunded, so nobody owes us for it and no claim is needed. Put the device back in stock in Shopify, then mark this resolved. The system checks Shopify for it.`);
         } else if (it.state_note === 'never_scanned') {
             extra = box(_HOLD_C.red, `<b>${it.tracking_status ? 'The carrier never scanned this parcel' : 'There is no tracking on this one'}</b> — and the buyer was refunded. It may never have left the store, and a carrier won't pay a claim on a parcel it never had. Find the device and put it back in stock in Shopify, then mark this resolved. If it can't be found, say so — that goes to the DM.`);
+        } else if (it.state_note === 'tracking_mismatch') {
+            // EBAY KEPT THE WRONG LABEL (Ethan, 2026-12-04; claims-disputes
+            // checkInrTracking, 0227). Void a label and print a new one and eBay
+            // keeps the first, so the buyer sees a parcel that never shipped.
+            // Due today until the next read finds eBay's tracking matches
+            // Shopify's — it does not close the INR; eBay does that.
+            const first = String(it.shopify_tracking || '').split(',')[0].trim().split(' ').pop() || '';
+            extra = box(_HOLD_C.red, `<b>eBay is showing the wrong tracking</b> — ${escapeHtml(it.tracking_check_detail || "eBay's tracking doesn't match Shopify's")}. The buyer sees a parcel that was never shipped. Give eBay the right tracking on this request today${first ? ` (${escapeHtml(first)}${siteCopyBtn(first, 'tracking number')})` : ''}. This clears itself on the next read once eBay shows it; the request stays open until eBay closes it.`);
         } else if (st === 'needs_claim') {
             extra = box(_HOLD_C.red, `<b>The buyer was refunded</b>${it.outcome_detail ? ` (${escapeHtml(it.outcome_detail)})` : ''} and the carrier still shows the parcel in transit. Open a claim with the carrier or Shopify to get the money back — or link the claim if it's already filed.${(_holdPaybackLeft(it) ?? -1) >= 0 ? ` If it shows delivered by ${_holdDay(it.payback_by)}, eBay pays it back instead.` : ''}`);
         }
