@@ -45784,9 +45784,9 @@ const EMAIL_LIST_GROUPS = [
               desc: `7:35am, only on mornings ${s} has something open: the same email, just ${s}'s lines. `
                   + 'Left empty, the store gets nothing.' })),
             { key: 'lister_returns_CORP', label: 'Returns By Lister — CORP',
-              desc: 'Monday 8:45am — eBay returns by who listed the item, all five stores: each lister\'s '
-                  + 'return rate over the last 30 days (returns ÷ items they sold, buyer\'s remorse kept out) '
-                  + 'and the returns opened last week. Left empty, nobody gets it.' },
+              desc: 'Monday 8:45am — eBay INAD (item not as described) returns by who listed the item, all five '
+                  + 'stores: each lister\'s return rate over the last 30 days (INAD returns ÷ items they sold) '
+                  + 'and the INAD returns opened last week. Left empty, nobody gets it.' },
             ...EMAIL_LIST_STORES.map(s => ({ key: `lister_returns_${s}`, label: `Returns By Lister — ${s}`,
               desc: `Monday 8:45am — the same email, just ${s}'s listers, for the store's manager. `
                   + 'Left empty, the store gets nothing.' })),

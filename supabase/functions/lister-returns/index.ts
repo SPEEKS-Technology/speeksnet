@@ -23,8 +23,10 @@
 //   - Rate = lister-related returns ÷ items that lister SOLD on eBay in the same
 //     30 days. Not a count, so a high-volume lister isn't punished for selling
 //     more.
-//   - Buyer's remorse is split out and kept out of the rate. eBay files every
-//     return reason under one of two reasonTypes, and that is the split:
+//   - Only INAD returns (eBay reasonType SNAD) are counted or shown. Buyer's
+//     remorse was a separate column in the first test mails; Ethan, 2026-12-05:
+//     "We don't need to show the column for remorse. We can just track the INAD
+//     returns." eBay files every reason under one of two reasonTypes:
 //       SNAD    (lister-related) DEFECTIVE_ITEM, NOT_AS_DESCRIBED,
 //               ARRIVED_DAMAGED, ORDERED_DIFFERENT_ITEM, MISSING_PARTS
 //       REMORSE (buyer)          NO_LONGER_NEED_ITEM, ORDERED_WRONG_ITEM,
@@ -318,12 +320,14 @@ async function collectStore(store: string, token: string, shop: string, cases: a
     const ci = c.raw?.creationInfo || {};
     const reason = String(ci.reason || String(c.reason || "").split(" · ")[1] || "OTHER");
     const type = String(ci.reasonType || String(c.reason || "").split(" · ")[0] || "");
+    const listerFault = type ? type === "SNAD" : LISTER_REASONS.includes(reason);
+    if (!listerFault) continue;   // buyer's remorse — not tracked (header)
     const o = byEbayId.get(String(c.order_id || ""));
     const line = o ? pickLine(o.lineItems.nodes, c) : null;
     returns.push({
       store, day: chicagoDay(c.opened_at),
       lister: line ? listerOf(line.product, ix, store) : UNMATCHED,
-      reason, listerFault: type ? type === "SNAD" : LISTER_REASONS.includes(reason),
+      reason, listerFault,
       title: unent(c.item_title || line?.name || ""),
       amount: num(c.amount), comment: unent(String(ci.comments?.content || "")).trim(),
       orderName: o?.name || "", ebayOrderId: String(c.order_id || ""),
@@ -332,26 +336,25 @@ async function collectStore(store: string, token: string, shop: string, cases: a
   return { store, sold, returns, ordersRead, pages };
 }
 
-type ListerRow = { store: string; lister: string; sold: number; fault: number; remorse: number; reasons: Map<string, number> };
+type ListerRow = { store: string; lister: string; sold: number; fault: number; reasons: Map<string, number> };
 function listerRows(data: StoreData[]): ListerRow[] {
   const m = new Map<string, ListerRow>();
   const get = (store: string, lister: string) => {
     const k = `${store}|${lister}`;
-    if (!m.has(k)) m.set(k, { store, lister, sold: 0, fault: 0, remorse: 0, reasons: new Map() });
+    if (!m.has(k)) m.set(k, { store, lister, sold: 0, fault: 0, reasons: new Map() });
     return m.get(k)!;
   };
   for (const d of data) {
     for (const [who, n] of d.sold) get(d.store, who).sold += n;
     for (const r of d.returns) {
       const row = get(d.store, r.lister);
-      if (r.listerFault) { row.fault++; row.reasons.set(r.reason, (row.reasons.get(r.reason) || 0) + 1); }
-      else row.remorse++;
+      row.fault++; row.reasons.set(r.reason, (row.reasons.get(r.reason) || 0) + 1);
     }
   }
   // Worst first: the most lister-related returns, then the higher rate. The
   // two catch-alls always go last — they are nobody to coach.
   const tail = (l: string) => (l === UNTAGGED || l === UNMATCHED ? 1 : 0);
-  return [...m.values()].filter((r) => r.sold || r.fault || r.remorse).sort((a, b) =>
+  return [...m.values()].filter((r) => r.sold || r.fault).sort((a, b) =>
     tail(a.lister) - tail(b.lister) || b.fault - a.fault ||
     (b.sold ? b.fault / b.sold : 0) - (a.sold ? a.fault / a.sold : 0) || b.sold - a.sold ||
     a.lister.localeCompare(b.lister));
@@ -373,7 +376,7 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
   const clean = every.length - rows.length;
   const all = data.flatMap((d) => d.returns);
   const soldTotal = data.reduce((a, d) => a + [...d.sold.values()].reduce((x, y) => x + y, 0), 0);
-  const fault = all.filter((r) => r.listerFault), remorse = all.filter((r) => !r.listerFault);
+  const fault = all;
   const rate = soldTotal ? fault.length / soldTotal : 0;
   const district = !store;
 
@@ -381,7 +384,7 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
     <tr><td style="padding:10px 14px;border-top:1px solid ${C.line};background:#f7faf8;
       font-size:12px;font-weight:800;color:${C.faint};">${esc(label)}${note ? `<span style="font-weight:400;"> — ${esc(note)}</span>` : ""}</td></tr>`;
   const stat = (value: string, label: string, color: string) =>
-    `<td width="25%" align="center" style="font-size:12px;color:${C.faint};text-align:center;">
+    `<td width="33%" align="center" style="font-size:12px;color:${C.faint};text-align:center;">
        <b style="color:${color};font-size:20px;">${value}</b><br>${esc(label)}</td>`;
   const th = (t: string, align = "right") =>
     `<td style="padding:6px 4px;font-size:11px;font-weight:700;color:${C.faint};text-align:${align};">${esc(t)}</td>`;
@@ -406,26 +409,26 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
   const storeTable = !district ? "" : `
     <tr><td style="padding:8px 10px;">
       <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>${th("Store", "left")}${th("eBay Sold")}${th("Lister Returns")}${th("Rate")}${th("Remorse")}</tr>
+        <tr>${th("Store", "left")}${th("eBay Sold")}${th("INAD Returns")}${th("Rate")}</tr>
         ${data.map((d) => {
           const s = [...d.sold.values()].reduce((x, y) => x + y, 0);
-          const f = d.returns.filter((r) => r.listerFault).length;
-          return `<tr>${td(esc(STORE_NAME[d.store] || d.store), "left")}${td(d.error ? "—" : String(s))}${td(String(f))}${d.error ? td("—") : rateCell(f, s)}${td(String(d.returns.length - f))}</tr>`;
+          const f = d.returns.length;
+          return `<tr>${td(esc(STORE_NAME[d.store] || d.store), "left")}${td(d.error ? "—" : String(s))}${td(String(f))}${d.error ? td("—") : rateCell(f, s)}</tr>`;
         }).join("")}
       </table></td></tr>`;
 
   const listerTable = `
     <tr><td style="padding:8px 10px;">
       <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>${th("Lister", "left")}${th("Sold")}${th("Returns")}${th("Rate")}${th("Top Reason", "left")}${th("Remorse")}</tr>
+        <tr>${th("Lister", "left")}${th("Sold")}${th("Returns")}${th("Rate")}${th("Top Reason", "left")}</tr>
         ${rows.map((r) => `<tr>
           ${td(`${esc(r.lister)}${district ? `<br><span style="font-size:11px;color:${C.faint};">${esc(r.store)}</span>` : ""}`, "left",
               r.lister === UNTAGGED || r.lister === UNMATCHED ? `color:${C.faint};` : "font-weight:600;")}
           ${td(String(r.sold))}${td(String(r.fault))}${rateCell(r.fault, r.sold)}
-          ${td(topReason(r.reasons), "left", "font-size:12px;")}${td(String(r.remorse), "right", `color:${C.faint};`)}
+          ${td(topReason(r.reasons), "left", "font-size:12px;")}
         </tr>`).join("")}
       </table>
-      ${clean ? `<div style="font-size:12px;color:${C.faint};padding:8px 4px 0;">${clean} more lister${clean === 1 ? "" : "s"} sold on eBay with no lister returns — see each store's email.</div>` : ""}
+      ${clean ? `<div style="font-size:12px;color:${C.faint};padding:8px 4px 0;">${clean} more lister${clean === 1 ? "" : "s"} sold on eBay with no INAD returns — see each store's email.</div>` : ""}
       </td></tr>`;
 
   const reasonCounts = (list: Ret[]) => {
@@ -441,7 +444,6 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
 
   const week = fault.filter((r) => r.day >= weekStart).sort((a, b) =>
     a.store.localeCompare(b.store) || a.lister.localeCompare(b.lister) || a.day.localeCompare(b.day));
-  const weekRemorse = remorse.filter((r) => r.day >= weekStart).length;
   const weekRow = (r: Ret) => `
     <tr><td style="padding:12px 14px;border-top:1px solid ${C.line};">
       <div style="font-size:12px;color:${C.faint};">
@@ -465,28 +467,26 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
   <tr><td style="padding:16px 14px;background:${C.chip};">
     <div style="font-size:17px;font-weight:800;color:${C.ink};">${heading}</div>
     <div style="font-size:12.5px;color:${C.faint};margin-top:5px;line-height:1.6;">
-      eBay returns by who listed the item, last 30 days.<br>${esc(shortDay(winStart))} – ${esc(shortDay(winEnd))}
+      eBay item-not-as-described (INAD) returns by who listed the item, last 30 days.<br>${esc(shortDay(winStart))} – ${esc(shortDay(winEnd))}
     </div>
   </td></tr>
   <tr><td style="padding:14px;border-top:1px solid ${C.line};">
     <table width="100%" cellpadding="0" cellspacing="0"><tr>
       ${stat(String(soldTotal), "eBay Sold", C.ink)}
-      ${stat(String(fault.length), "Lister Returns", fault.length ? C.bad : C.ink)}
+      ${stat(String(fault.length), "INAD Returns", fault.length ? C.bad : C.ink)}
       ${stat(soldTotal ? `${(100 * rate).toFixed(1)}%` : "—", "Return Rate", C.ink)}
-      ${stat(String(remorse.length), "Remorse", C.faint)}
     </tr></table>
   </td></tr>
   ${district ? section("By Store") + storeTable : ""}
-  ${section("By Lister", "rate is lister returns ÷ items they sold")}
+  ${section("By Lister", "rate is INAD returns ÷ items they sold")}
   ${rows.length ? listerTable : `<tr><td style="padding:14px;font-size:13px;color:${C.faint};">No eBay sales or returns in this window.</td></tr>`}
   ${all.length ? section("Why They Came Back") + `<tr><td style="padding:10px 14px;">
-    ${reasonBlock("Lister Returns", fault, C.ink)}${reasonBlock("Buyer's Remorse — Not Counted In The Rate", remorse, C.faint)}</td></tr>` : ""}
-  ${section(`Lister Returns Opened ${shortDay(weekStart)} – ${shortDay(winEnd)}`,
-      weekRemorse ? `plus ${weekRemorse} remorse not listed` : "")}
+    ${reasonBlock("INAD Returns", fault, C.ink)}</td></tr>` : ""}
+  ${section(`INAD Returns Opened ${shortDay(weekStart)} – ${shortDay(winEnd)}`)}
   ${week.length ? week.map(weekRow).join("") : `<tr><td style="padding:14px;font-size:13px;color:${C.faint};">None this week.</td></tr>`}
   <tr><td style="padding:12px 14px;text-align:center;color:${C.faint};font-size:11px;line-height:1.6;border-top:1px solid ${C.line};background:#f7faf8;">
-    Sent every Monday. Lister returns are Doesn't Work, Not As Described, Arrived Damaged, Wrong Item Sent and Missing Parts.
-    Buyer's remorse is shown but not counted against the lister. A rate in red is at least 1.5× the ${district ? "district" : "store"} rate; a grey rate is under ${MIN_SOLD} sales, too few to judge.
+    Sent every Monday. INAD returns are Doesn't Work, Not As Described, Arrived Damaged, Wrong Item Sent and Missing Parts —
+    buyer's remorse returns are left out. A rate in red is at least 1.5× the ${district ? "district" : "store"} rate; a grey rate is under ${MIN_SOLD} sales, too few to judge.
     The lister is the name tag on the Shopify listing — Untagged means the listing had none; Not Matched means the order could not be found.
     ${errs.length ? `<br><b style="color:${C.bad};">Could not read: ${esc(errs.map((d) => d.store).join(", "))}.</b>` : ""}
   </td></tr>
@@ -495,9 +495,9 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
 
 const subjectFor = (data: StoreData[], winEnd: string, store = "") => {
   const all = data.flatMap((d) => d.returns);
-  const f = all.filter((r) => r.listerFault).length;
+  const f = all.length;
   const sold = data.reduce((a, d) => a + [...d.sold.values()].reduce((x, y) => x + y, 0), 0);
-  return `Returns by lister — ${store ? STORE_NAME[store] || store : "District"} — ${f} lister returns, ${pct(f, sold)} (30 days to ${shortDay(winEnd)})`;
+  return `Returns by lister — ${store ? STORE_NAME[store] || store : "District"} — ${f} INAD returns, ${pct(f, sold)} (30 days to ${shortDay(winEnd)})`;
 };
 
 // ⚠️ A 404 FROM THE RELAY DOES NOT MEAN THE MAIL WAS NOT SENT — the redirect is
@@ -571,11 +571,11 @@ Deno.serve(async (req: Request) => {
         stores: data.map((d) => ({
           store: d.store, error: d.error || null, ordersRead: d.ordersRead, pages: d.pages,
           ebaySold: [...d.sold.values()].reduce((a, b) => a + b, 0),
-          returns: d.returns.length, listerReturns: d.returns.filter((r) => r.listerFault).length,
+          inadReturns: d.returns.length,
           untagged: d.returns.filter((r) => r.lister === UNTAGGED).length,
           notMatched: d.returns.filter((r) => r.lister === UNMATCHED).length,
         })),
-        listers: listerRows(data).map((r) => ({ store: r.store, lister: r.lister, sold: r.sold, listerReturns: r.fault, remorse: r.remorse, rate: pct(r.fault, r.sold) })),
+        listers: listerRows(data).map((r) => ({ store: r.store, lister: r.lister, sold: r.sold, inadReturns: r.fault, rate: pct(r.fault, r.sold) })),
       });
     }
 
