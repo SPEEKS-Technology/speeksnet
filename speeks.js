@@ -45792,7 +45792,7 @@ const EMAIL_LIST_GROUPS = [
                   + 'Left empty, the store gets nothing.' })),
             { key: 'ship_check_CORP', label: 'Shipping Check',
               desc: '8:20am, only on mornings a store missed shipping: orders sold before the 3am cutoff that '
-                  + 'weren't shipped the next day (Sunday closed, so Saturday and Sunday sales ship Monday), '
+                  + 'weren\'t shipped the next day (Sunday closed, so Saturday and Sunday sales ship Monday), '
                   + 'plus any older order still unshipped, until it ships. Left empty, nobody gets it.' },
             { key: 'usage_report', label: 'Site Usage',
               desc: 'Nightly 8pm, plus the Saturday and month-end summaries.' },
