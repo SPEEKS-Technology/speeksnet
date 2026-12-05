@@ -48322,32 +48322,87 @@ async function loadVarianceReplies() {
     }
 }
 
-function _vrBuildPeriodPicker() {
+// YEAR, THEN REPORT (Ethan, 2026-12-05). One list of every report ever uploaded
+// grows by a line a month forever, so the picker is two short ones: the year,
+// and that year's reports — never more than about a dozen, however many years
+// pile up. The Year box appears only once there is a second year to choose;
+// until then the page looks exactly as it did with one picker.
+//
+// A full calendar month reads as its name ("September") — the year is in its
+// own box, so repeating it would only widen the face. Anything else (a
+// fortnight, a run that crosses a month) keeps its dates. A period belongs to
+// the year it STARTS in, so a December report uploaded in January stays with
+// the December it describes.
+let _vrYear = '';
+const _vrPeriodYear = p => String((p && p.date_from) || '').slice(0, 4);
+function _vrPeriodLabel(p) {
+    const f = String(p.date_from || ''), t = String(p.date_to || '');
+    const lastDay = t.length === 10 ? new Date(Date.UTC(+t.slice(0, 4), +t.slice(5, 7), 0)).getUTCDate() : 0;
+    const fullMonth = f.slice(8, 10) === '01' && f.slice(0, 7) === t.slice(0, 7) && +t.slice(8, 10) === lastDay;
+    if (fullMonth) return new Date(f + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
+    return formatVarianceRange(f, t);
+}
+// What the report picker holds: managers' option values are period ids; the
+// DM's are a date-range key that combines with the store dropdown.
+const _vrPickerValue = p => _vrIsDM() ? `${p.date_from}|${p.date_to}` : p.id;
+
+// `prefer` lands the pickers on one report (a picker value) — the upload uses it
+// to jump to what was just uploaded, whichever year that is.
+function _vrBuildPeriodPicker(prefer) {
     const sel = document.getElementById('vr-period-select');
+    const ysel = document.getElementById('vr-year-select');
     if (!sel) return;
-    if (!_vrPeriods.length) { sel.style.display = 'none'; sel.innerHTML = ''; return; }
-    const current = sel.value;
-    if (_vrIsDM()) {
-        // The DM picks the DATE RANGE first (uploads share a range across
-        // stores), then flips between stores with the store dropdown.
-        const seen = new Set();
-        sel.innerHTML = _vrPeriods.map(p => {
-            const key = `${p.date_from}|${p.date_to}`;
-            if (seen.has(key)) return '';
-            seen.add(key);
-            return `<option value="${key}">${escapeHtml(formatVarianceRange(p.date_from, p.date_to))}</option>`;
-        }).join('');
-    } else {
-        // A manager has one store, so the label needs no store prefix.
-        sel.innerHTML = _vrPeriods.map(p => {
-            const label = `${formatVarianceRange(p.date_from, p.date_to)}${p.timeframe ? ' · ' + p.timeframe : ''}`;
-            return `<option value="${p.id}">${escapeHtml(label)}</option>`;
-        }).join('');
+    // ⚠️ SHOWING A SELECT DOES NOT SHOW A SELECT (see _mbSyncControls). These are
+    // born style="display:none" in workspace.html, so the custom dropdown wraps
+    // each in a .dd-host that is born hidden too, and clearing the select's own
+    // display left that host at display:none !important. The picker vanished and
+    // the page sat on the newest period with no way back to older ones (Ethan,
+    // 2026-12-05). Every show/hide here goes to both halves.
+    const show = (el, on) => { if (!el) return; el.style.display = on ? '' : 'none'; _ddMirrorGate(el, on); };
+    if (!_vrPeriods.length) { show(sel, false); show(ysel, false); sel.innerHTML = ''; return; }
+
+    const want = prefer || sel.value;
+    // Newest report first by the dates it covers, not by when it was uploaded:
+    // a late re-upload of an old month must not jump to the top of the list.
+    const sorted = _vrPeriods.slice().sort((a, b) =>
+        String(b.date_to).localeCompare(String(a.date_to)) || String(b.date_from).localeCompare(String(a.date_from)));
+    const years = [...new Set(sorted.map(_vrPeriodYear).filter(Boolean))].sort().reverse();
+    const wantP = want ? sorted.find(p => _vrPickerValue(p) === want) : null;
+    if (wantP) _vrYear = _vrPeriodYear(wantP);
+    if (!years.includes(_vrYear)) _vrYear = years[0];
+
+    if (ysel) {
+        ysel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+        ysel.value = _vrYear;
+        show(ysel, years.length > 1);
     }
-    sel.style.display = '';
-    if (current && [...sel.options].some(o => o.value === current)) {
-        sel.value = current; // keep the user's current pick across re-renders
+    const seen = new Set();
+    sel.innerHTML = sorted.filter(p => _vrPeriodYear(p) === _vrYear).map(p => {
+        const v = _vrPickerValue(p);
+        if (seen.has(v)) return '';   // the DM's list: one line per range, not per store
+        seen.add(v);
+        const label = _vrPeriodLabel(p) + (!_vrIsDM() && p.timeframe ? ' · ' + p.timeframe : '');
+        return `<option value="${escapeHtml(v)}">${escapeHtml(label)}</option>`;
+    }).join('');
+    show(sel, true);
+    if (want && [...sel.options].some(o => o.value === want)) {
+        sel.value = want; // keep the user's current pick across re-renders
     }
+    [ysel, sel].forEach(el => {
+        const host = el && el.closest('.dd-host');
+        if (host && typeof _ddSync === 'function') _ddSync(host);
+    });
+}
+
+// A new year lands on that year's newest report — the first line of its list.
+function vrOnYearChange() {
+    const ysel = document.getElementById('vr-year-select');
+    if (!ysel) return;
+    _vrYear = ysel.value;
+    const sel = document.getElementById('vr-period-select');
+    if (sel) sel.value = '';
+    _vrBuildPeriodPicker();
+    vrOnPeriodChange();
 }
 
 // The open period: managers' picker holds period ids directly; the DM's
@@ -49599,6 +49654,41 @@ function _vrUploadSet() {
     };
 }
 
+// ONE REPORT PER STORE PER DATE RANGE (Ethan, 2026-12-05). Nothing used to stop
+// the same range being uploaded twice for a store, and a second copy is worse
+// than useless: the DM's picker keys on the range and only ever opens the newest,
+// so the old copy can't be reached, while the manager sees two identical
+// "November" lines and owes replies on both. So an upload that matches an
+// existing report asks first, and Replace deletes the old one — AFTER the new one
+// is safely in (vrConfirmUpload), never before.
+//
+// Asks the server for the store's list rather than trusting _vrPeriods, which is
+// only as fresh as the moment the page opened. If that read fails it falls back
+// to the cached list rather than blocking the upload.
+//
+// Returns the ids to delete once the new upload lands ([] when there is nothing
+// to replace), or null when the DM said no.
+async function _vrConfirmReplace(store, from, to) {
+    let list = _vrPeriods;
+    try {
+        const res = await fetch(`${VARIANCE_REPLIES_URL}?stores=${encodeURIComponent(store)}&v=${Date.now()}`);
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) list = json.data;
+    } catch (_) { /* cached list it is */ }
+    const dupes = list.filter(p => p.store === store && p.date_from === from && p.date_to === to);
+    if (!dupes.length) return [];
+    const explained = dupes.reduce((n, p) => n + (p.answered || 0), 0);
+    const lines = dupes.reduce((n, p) => n + (p.items || 0), 0);
+    const range = (_vrPeriodLabel(dupes[0]) === formatVarianceRange(from, to))
+        ? formatVarianceRange(from, to)
+        : `${_vrPeriodLabel(dupes[0])} ${from.slice(0, 4)}`;
+    const lost = explained
+        ? `It has replies on it (${explained} of ${lines} lines explained) — they will be deleted with it.`
+        : 'Nothing has been answered on it yet.';
+    const ok = confirm(`${store} already has a report for ${range}.\n\nReplace it? The old report will be deleted. ${lost}\n\nThis can’t be undone.`);
+    return ok ? dupes.map(p => p.id) : null;
+}
+
 async function vrConfirmUpload(btn) {
     // An all-clear upload is the one case with no cutoff lines to send, so it
     // must not be blocked by the "nothing parsed" guard.
@@ -49610,7 +49700,10 @@ async function vrConfirmUpload(btn) {
     if (!from || !to) { alert('Please set the From and To dates for this report period.'); return; }
     if (from > to) { alert('The From date must be before the To date.'); return; }
     const old = btn.innerText;
-    btn.disabled = true; btn.innerText = 'Uploading…';
+    btn.disabled = true; btn.innerText = 'Checking…';
+    const replaceIds = await _vrConfirmReplace(store, from, to);
+    if (replaceIds === null) { btn.disabled = false; btn.innerText = old; return; }
+    btn.innerText = 'Uploading…';
     // The team variance (what Submit Variance Report used to take by hand) goes
     // FIRST. If it fails, nothing has been uploaded and a retry is clean. The
     // other order would make a retry duplicate the whole reply period; a second
@@ -49642,17 +49735,33 @@ async function vrConfirmUpload(btn) {
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok || json.success === false) throw new Error(json.error || 'Upload failed');
+        // Only now that the new report is safely in does the old one go — a
+        // failed upload above leaves the old report exactly as it was.
+        const notRemoved = [];
+        for (const id of replaceIds) {
+            try {
+                const d = await fetch(VARIANCE_REPLIES_URL, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'delete_period', id }),
+                });
+                const dj = await d.json().catch(() => ({}));
+                if (!d.ok || dj.success === false) throw new Error(dj.error || 'Failed');
+            } catch (e) { notRemoved.push(e.message); }
+        }
+        if (notRemoved.length) {
+            alert(`The new report is saved, but the old ${store} report couldn’t be deleted (${notRemoved[0]}). ` +
+                  'Upload the same file again and choose Replace to clear it.');
+        }
         _vrUploadOpen = false;
         _vrParsed = null;
         _vrFileName = '';
         _vrRawFileB64 = '';
         _vrTeamRows = null;
         await loadVarianceReplies();
-        // jump the pickers straight to the period we just uploaded
-        const rSel = document.getElementById('vr-period-select');
+        // jump the pickers straight to the period we just uploaded — rebuilt
+        // around it, so the Year box follows if it was an older year's report
         const sSel = document.getElementById('vr-store-select');
-        const key = `${from}|${to}`;
-        if (rSel && [...rSel.options].some(o => o.value === key)) rSel.value = key;
+        _vrBuildPeriodPicker(`${from}|${to}`);
         if (sSel) sSel.value = store;
         const pid = _vrSelectedPeriodId();
         if (pid && (!_vrCurrent || !_vrCurrent.period || _vrCurrent.period.id !== pid)) vrOpenPeriod(pid);

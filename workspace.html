@@ -23,7 +23,7 @@
   <!-- SheetJS: parses the DM's variance-report Excel upload client-side.
        Vendored locally — the CDN copy kept getting blocked on some networks. -->
   <script src="xlsx.full.min.js?v=0.18.5"></script>
-  <script src="speeks.js?v=20261205k" defer></script>
+  <script src="speeks.js?v=20261205l" defer></script>
 </head>
 <body class="preload">
 
@@ -624,6 +624,14 @@
                   </div>
               </div>
               <div class="ws-head-controls">
+                  <!-- The status line ("Replies due…", "All replies in"…) sits LEFT of
+                       the pickers on purpose: its width changes with every period,
+                       and on the right it shoved both dropdowns sideways each time
+                       you switched reports (Ethan, 2026-12-05). The row packs to the
+                       right, so whatever is left of the pickers can grow or shrink
+                       without moving them. -->
+                  <span id="vr-subtitle" class="ws-head-meta"></span>
+                  <select id="vr-year-select" class="kpi-select" onchange="vrOnYearChange()" style="display:none;" aria-label="Year"></select>
                   <select id="vr-period-select" class="kpi-select" onchange="vrOnPeriodChange()" style="display:none;"></select>
                   <select id="vr-store-select" class="kpi-select dynamic-module-block role-district-manager" onchange="vrOnStoreChange()" style="display:none;">
                       <option value="OVL">OVL</option>
@@ -632,7 +640,6 @@
                       <option value="MPL">MPL</option>
                       <option value="BAL">BAL</option>
                   </select>
-                  <span id="vr-subtitle" class="ws-head-meta"></span>
                   <button id="vr-edit-btn" class="kpi-update-trigger-btn" style="display:none;" onclick="vrStartEdit()">✏️ Edit</button>
                   <button id="vr-save-btn" class="kpi-save-section-btn" style="display:none;" onclick="vrSaveEdits(this)">Save</button>
                   <button id="vr-edit-cancel-btn" class="kpi-cancel-btn" style="display:none;" onclick="vrCancelEdit()">Cancel</button>
