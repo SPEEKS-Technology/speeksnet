@@ -45786,7 +45786,7 @@ const EMAIL_LIST_GROUPS = [
             { key: 'lister_returns_CORP', label: 'Returns By Lister — CORP',
               desc: 'Monday 8:45am — eBay INAD (item not as described) returns by who listed the item, all five '
                   + 'stores: each lister\'s return rate over the last 30 days (INAD returns ÷ items they sold) '
-                  + 'and the INAD returns opened last week. Left empty, nobody gets it.' },
+                  + 'and why they came back. Left empty, nobody gets it.' },
             ...EMAIL_LIST_STORES.map(s => ({ key: `lister_returns_${s}`, label: `Returns By Lister — ${s}`,
               desc: `Monday 8:45am — the same email, just ${s}'s listers, for the store's manager. `
                   + 'Left empty, the store gets nothing.' })),

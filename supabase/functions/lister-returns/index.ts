@@ -16,10 +16,11 @@
 // gets their own store.
 //
 // DECIDED WITH ETHAN 2026-12-05 (his picks, all three):
-//   - Weekly (Monday), but the RATE is over the last 30 days. A store gets
+//   - Weekly (Monday), the RATE over the last 30 days. A store gets
 //     ~6–13 eBay returns a week spread over 4–7 listers, so most people get 0–3
-//     a week and a one-week rate swings on a single return. The returns opened
-//     in the past 7 days are listed underneath, for coaching.
+//     a week and a one-week rate swings on a single return. (The first test mails
+//     also listed each return opened that week, and carried an explanation
+//     footer; Ethan dropped both 2026-12-05.)
 //   - Rate = lister-related returns ÷ items that lister SOLD on eBay in the same
 //     30 days. Not a count, so a high-volume lister isn't punished for selling
 //     more.
@@ -67,7 +68,6 @@ const GMAIL_RELAY = Deno.env.get("GMAIL_RELAY_URL") ||
   "https://script.google.com/macros/s/AKfycby4Y2l3DJ6fQCrpFuwTTXKeaD3QV5DbLhf7jmberZCUFx86VaaE6vb9Bs_CweNh3K9VtQ/exec";
 
 const WINDOW_DAYS = 30;   // the rate
-const WEEK_DAYS = 7;      // the "opened this week" list
 const ORDER_REACH = 60;   // how far back Shopify orders are read (token limit)
 const MIN_SOLD = 10;      // fewer eBay sales than this: the rate is shown grey, never red
 
@@ -368,7 +368,7 @@ const C = {
   bad: "#b3261e", warn: "#8a5a00", chip: "#eef5f1", good: "#1c6b47",
 };
 
-function build(data: StoreData[], winStart: string, winEnd: string, weekStart: string, store = "") {
+function build(data: StoreData[], winStart: string, winEnd: string, store = "") {
   // The district copy lists only listers with a lister return (~58 people
   // otherwise); a store copy lists everyone, so a manager sees who is clean.
   const every = listerRows(data);
@@ -420,11 +420,11 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
   const listerTable = `
     <tr><td style="padding:8px 10px;">
       <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>${th("Lister", "left")}${th("Sold")}${th("Returns")}${th("Rate")}${th("Top Reason", "left")}</tr>
+        <tr>${th("Lister", "left")}${th("Sold")}${th("Returns", "center")}${th("Rate")}${th("Top Reason", "left")}</tr>
         ${rows.map((r) => `<tr>
           ${td(`${esc(r.lister)}${district ? `<br><span style="font-size:11px;color:${C.faint};">${esc(r.store)}</span>` : ""}`, "left",
               r.lister === UNTAGGED || r.lister === UNMATCHED ? `color:${C.faint};` : "font-weight:600;")}
-          ${td(String(r.sold))}${td(String(r.fault))}${rateCell(r.fault, r.sold)}
+          ${td(String(r.sold))}${td(String(r.fault), "center")}${rateCell(r.fault, r.sold)}
           ${td(topReason(r.reasons), "left", "font-size:12px;")}
         </tr>`).join("")}
       </table>
@@ -436,27 +436,21 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
     for (const r of list) m.set(r.reason, (m.get(r.reason) || 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   };
-  const reasonBlock = (label: string, list: Ret[], color: string) => !list.length ? "" : `
-    <div style="font-size:12px;font-weight:700;color:${C.faint};margin:2px 0 4px;">${esc(label)}</div>
-    <div style="font-size:13px;color:${color};line-height:1.7;margin-bottom:8px;">
-      ${reasonCounts(list).map(([r, n]) => `${esc(reasonLabel(r))} <b>${n}</b>`).join(" &nbsp;·&nbsp; ")}
-    </div>`;
-
-  const week = fault.filter((r) => r.day >= weekStart).sort((a, b) =>
-    a.store.localeCompare(b.store) || a.lister.localeCompare(b.lister) || a.day.localeCompare(b.day));
-  const weekRow = (r: Ret) => `
-    <tr><td style="padding:12px 14px;border-top:1px solid ${C.line};">
-      <div style="font-size:12px;color:${C.faint};">
-        ${district ? `${esc(STORE_NAME[r.store] || r.store)} · ` : ""}${esc(shortDay(r.day))}${r.orderName ? ` · ${esc(r.orderName)}` : ""}
-      </div>
-      <div style="font-size:14px;font-weight:700;color:${C.ink};margin:3px 0 4px;">
-        ${esc(r.lister)} — ${esc(reasonLabel(r.reason))}, ${money(r.amount)}
-      </div>
-      <div style="font-size:13px;color:${C.ink};line-height:1.6;">
-        ${esc(r.title || "(no title)")}
-        ${r.comment ? `<br><span style="color:${C.faint};">Buyer: “${esc(r.comment.length > 220 ? r.comment.slice(0, 217) + "…" : r.comment)}”</span>` : ""}
-      </div>
-    </td></tr>`;
+  // One tile per reason, biggest first — a count and a word, the same weight
+  // as the stat row at the top (Ethan, 2026-12-05: "make it pop a little more";
+  // it was one grey line of text).
+  const reasonTiles = (list: Ret[]) => {
+    const rc = reasonCounts(list);
+    const w = Math.floor(100 / Math.max(rc.length, 1));
+    return `<table width="100%" cellpadding="0" cellspacing="6" style="border-collapse:separate;"><tr>
+      ${rc.map(([r, n]) => `<td width="${w}%" align="center" valign="top" style="background:#fbeeed;border:1px solid #f0d2cf;
+        border-radius:10px;padding:10px 4px;text-align:center;">
+        <div style="font-size:22px;font-weight:800;color:${C.bad};line-height:1.1;">${n}</div>
+        <div style="font-size:11.5px;font-weight:700;color:${C.ink};margin-top:4px;">${esc(reasonLabel(r))}</div>
+        <div style="font-size:11px;color:${C.faint};margin-top:2px;">${pct(n, list.length)}</div>
+      </td>`).join("")}
+    </tr></table>`;
+  };
 
   const errs = data.filter((d) => d.error);
   const heading = `Returns By Lister — ${district ? "District" : esc(STORE_NAME[store] || store)}`;
@@ -478,18 +472,11 @@ function build(data: StoreData[], winStart: string, winEnd: string, weekStart: s
     </tr></table>
   </td></tr>
   ${district ? section("By Store") + storeTable : ""}
-  ${section("By Lister", "rate is INAD returns ÷ items they sold")}
+  ${section("By Lister", "Rate Is INAD Returns ÷ Items They Sold")}
   ${rows.length ? listerTable : `<tr><td style="padding:14px;font-size:13px;color:${C.faint};">No eBay sales or returns in this window.</td></tr>`}
-  ${all.length ? section("Why They Came Back") + `<tr><td style="padding:10px 14px;">
-    ${reasonBlock("INAD Returns", fault, C.ink)}</td></tr>` : ""}
-  ${section(`INAD Returns Opened ${shortDay(weekStart)} – ${shortDay(winEnd)}`)}
-  ${week.length ? week.map(weekRow).join("") : `<tr><td style="padding:14px;font-size:13px;color:${C.faint};">None this week.</td></tr>`}
-  <tr><td style="padding:12px 14px;text-align:center;color:${C.faint};font-size:11px;line-height:1.6;border-top:1px solid ${C.line};background:#f7faf8;">
-    Sent every Monday. INAD returns are Doesn't Work, Not As Described, Arrived Damaged, Wrong Item Sent and Missing Parts —
-    buyer's remorse returns are left out. A rate in red is at least 1.5× the ${district ? "district" : "store"} rate; a grey rate is under ${MIN_SOLD} sales, too few to judge.
-    The lister is the name tag on the Shopify listing — Untagged means the listing had none; Not Matched means the order could not be found.
-    ${errs.length ? `<br><b style="color:${C.bad};">Could not read: ${esc(errs.map((d) => d.store).join(", "))}.</b>` : ""}
-  </td></tr>
+  ${all.length ? section("Why They Came Back") + `<tr><td style="padding:6px 8px 10px;">${reasonTiles(fault)}</td></tr>` : ""}
+  ${errs.length ? `<tr><td style="padding:12px 14px;text-align:center;font-size:12px;border-top:1px solid ${C.line};background:#f7faf8;">
+    <b style="color:${C.bad};">Could Not Read: ${esc(errs.map((d) => d.store).join(", "))}</b> — those numbers are missing.</td></tr>` : ""}
 </table></td></tr></table></body></html>`;
 }
 
@@ -538,7 +525,6 @@ Deno.serve(async (req: Request) => {
   const winEnd = /^\d{4}-\d{2}-\d{2}$/.test(q("day") || "") ? q("day")! : addDays(today, -1);
   if (winEnd >= today) return json({ error: "day must be before today (Chicago)" }, 400);
   const winStart = addDays(winEnd, -WINDOW_DAYS + 1);
-  const weekStart = addDays(winEnd, -WEEK_DAYS + 1);
 
   try {
     const [shopRows, users, cases] = await Promise.all([
@@ -563,11 +549,11 @@ Deno.serve(async (req: Request) => {
     const view = (q("view") || "").toUpperCase();
     if (q("dryRun") === "1") {
       if (q("html") === "1") {
-        if (view && STORES.includes(view)) return html(build(data.filter((d) => d.store === view), winStart, winEnd, weekStart, view));
-        return html(build(data, winStart, winEnd, weekStart));
+        if (view && STORES.includes(view)) return html(build(data.filter((d) => d.store === view), winStart, winEnd, view));
+        return html(build(data, winStart, winEnd));
       }
       return json({
-        ok: true, dryRun: true, window: [winStart, winEnd], week: [weekStart, winEnd], ms: Date.now() - started,
+        ok: true, dryRun: true, window: [winStart, winEnd], ms: Date.now() - started,
         stores: data.map((d) => ({
           store: d.store, error: d.error || null, ordersRead: d.ordersRead, pages: d.pages,
           ebaySold: [...d.sold.values()].reduce((a, b) => a + b, 0),
@@ -585,12 +571,12 @@ Deno.serve(async (req: Request) => {
     const sends: { to: string; subject: string; body: string; label: string }[] = [];
     const tag = test ? "[TEST] " : "";
     const districtTo = test || await listFor("lister_returns_CORP");
-    if (districtTo) sends.push({ to: districtTo, label: "CORP", subject: tag + subjectFor(data, winEnd), body: build(data, winStart, winEnd, weekStart) });
+    if (districtTo) sends.push({ to: districtTo, label: "CORP", subject: tag + subjectFor(data, winEnd), body: build(data, winStart, winEnd) });
     for (const s of STORES) {
       const to = test || await listFor(`lister_returns_${s}`);
       if (!to) continue;
       const mine = data.filter((d) => d.store === s);
-      sends.push({ to, label: s, subject: tag + subjectFor(mine, winEnd, s), body: build(mine, winStart, winEnd, weekStart, s) });
+      sends.push({ to, label: s, subject: tag + subjectFor(mine, winEnd, s), body: build(mine, winStart, winEnd, s) });
     }
     const sent = [];
     for (const m of sends) sent.push({ list: m.label, to: m.to, subject: m.subject, ...(await relay(m.to, m.subject, m.body)) });
