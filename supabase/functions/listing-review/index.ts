@@ -685,7 +685,8 @@ async function queueView(scope: Scope, asked: string, backfill = false) {
     shelves: open.some((c: any) => c.lines.some((l: any) => l.kind === "category"))
       ? (await rows(`shopify_collections?matchable=is.true&select=handle,title&order=title`)).map((c: any) => ({ handle: c.handle, title: c.title }))
       : [],
-    noPhotos: noPhotos.map((r: any) => ({ productId: r.product_id, sku: r.sku, title: r.title, price: r.price, handle: r.product_handle })),
+    // createdAt so the store's Most Recent / Oldest sort can place them (2026-12-05).
+    noPhotos: noPhotos.map((r: any) => ({ productId: r.product_id, sku: r.sku, title: r.title, price: r.price, handle: r.product_handle, createdAt: r.product_created_at || null })),
     shop: SHOP_BY_STORE[store],
     // The 5-minute picture check (0206) re-grades a re-shot listing by itself, so
     // with it on, a card marked fixed is rechecked without the overnight batch.

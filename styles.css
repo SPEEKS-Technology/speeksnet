@@ -27932,6 +27932,17 @@ a.qp-tile.qp-tile-link:hover { box-shadow: inset 0 0 0 1px #9fd8b6; }
 .lr-list-title h2 { margin: 0; font-size: 19px; font-weight: 800; color: var(--cb-ink); }
 .lr-count { font-size: 13px; font-weight: 700; color: var(--cb-muted); }
 .lr-sort { margin-left: auto; font-size: 11.5px; color: var(--cb-muted); }
+/* The To Fix sort (2026-12-05): a small select where the fixed "Sorted By" line was. */
+.lr-sort-l { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
+.lr-sort-sel { font: inherit; font-size: 12px; font-weight: 700; color: var(--cb-ink); background: var(--cb-card); border: 1px solid var(--cb-line); border-radius: 8px; padding: 0 10px; height: 30px; line-height: 1; cursor: pointer; max-width: 100%; }
+/* The site draws its own face over the select (.dd-btn, which carries this class).
+   It is as wide as the longest option, so a short label sat hard left with a gap
+   before the arrow (Ethan, 2026-12-05: "center the text a little better"). The
+   label fills the space left of the arrow and centres in it. */
+.lr-sort .dd-host { display: inline-block; vertical-align: middle; }
+.lr-sort .dd-btn.lr-sort-sel { gap: 6px; padding: 0 8px 0 12px; }
+.lr-sort .dd-btn.lr-sort-sel .dd-cur { flex: 1 1 auto; text-align: center; line-height: 30px; }
+.lr-list-title { flex-wrap: wrap; }
 /* Four filters, one width each (pills-same-size). */
 .lr-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 /* Whole Team / Just Mine — two, one width each. */

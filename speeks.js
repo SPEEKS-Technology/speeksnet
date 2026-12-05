@@ -70847,7 +70847,7 @@ function _fqItems() {
         const c = byId.get(r.productId);
         return c ? { ...c, lines: [{ kind: 'nophotos' }, ...c.lines.filter(l => l.kind !== 'nophotos')] }
                  : { productId: r.productId, sku: r.sku, title: r.title, price: r.price,
-                     handle: r.handle, photos: [], lines: [{ kind: 'nophotos' }], card: null, lister: null };
+                     handle: r.handle, createdAt: r.createdAt || null, photos: [], lines: [{ kind: 'nophotos' }], card: null, lister: null };
     });
     const pinned = new Set(np.map(c => c.productId));
     return np.concat(open.filter(c => !pinned.has(c.productId)));
@@ -70875,7 +70875,38 @@ const _fqIsMine = c => {
     const is = v => String(v || '').trim().toLowerCase() === me;
     return is(c.lister) || is(c.card && c.card.assignedTo);
 };
-const _fqShown = (f) => _fqItems().filter(c => _fqPass(c, f) && (!(_fqMineOn && _fqMine) || _fqIsMine(c)));
+// ⚠️ SORT (Ethan, 2026-12-05: "can we add a sort feature to sort by most recent
+// and oldest? Same with value as well, high and low?"). Price, Highest First is
+// the default and is exactly the server's order, untouched. The other three
+// re-order the list BELOW the pinned rows: No Photos (a shopper can see those
+// now) and Sent Back cards stay on top whichever sort is chosen — the same two
+// rules the default order already keeps. "Recent" is when the listing was made
+// in Shopify (createdAt); a listing without one sorts to the bottom either way.
+// Remembered per browser, like Just Mine.
+// Labels and order are Ethan's (2026-12-05): Newest, Oldest, Most Valuable,
+// Least Valuable. Most Valuable is still the default.
+const _FQ_SORTS = [['new', 'Newest'], ['old', 'Oldest'], ['price-desc', 'Most Valuable'], ['price-asc', 'Least Valuable']];
+let _fqSort = (() => { try { const v = localStorage.getItem('fqSort'); return _FQ_SORTS.some(s => s[0] === v) ? v : 'price-desc'; } catch (e) { return 'price-desc'; } })();
+const _fqPin = c => c.lines.some(l => l.kind === 'nophotos') ? 0 : c.card && c.card.status === 'open' && c.card.returnedKind ? 1 : 2;
+function _fqSorted(list) {
+    if (_fqSort === 'price-desc') return list;
+    const t = c => { const ms = Date.parse(c.createdAt || ''); return isFinite(ms) ? ms : null; };
+    const p = c => (c.price == null || c.price === '' || !isFinite(Number(c.price))) ? null : Number(c.price);
+    const by = (a, b, f, dir) => { const x = f(a), y = f(b);
+        if (x == null || y == null) return (x == null) - (y == null);   // missing → bottom
+        return dir * (x - y); };
+    return list.map((c, i) => ({ c, i })).sort((a, b) => _fqPin(a.c) - _fqPin(b.c)
+        || (_fqSort === 'price-asc' ? by(a.c, b.c, p, 1) : _fqSort === 'new' ? by(a.c, b.c, t, -1) : by(a.c, b.c, t, 1))
+        || a.i - b.i).map(x => x.c);
+}
+function fqSort(v) {
+    if (!_FQ_SORTS.some(s => s[0] === v)) return;
+    _fqSort = v;
+    try { localStorage.setItem('fqSort', v); } catch (e) { /* blocked storage: this visit only */ }
+    ecRender();
+}
+window.fqSort = fqSort;
+const _fqShown = (f) => _fqSorted(_fqItems().filter(c => _fqPass(c, f) && (!(_fqMineOn && _fqMine) || _fqIsMine(c))));
 // ⚠️ THE LISTING YOU ARE ON STAYS ON THE LIST (SN-1011, Nick, OVL 2026-12-02:
 // "When a listing has more than 1 thing to fix (ex. pictures and category) and
 // you fix just one of those categories it leaves the queue and doesnt let you
@@ -71465,7 +71496,9 @@ function _fqHtml(withBack) {
     return `${backLink}<div class="lr-split">
       <section class="lr-list">
         <div class="lr-list-h">
-          <div class="lr-list-title"><h2>To Fix</h2><span class="lr-count">${all.length}</span><span class="lr-sort">${_ecEsc(d.store)} · Sorted By Price, Highest First</span></div>
+          <div class="lr-list-title"><h2>To Fix</h2><span class="lr-count">${all.length}</span><span class="lr-sort">${_ecEsc(d.store)} · <label class="lr-sort-l">Sort
+            <select class="lr-sort-sel" onchange="fqSort(this.value)" aria-label="Sort the To Fix list">${_FQ_SORTS.map(([v, lab]) =>
+              `<option value="${v}"${_fqSort === v ? ' selected' : ''}>${lab}</option>`).join('')}</select></label></span></div>
           ${_pqPopBarHtml()}
           ${_fqMineOn ? `<div class="lr-filters lr-filters-2">
             <button type="button" class="lr-filter${_fqMine ? '' : ' lr-filter-on'}" onclick="fqMine(false)">Whole Team</button>
