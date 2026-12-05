@@ -4145,8 +4145,6 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
 // (0234) shows it with a ready "Use This Title" like any other. Old listings go
 // to the DM's backfill (goesToBackfill), newer ones to the store. A row whose title
 // has since been fixed — or that sold, or came back in stock — is closed.
-const OOS_TERMS = ["*genuine*", "*cracked*", "*gamestop*", "*sealed*", "*tested*",
-  "*battery*", "*imei*", "*at&t*", "*xxx*"];
 const OOS_DAYS = 60;
 function titleHasRestricted(title: string): boolean {
   return RESTRICTED_WORDS.some(w => { w.re.lastIndex = 0; return w.re.test(title); })
@@ -4167,13 +4165,17 @@ async function oosSweep(store: string, save: boolean) {
   const sinceMs = Date.now() - OOS_DAYS * 86400e3;
   const day = new Date(sinceMs).toISOString().slice(0, 10);
   const found = new Map<string, any>();
-  for (const t of OOS_TERMS) {
+  // Every active zero-stock product touched in the window, checked locally.
+  // ⚠️ NOT a title search: Shopify's `title:*xxx*` only matches from the start
+  // of a word, so it missed "17-CP2XXX" (BAL laptop, 2026-12-05) while finding
+  // nothing wrong. ~1,400 products a store, six pages of 250.
+  {
     let after: string | null = null;
-    for (let page = 0; page < 6; page++) {
-      const d: any = await oosGql(shop, token, `query($q:String!,$a:String){products(first:100,after:$a,query:$q){
+    for (let page = 0; page < 40; page++) {
+      const d: any = await oosGql(shop, token, `query($q:String!,$a:String){products(first:250,after:$a,query:$q){
           pageInfo{hasNextPage endCursor}
           nodes{id title handle status totalInventory createdAt updatedAt variants(first:1){nodes{sku price}}}}}`,
-        { q: `title:${t} status:active updated_at:>=${day}`, a: after });
+        { q: `status:active inventory_total:<=0 updated_at:>=${day}`, a: after });
       for (const p of d.products.nodes) {
         if (p.status === "ACTIVE" && Number(p.totalInventory) <= 0 && titleHasRestricted(p.title || "")) found.set(p.id, p);
       }
