@@ -75448,10 +75448,22 @@ async function checkTitleNoteReminders() {
     if (!_ltNagStarted) { _ltNagStarted = true; setInterval(checkTitleNoteReminders, 30 * 60 * 1000); }
     let d = null;
     try { d = await _ltFetch('?view=counts'); } catch (_) { return; }  // a 401 is a role answer, not an error
-    // The Details Check's notes count too (listing-details, 0218); its failure
-    // must not take the title count down.
-    const dn = await _ldFetch('?view=counts').catch(() => null);
-    const n = Number(d && d.noted || 0) + Number(dn && dn.noted || 0);
+    // EVERY TAB OF LISTING HEALTH NOTES, ADDED UP (Ethan, 2026-12-05: "should
+    // show the total amount of notes from all of the categories combined").
+    // Titles + Details were the only two counted, so the card read 5 while the
+    // popup held more under Photos and Categories. Each count is the cheap
+    // ?view=counts (no Shopify read), and one that fails or that this person
+    // can't see adds nothing rather than taking the others down. Photos and
+    // Categories follow the popup's own gates (_lhMayPq / _lhMayCat), so the
+    // card never counts a tab the popup won't show.
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    const [dn, pn, cn] = await Promise.all([
+        _ldFetch('?view=counts').catch(() => null),
+        _lhMayPq() ? _pqFetch('?view=counts').catch(() => null) : null,
+        _lhMayCat() ? fetch(`${RECAT_URL}?view=counts&v=${Date.now()}`, { headers: { 'x-user-pin': pin } })
+            .then(r => r.ok ? r.json() : null).catch(() => null) : null,
+    ]);
+    const n = [d, dn, pn, cn].reduce((a, x) => a + (Number(x && x.noted) || 0), 0);
     if (!n) {
         _ltHideNag();
         // The feed only repaints when something asks it to, so a card that has
@@ -75471,7 +75483,7 @@ async function checkTitleNoteReminders() {
         // reader had to follow by hand. The card opens the tool now, so it says
         // what is waiting and stops.
         t.dataset.summary = n + ' note' + (n === 1 ? '' : 's')
-            + ' from the title and details checks say why a rule was wrong.'
+            + ' from the title, photo, details and category checks say why a rule was wrong.'
             + ' Open it to read them and copy the ask for Claude.';
         // The count IS the identity, same as the Categories and photo nags:
         // answer two of three and the third is new information worth surfacing.

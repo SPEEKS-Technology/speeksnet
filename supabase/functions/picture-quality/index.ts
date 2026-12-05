@@ -2430,6 +2430,18 @@ function splitNote(s: unknown) {
 // fields, the findings as the tool stated them, and the photo URLs, so the call
 // can be made by looking rather than by guessing (the same reason the title
 // feedback carries the spec fields).
+// HOW MANY PHOTO NOTES ARE WAITING (Ethan, 2026-12-05: the SPEEKS Connect feed
+// card "should show the total amount of notes from all of the categories
+// combined"). The same rows feedbackView lists in the Photos tab of Listing
+// Health Notes, counted without its Shopify read, for ?view=counts.
+async function notedCount(scope: Scope, days: number) {
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const all: any[] = await rows(`picture_quality_reviews?status=eq.dismissed&decided_note=not.is.null`
+    + `&feedback_triaged_at=is.null&store_code=in.(${scope.stores.join(",")})&decided_at=gte.${since}`
+    + `&select=decided_note&limit=200`);
+  return all.filter(r => splitNote(r.decided_note).note).length;
+}
+
 async function feedbackView(scope: Scope, days: number) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const all: any[] = await rows(`picture_quality_reviews?status=eq.dismissed&decided_note=not.is.null`
@@ -2897,7 +2909,7 @@ Deno.serve(async (req: Request) => {
           + `&stamp=like.${RECIPE}:*&store_code=in.(${scope.stores.join(",")})&select=store_code,verdict&order=product_id`);
         const counts: Record<string, Record<string, number>> = {};
         for (const r of open) (counts[r.store_code] ||= {})[r.verdict] = ((counts[r.store_code] || {})[r.verdict] || 0) + 1;
-        return json({ scope, counts });
+        return json({ scope, counts, noted: await notedCount(scope, 30) });
       }
       if (view === "feedback") {
         const days = Math.min(Math.max(Number(url.searchParams.get("days") || 30), 1), 180);
