@@ -72142,7 +72142,8 @@ function _tdHtml() {
 
 // ---- the DM: Confirm Fixes, one listing at a time ----------------------------------
 // Nothing left: straight back to Today rather than an "all done" page.
-function _lrDoneBack() { setTimeout(() => { if (_lrMode === 'confirm') lrSetMode('today'); }, 0); return '<div class="status-message">Loading…</div>'; }
+// Waits for every Confirm / Send Back still saving, so Today's count is right.
+function _lrDoneBack() { if (!_cfSaving) setTimeout(() => { if (_lrMode === 'confirm') lrSetMode('today'); }, 0); return '<div class="status-message">All Done — Back To Today…</div>'; }
 // TWO KINDS OF PHOTO PROBLEM. The photo check looks at the guide shots and
 // their order. _SP_EYE it does not look at yet, so a send-back made ONLY of
 // these skips the paid overnight recheck (it could not see them) and comes
@@ -72221,7 +72222,7 @@ function _cfTitleHtml(it, shop) {
 
 function _cfScreenHtml() {
     if (!_cfData) { _spEnsure(); return '<div class="status-message">Loading…</div>'; }
-    const items = _cfData.items || [];
+    const items = (_cfData.items || []).filter(i => !_cfGone.has(i.store + i.productId));
     const it = items.find(i => !_cfSkipped.has(i.store + i.productId)) || items[0] || null;
     if (!it) return _lrDoneBack();
     const head = `<div class="lr-screen-h">${_LR_BACK}
@@ -72485,24 +72486,42 @@ async function lrOpenStore(st, backfill) {
     if (typeof ecLoad === 'function') await ecLoad(); else await _fqReload();
 }
 function cfSkip(k) { _cfSkipped.add(k); ecRender(); }
-async function cfConfirm(store, pid) {
-    _fqBusy.add('cf' + pid); ecRender();
-    const res = await _lrPost({ action: 'confirm', store, productId: pid });
-    _fqBusy.delete('cf' + pid);
-    if (!res.ok) await _ltTell('Not Saved', res.body?.detail || res.body?.error || 'The request failed.');
-    await _spReload();
+// ⚠️ CONFIRM AND SEND BACK SAVE BEHIND THE SCREEN (Ethan, 2026-12-05: "load in
+// the background instead of making me wait 10 seconds while it loads when I
+// click confirm or send back. Same change we made for the SPEEKS Connect stuff
+// on the user side"). The answered listing leaves at once and the next one is
+// drawn from what is already loaded; the save runs behind it, with no reload of
+// the whole list after each one. _cfGone keeps an answered listing off the
+// screen for the rest of the visit — a reload that started before its save
+// landed would otherwise bring it back. A failed save takes it out of _cfGone
+// (it comes back) and says which listing. The last one waits for every save
+// before going home (_lrDoneBack), so Today's count is the server's.
+const _cfGone = new Set();
+let _cfSaving = 0;
+function _cfAnswer(store, pid, payload, failTitle) {
+    const key = store + pid;
+    const it = (_cfData?.items || []).find(i => i.store + i.productId === key);
+    _cfGone.add(key); _cfSaving++;
+    ecRender(); window.scrollTo({ top: 0 });
+    _lrPost(payload).catch(e => ({ ok: false, body: { error: e.message || String(e) } })).then(async res => {
+        _cfSaving--;
+        _tdData = null;   // Today's counts come from the server next time
+        if (!res.ok) {
+            _cfGone.delete(key);
+            if (_lrMode === 'confirm') ecRender();
+            await _ltTell(failTitle, `${(it && it.title) || 'This listing'}: ${res.body?.detail || res.body?.error || 'The request failed.'}`, null, 'Confirm Fixes');
+        }
+        if (_lrMode === 'confirm') ecRender();   // the last save done: the screen can go home now
+    });
 }
+function cfConfirm(store, pid) { _cfAnswer(store, pid, { action: 'confirm', store, productId: pid }, 'Not Saved'); }
 async function cfSendBack(store, pid) {
     const said = await _ltAsk({ kind: 'warn', eyebrow: 'Confirm Fixes', title: 'Send This Back To The Store?',
         body: '<p class="lt-ask-say">It goes back on top of their list as <b>Fix Not Accepted</b>, with your note. It does not count against the lister a second time.</p>',
         note: { label: 'What Is Still Wrong?', required: true, placeholder: 'e.g. the port shot is still missing', hint: 'The store reads this.' },
         go: 'Send It Back', cancel: 'Cancel' });
     if (!said || !said.note) return;
-    _fqBusy.add('cf' + pid); ecRender();
-    const res = await _lrPost({ action: 'send-back', store, productId: pid, note: said.note });
-    _fqBusy.delete('cf' + pid);
-    if (!res.ok) await _ltTell('Not Sent Back', res.body?.detail || res.body?.error || 'The request failed.');
-    await _spReload();
+    _cfAnswer(store, pid, { action: 'send-back', store, productId: pid, note: said.note }, 'Not Sent Back');
 }
 function flSetWeek(w) { _flWeek = w; ecRender(); }
 
