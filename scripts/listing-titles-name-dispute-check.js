@@ -632,6 +632,12 @@ console.log('\n== 12. Denials 2026-12-05: a part-number family that names its ow
         ok(r.fixable === true && r.title === c.want, c.what + ': one click, title rewritten', r.title);
         ok(/part-number family/.test((r.findings[0] || {}).warn || ''), c.what + ': says what settled it');
     }
+    // The cartridge's Collection says Ink: approving does not move it, so it says so.
+    const tn = run(cases[1].title, cases[1].v, Object.assign({ Collection: 'Ink', Color: 'Magenta' }, cases[1].specs));
+    ok(/Collection still says "Ink"; it belongs in Toner/.test((tn.findings[0] || {}).warn || '') && /Re-List/.test((tn.findings[0] || {}).warn || ''),
+        'TN433M: the finding says the Collection still reads Ink and who moves it', (tn.findings[0] || {}).warn);
+    const tn2 = run(cases[1].title, cases[1].v, Object.assign({ Collection: 'Toner' }, cases[1].specs));
+    ok(!/Collection still says/.test((tn2.findings[0] || {}).warn || ''), 'and says nothing when the Collection already agrees');
     // Not in the table -> still a recommendation with no button. This is the PS4:
     // CUH-1115A is not a family we vouch for, so the dispute stands.
     const ps = run('Broken Sony PlayStation 4 Pro 500GB Console CUH-1115A',

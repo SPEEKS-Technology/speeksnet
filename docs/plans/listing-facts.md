@@ -108,6 +108,26 @@ made before the ship date go to the DM backfill (Decision 3).
   person, until we have seen enough of them to trust a rule.
 - No category facts. `collection_rules` stays as it is.
 
+## Slice 2 — photo reads (built 2026-12-05; migration 0237 applied, functions NOT yet deployed)
+
+The title tool's own photo tiebreak is switched off while the Details check has
+taken over (`DETAILS_ON`), which left name verdicts with no photo evidence. The
+Details check already pays to look at every photo, so slice 2 keeps what it saw:
+
+- **Written by `listing-details`**: each `wrong` row it accepts (a loaded photo, a
+  quoted reading) becomes `read:<Field>` / `photo:<n>` — value = what the photo
+  shows, evidence = what was read and where, `content_hash` = the title it was read
+  against. Replaced on every check, so a re-read drops the old ones. No new paid call.
+- **Read by `listing-titles`**, before its (disabled) paid tiebreak: a stored read
+  that equals OUR correction becomes a photo answer "ours" (so the existing photo
+  guards still apply: 6/9, usable memory); one that equals the TITLE's text becomes
+  "listing" (the title is right, our knowledge was not; nothing is reported). Both
+  or neither: nothing. A read whose hash no longer matches the live title is ignored.
+- Longer match wins ("PlayStation 4 Pro" beats "PlayStation 4"); a read never matches
+  a target by being *inside* it.
+- Limits: only mismatches are recorded (a photo that agrees writes nothing), and a
+  photo change without a title change is not noticed until Details re-checks.
+
 ## Later slices (not designed in detail)
 
 2. **Photo facts** — `unit shown` (PS4 vs PS4 Pro), `model label reads`, from the

@@ -150,5 +150,68 @@ ok(goes.goesToBackfill({ status: 'open', backfill: false, findings: [{ code: 'co
 ok(goes.goesToBackfill({ backfill: true }, [], after) === true, 'backfill only ever turns on');
 ok(goes.goesToBackfill(null, ['restricted-word'], before) === true, 'the restricted-word route is unchanged');
 
+console.log('\n== 5. Slice 2: photo reads, written by Details ==');
+const photoReadFacts = new Function(between(details, 'function photoReadFacts', '\nasync function savePhotoReads')
+    .replace(/photoReadFacts\(wrong: [^\n]*\n\s*photosOk: boolean\[\], titleHash: string\)/, 'photoReadFacts(wrong, photosOk, titleHash)')
+    .replace('const out: { fact: string; source: string; value: string; evidence: string; content_hash: string }[] = [];', 'const out = [];')
+    + '\nreturn photoReadFacts;')();
+{
+    const th = X.factsTextHash('Lenovo Idea Tab 11" TB336FU');
+    const rows = photoReadFacts([
+        { field: 'MPN', listing_says: 'TB336FU', photo_shows: 'TB334FU', photo: 2, seen: 'the About screen reads Model TB334FU' },
+        { field: 'Title', listing_says: 'TB336FU', photo_shows: 'TB334FU', photo: 9, seen: 'photo that never loaded' },
+        { field: 'Model', listing_says: 'x', photo_shows: '', photo: 1, seen: 'nothing' },
+    ], [true, true, true], th);
+    ok(rows.length === 1 && rows[0].fact === 'read:MPN' && rows[0].source === 'photo:2' && rows[0].value === 'TB334FU' && rows[0].content_hash === th,
+        'a read the guards accept is written: field, photo number, value, evidence, title hash', JSON.stringify(rows[0]));
+    ok(!rows.some(r => r.source === 'photo:9'), 'a photo that never loaded writes nothing');
+    ok(!rows.some(r => r.fact === 'read:Model'), 'a read with no value writes nothing');
+    ok(photoReadFacts(undefined, [], th).length === 0, 'no wrong rows, no facts');
+}
+
+console.log('\n== 6. Slice 2: the title tool reads them ==');
+const photoAnswerFromFacts = new Function('factsTextHash', between(titles, 'type PhotoRead', '\nasync function loadPhotoReads')
+    .replace(/^type PhotoRead.*$/m, '')
+    .replace('function photoAnswerFromFacts(wrong: string, right: string, reads: PhotoRead[] | undefined, title: string)', 'function photoAnswerFromFacts(wrong, right, reads, title)')
+    .replace('let ours: PhotoRead | null = null, listing: PhotoRead | null = null;', 'let ours = null, listing = null;')
+    .replace('const hit = (v: string, t: string)', 'const hit = (v, t)')
+    .replace('const sq = (x: string)', 'const sq = (x)')
+    .replace('const hit = (v: string, t: string)', 'const hit = (v, t)')
+    .replace(/ as const/g, '')
+    + '\nreturn photoAnswerFromFacts;')(X.factsTextHash);
+{
+    const T = 'WiFi Only Lenovo Idea Tab 11" 128GB Gray TB336FU';
+    const read = (value, photo, title) => ({ fact: 'read:MPN', value, evidence: 'the About screen reads ' + value, source: 'photo:' + photo, content_hash: X.factsTextHash(title || T) });
+    const ours = photoAnswerFromFacts('TB336FU', 'TB334FU', [read('TB334FU', 2)], T);
+    ok(ours && ours.answer === 'ours' && ours.photo === 2 && /TB334FU/.test(ours.seen), 'the photo read equals our correction: settled by the photo', JSON.stringify(ours));
+    const listing = photoAnswerFromFacts('TB336FU', 'TB334FU', [read('TB336FU', 2)], T);
+    ok(listing && listing.answer === 'listing', 'the photo read equals the title: the title is right, our knowledge was not', JSON.stringify(listing));
+    ok(photoAnswerFromFacts('TB336FU', 'TB334FU', [read('TB334FU', 2, 'an older title')], T) === null, 'a read made against an older title is ignored');
+    ok(photoAnswerFromFacts('TB336FU', 'TB334FU', [read('Lenovo Tab', 2)], T) === null, 'a read that says neither stays out of it');
+    ok(photoAnswerFromFacts('TB336FU', 'TB334FU', [read('TB334FU', 2), read('TB336FU', 3)], T) === null, 'two photos that disagree settle nothing');
+    ok(photoAnswerFromFacts('TB336FU', 'TB334FU', undefined, T) === null && photoAnswerFromFacts('TB336FU', 'TB334FU', [], T) === null, 'no reads, no answer');
+    ok(photoAnswerFromFacts('PS4', 'PS5', [read('PS5', 1)], T) === null, 'a part too short to compare is never matched (under 4 characters)');
+    const ps = photoAnswerFromFacts('PlayStation 4 Pro', 'PlayStation 4', [{ fact: 'read:Model', value: 'PlayStation 4 Pro', evidence: 'the box reads PS4 Pro CUH-7215B', source: 'photo:2', content_hash: X.factsTextHash('Broken Sony PlayStation 4 Pro 500GB') }], 'Broken Sony PlayStation 4 Pro 500GB');
+    const ps2 = photoAnswerFromFacts('PlayStation 4 Pro', 'PlayStation 4', [{ fact: 'read:Model', value: 'PlayStation 4', evidence: 'the box reads PS4 CUH-1115A', source: 'photo:2', content_hash: X.factsTextHash('Broken Sony PlayStation 4 Pro 500GB') }], 'Broken Sony PlayStation 4 Pro 500GB');
+    ok(ps2 && ps2.answer === 'ours', 'and a photo that shows the plain one backs our correction', JSON.stringify(ps2));
+    ok(ps && ps.answer === 'listing', 'a photo that shows a Pro does not back "it is not a Pro"', JSON.stringify(ps));
+}
+
+console.log('\n== 7. A sent-back row stays with the store; a Pro with an original\'s part number ==');
+ok(goes.goesToBackfill({ status: 'open', backfill: false, returned_at: '2026-12-05T20:00:00Z', findings: [] }, ['restricted-word'], before) === false,
+    'a row the DM sent back is never pulled into the backfill again');
+ok(goes.goesToBackfill({ status: 'open', backfill: false, returned_at: '2026-12-05T20:00:00Z', findings: [] }, ['condition-missing'], before) === false,
+    'not for a facts finding either');
+ok(/backfill: false, returned_note/.test(titles), 'send-back clears the backfill flag so the store sees it');
+{
+    const re = new Function(between(titles, 'const PS4_PRO_NAME', '\nconst CONFLICTS') + '\nreturn { PS4_PRO_NAME, PS4_NOT_PRO_MPN };')();
+    const hit = t => re.PS4_PRO_NAME.test(t) && re.PS4_NOT_PRO_MPN.test(t);
+    ok(hit('Broken Sony PlayStation 4 Pro 500GB Console Gaming System Only CUH-1115A Read'), 'MPL PS4: Pro with CUH-1115A is a conflict');
+    ok(hit('Sony PS4 Pro 1TB CUH-2215B'), 'a Slim number on a Pro is a conflict');
+    ok(!hit('Sony PlayStation 4 Pro 1TB CUH-7215B'), 'a real Pro number is left alone');
+    ok(!hit('Sony PlayStation 4 500GB CUH-1115A'), 'an original with its own number is left alone');
+    ok(!hit('Sony PlayStation 4 Slim 1TB CUH-2215B'), 'a Slim with a Slim number is left alone');
+}
+
 console.log('\n' + (fails ? fails + ' FAILED' : 'all passed') + '\n');
 process.exit(fails ? 1 : 0);

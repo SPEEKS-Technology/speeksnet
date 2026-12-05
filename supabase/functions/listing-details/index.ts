@@ -359,6 +359,31 @@ async function saveFunctionalityFacts(store: string, pid: string, text: string |
         value: f.value, evidence: f.evidence, confidence: "stated", content_hash: hash }))) });
   } catch (e) { console.error("listing_facts write failed (the check itself is fine):", String(e)); }
 }
+// ⚠️ PHOTO READS (Listing Facts slice 2): where the Details check's photo look
+// found a value that DIFFERS from the listing's, that read is kept so the title
+// tool can use it instead of paying for its own look. Only rows the guards already
+// accepted (a loaded photo, a quoted reading) — never a bare model claim. The hash
+// is the title as it was read; the title tool drops a read once the title moves.
+function photoReadFacts(wrong: { field: string; listing_says: string; photo_shows: string; photo: number; seen: string }[] | undefined,
+                        photosOk: boolean[], titleHash: string) {
+  const out: { fact: string; source: string; value: string; evidence: string; content_hash: string }[] = [];
+  for (const w of wrong || []) {
+    const n = Number(w?.photo), value = String(w?.photo_shows || "").trim(), seen = String(w?.seen || "").trim();
+    if (!Number.isInteger(n) || n < 1 || n > photosOk.length || !photosOk[n - 1]) continue;
+    if (!value || !seen || !String(w?.field || "").trim()) continue;
+    if (out.some(o => o.fact === "read:" + w.field.trim() && o.source === "photo:" + n)) continue;
+    out.push({ fact: "read:" + w.field.trim(), source: "photo:" + n, value: value.slice(0, 200), evidence: seen.slice(0, 300), content_hash: titleHash });
+  }
+  return out;
+}
+async function savePhotoReads(store: string, pid: string, rows: ReturnType<typeof photoReadFacts>) {
+  try {
+    await sb(`listing_facts?store_code=eq.${encodeURIComponent(store)}&product_id=eq.${encodeURIComponent(pid)}&source=like.photo%3A*`, { method: "DELETE" });
+    if (!rows.length) return;
+    await sb("listing_facts", { method: "POST", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify(rows.map(r => ({ store_code: store, product_id: pid, confidence: "stated", ...r }))) });
+  } catch (e) { console.error("listing_facts photo write failed (the check itself is fine):", String(e)); }
+}
 const collOf = (l: Listing) => {
   const c = specCells(l.html);
   return { coll: (c.find(x => fid(x.key) === "collection") || { value: "" }).value,
@@ -1002,6 +1027,7 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
       if (!opts.dry && !opts.test) await saveFunctionalityFacts(store, l.id, condText(l.html, "Functionality"));
       const { answer, cost, photosOk } = await ask(client, l);
       spent += cost;
+      if (!opts.dry && !opts.test && answer) await savePhotoReads(store, l.id, photoReadFacts(answer.wrong, photosOk, factsTextHash(l.title)));
       const f = toFindings(l, answer, photosOk);
       const kind = f.relist ? "relist" : rowCount(f) ? "details" : "clean";
       const row = { store_code: store, product_id: l.id, sku: l.sku, title: l.title, price: l.price, kind,

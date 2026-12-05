@@ -518,7 +518,21 @@ const NOT_A_LISTING = [
 const MIRRORLESS =
   /\b(nikon\s+z\s?\d|canon\s+eos\s+rp?(?![a-z])|sony\s+(alpha\s+)?(a(?:1|7|9)(?:r|s)?(?!\d)|a6\d{3}|zv-?e|nex)|fuji(film)?\s+x-(t|s|pro|e|h)|lumix\s+(s|gh|g)\d|om-?d\b|e-m\d)/i;
 
+// ⚠️ A PS4 PRO IS CUH-7xxx (7000 / 7100 / 7200); CUH-1xxx and CUH-2xxx are the
+// original and the Slim — fixed Sony model numbers, not outside knowledge of a
+// product line. MPL's "Broken Sony PlayStation 4 Pro 500GB … CUH-1115A" (denied
+// 2026-12-05; the photos show a Pro) says Pro and 500GB and carries an original's
+// number: no Pro was ever 500GB. REPORT-ONLY: which of the name, the part number
+// or the storage is the wrong one is on the label under the unit, so there is no
+// replacement to offer — the finding sends the store to it.
+const PS4_PRO_NAME = /\b(?:playstation\s?4|ps4)\s+pro\b/i;
+const PS4_NOT_PRO_MPN = /\bCUH-?[12]\d{3}[A-Z]?\b/i;
 const CONFLICTS: { when: RegExp; claims: RegExp; replace?: [RegExp, string]; says: string }[] = [
+  {
+    when: PS4_PRO_NAME,
+    claims: PS4_NOT_PRO_MPN,
+    says: "The title says PlayStation 4 Pro, but its part number is an original or Slim model's: a Pro is CUH-7xxx, and no Pro was ever 500GB. Either the name or the part number is wrong — read the label under the console and fix whichever it is, in the title and the listing's details.",
+  },
   {
     // Nikon Z, Canon R/RP, Sony a7/a9/a1/a6xxx/ZV-E/NEX, Fujifilm X-T/X-S/X-Pro,
     // Panasonic S/GH/G, OM System / Olympus E-M — all mirrorless.
@@ -1940,13 +1954,18 @@ function fieldBacksCorrection(wrong: string, right: string,
 // be exactly the family, and the correction must say what the family is. Anything
 // not in the table stays a recommendation with no button. Add a row here when a
 // family is certain; never add one that is only usually true.
-const KNOWN_FAMILIES: { id: RegExp; says: string }[] = [
-  { id: /^TN\d{3,4}[A-Z]{0,3}$/, says: "toner" },               // Brother TN-433M, TN-760 …
+// `collection`: the PayMore Collection value the family belongs in, when it is
+// certain. Approving fixes the TITLE and the field that repeats the wrong words;
+// it does not move the Collection (that is the Details Check's Re-List, which
+// owns collections), so the finding says so when the Collection disagrees —
+// the three Brother cartridges (WSP, 2026-12-05) said Collection = Ink.
+const KNOWN_FAMILIES: { id: RegExp; says: string; collection?: string }[] = [
+  { id: /^TN\d{3,4}[A-Z]{0,3}$/, says: "toner", collection: "Toner" }, // Brother TN-433M, TN-760 …
   { id: /^MERAKIMX\d{2,3}[A-Z]?$/, says: "securityappliance" }, // Meraki MX = appliance, MS = switch
   { id: /^A235[12]$/, says: "se1stgen" },                        // Apple Watch SE 1st gen, 40/44mm GPS
 ];
 function knownFamilyBacks(wrong: string, right: string, specs: Record<string, string>,
-                          echoField: string): { field: string; value: string } | null {
+                          echoField: string): { field: string; value: string; collection?: string } | null {
   const flat = (x: string) => x.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
   const r = flat(right), w = flat(wrong);
   const fields = identityFields(specs);
@@ -1954,7 +1973,11 @@ function knownFamilyBacks(wrong: string, right: string, specs: Record<string, st
     if (k === echoField) continue;
     const id = flat(fields[k]).toUpperCase();
     for (const f of KNOWN_FAMILIES) {
-      if (f.id.test(id) && r.includes(f.says) && !w.includes(f.says)) return { field: k, value: fields[k] };
+      if (f.id.test(id) && r.includes(f.says) && !w.includes(f.says)) {
+        const have = String(specs["Collection"] || "").trim();
+        return { field: k, value: fields[k],
+          ...(f.collection && have && flat(have) !== flat(f.collection) ? { collection: `The Collection still says "${have}"; it belongs in ${f.collection}. Approving does not move it — use Re-List in the Details Check.` } : {}) };
+      }
     }
   }
   return null;
@@ -2689,6 +2712,9 @@ function goesToBackfill(prior: any, codes: string[], listedAt: string | null | u
   // their stores (2026-12-05), and the next sweep must not pull them back: their
   // only finding is the restricted code, which is exactly what moves a row here.
   if (prior?.out_of_stock === true) return false;
+  // A row the DM sent back to the store stays with the store: the next sweep must
+  // not pull it into the backfill again (it would, for a restricted or facts code).
+  if (prior?.returned_at) return false;
   const isOld = !!listedAt && (codes.some(c => RESTRICTED_BACKFILL_CODES.has(c)) && listedAt < RESTRICTED_BACKFILL_BEFORE
     || codes.some(c => FACTS_BACKFILL_CODES.has(c)) && listedAt < FACTS_BACKFILL_BEFORE);
   if (!isOld) return false;
@@ -3340,7 +3366,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
         // finding on this page is read off the title and the spec table, and
         // saying so on those rows too would train people to ignore the line.
         warn: familyBack
-          ? `Settled by this listing's own ${familyBack.field} (${familyBack.value}), a part-number family that names its own type — check the title and the ${saidBy?.field || "field"} read right after you approve.`
+          ? `Settled by this listing's own ${familyBack.field} (${familyBack.value}), a part-number family that names its own type — check the title and the ${saidBy?.field || "field"} read right after you approve.${familyBack.collection ? " " + familyBack.collection : ""}`
           : backedBy
           ? `Settled by this listing's own ${backedBy.field}, not by outside knowledge.`
           : (photoSaysOurs || photoFix)
@@ -4325,6 +4351,51 @@ function factsTextHash(s: string): string {
   return h.toString(36) + "-" + s.length.toString(36);
 }
 
+// ⚠️ PHOTO READS (Listing Facts slice 2). The Details check pays to look at the
+// photos; where it found a value that differs from the listing, it wrote it down
+// (read:<Field>, value = what the photo shows). This is how the title tool uses
+// that instead of its own paid tiebreak — which is switched off while Details
+// has taken over (DETAILS_ON), leaving a knowledge-only verdict with no photo
+// evidence at all (the Maplewood PS4, the Watch SE, the Lenovo).
+//
+//   the photo read equals OUR correction  -> "ours": settled by the photo, so the
+//                                            existing photo guards decide (a 6/9 or
+//                                            usable-memory read is still dropped)
+//   the photo read equals the TITLE's text -> "listing": the title is right and our
+//                                            knowledge was not; nothing reported
+//   both, or neither                       -> nothing; the verdict stands as it was
+// A read counts only while the title is the one it was read against (the hash).
+type PhotoRead = { fact: string; value: string; evidence: string; source: string; content_hash: string };
+function photoAnswerFromFacts(wrong: string, right: string, reads: PhotoRead[] | undefined, title: string) {
+  const sq = (x: string) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const w = sq(wrong), r = sq(right), th = factsTextHash(title);
+  // A read matches a target when it CONTAINS it (whole or part of a longer value);
+  // never the reverse, or "PlayStation 4" would match inside "PlayStation 4 Pro".
+  // When it contains both the correction and the title's words, the longer, more
+  // specific one is what the photo shows ("PlayStation 4 Pro" over "PlayStation 4").
+  const hit = (v: string, t: string) => t.length >= 4 && v.includes(t);
+  let ours: PhotoRead | null = null, listing: PhotoRead | null = null;
+  for (const x of reads || []) {
+    if (x.content_hash !== th || !x.fact.startsWith("read:")) continue;
+    const v = sq(x.value), forOurs = hit(v, r), forListing = hit(v, w);
+    if (forOurs && forListing && r.length === w.length) continue;
+    const winsOurs = forOurs && (!forListing || r.length > w.length);
+    const winsListing = forListing && (!forOurs || w.length > r.length);
+    if (winsOurs && !ours) ours = x;
+    else if (winsListing && !listing) listing = x;
+  }
+  if (ours && !listing) return { answer: "ours" as const, photo: Number(String(ours.source).replace(/\D/g, "")) || undefined, seen: ours.evidence };
+  if (listing && !ours) return { answer: "listing" as const, photo: Number(String(listing.source).replace(/\D/g, "")) || undefined, seen: listing.evidence };
+  return null;
+}
+async function loadPhotoReads(store: string): Promise<Record<string, PhotoRead[]>> {
+  const rows = await allRows(`listing_facts?store_code=eq.${encodeURIComponent(store)}&fact=like.read%3A*`
+    + "&select=product_id,fact,value,evidence,source,content_hash&order=product_id.asc,fact.asc,source.asc");
+  const by: Record<string, PhotoRead[]> = {};
+  for (const r of rows) (by[r.product_id] ||= []).push(r);
+  return by;
+}
+
 // The Functionality section of a description: the text after "Functionality
 // condition:" up to the next heading. The same reading listing-details does
 // (condText there); null when the section is not there at all.
@@ -4488,7 +4559,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
   const priorRows: any[] = await allRows(
     `listing_title_reviews?store_code=eq.${store}`
     + `&select=product_id,current_title,suggested_title,findings,basis,confidence,comps,severity`
-    + `,asked_title,asked_at,status,ebay_title,decided_at,backfill,out_of_stock`
+    + `,asked_title,asked_at,status,ebay_title,decided_at,backfill,out_of_stock,returned_at`
     + `&order=product_id`);
   const prior = new Map(priorRows.map(r => [r.product_id, r]));
 
@@ -4654,6 +4725,21 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
   // convention learned from a slice, and the thresholds (8 products, 8 with the
   // field) are what stop that slice inventing a house style from three items.
   const convention = learnConvention(cands, extras);
+
+  // ===================== PHOTO READS FROM THE DETAILS CHECK ================
+  // See photoAnswerFromFacts. Free (one read of listing_facts), and it runs BEFORE
+  // the paid tiebreak so a row a stored read already settles never pays for one.
+  if (Object.keys(nameBy).length) {
+    try {
+      const reads = await loadPhotoReads(store);
+      for (const c of cands) {
+        const nv = nameBy[c.product_id];
+        if (!nv || nv.verdict === "ok" || nv.photo || nv.source === "label") continue;
+        const a = photoAnswerFromFacts(String(nv.wrong_text || ""), String(nv.correct_text || ""), reads[c.product_id], c.title);
+        if (a) nv.photo = a;
+      }
+    } catch (e) { console.error("listing_facts photo read failed (the sweep itself is fine):", String(e)); }
+  }
 
   // ===================== THE PHOTO TIEBREAK (see PHOTO_SYSTEM) ==============
   // Which name verdicts would end up name-disputed is decided by analyse itself,
@@ -6813,7 +6899,11 @@ async function handlePost(req: Request, scope: Scope) {
     const back = await (await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}&status=eq.denied&select=current_title`, {
       method: "PATCH", headers: { Prefer: "return=representation" },
       body: JSON.stringify({
-        status: "open", returned_note: note, returned_by: scope.name,
+        // ⚠️ backfill: false (Ethan, 2026-12-05: "since those were backfill, those
+        // should be sent to the stores' current piles"). A row sent back was the
+        // DM's backfill until now and STAYED in it, so a store never saw what was
+        // sent. Sending back is the DM handing it over: it joins the store's list.
+        status: "open", backfill: false, returned_note: note, returned_by: scope.name,
         returned_at: new Date().toISOString(),
       }),
     })).json().catch(() => []);
