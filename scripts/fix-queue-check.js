@@ -146,7 +146,7 @@ t('the first listing opens on the right with one fix box per tool', function () 
     if (h.indexOf('Fix The Order For Me') < 0) return 'no photo order button';
     if (h.indexOf('Use This Title') < 0) return 'no title button';
     if (h.indexOf('Move It') < 0) return 'no category button';
-    if ((h.match(/Not Wrong…/g) || []).length !== 3) return 'not one Not Wrong per fix';
+    if ((h.match(/System Is Wrong…/g) || []).length !== 3) return 'not one System Is Wrong per fix';
     return h.indexOf('Take 1 Missing Photo') >= 0 || 'the photo fix does not say what to take';
 });
 
@@ -738,7 +738,7 @@ t("a photo fix shows in My Listing Corrections with only the lister's own button
     // 2026-12-02: a reorder-only card has no I Fixed It (the button fixes it);
     // the lister can still say sold, or Not Wrong with a note (mine-dismiss).
     if (h.indexOf("mfMarkFixed('gid://shopify/Product/9')") >= 0) return 'I Fixed It on a one-click reorder';
-    if (h.indexOf("mfNotWrong('gid://shopify/Product/9')") < 0) return 'no Not Wrong for the lister';
+    if (h.indexOf("mfNotWrong('gid://shopify/Product/9')") < 0) return 'no System Is Wrong for the lister';
     return h.indexOf("mfMarkSold('gid://shopify/Product/9')") >= 0 || 'no It Sold for the lister';
 });
 

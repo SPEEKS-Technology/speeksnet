@@ -515,7 +515,7 @@ async function feedbackView(scope: Scope, days: number) {
   for (const it of items) (g[groupOf(it)] ||= []).push(it);
   const groups = Object.entries(g).map(([label, rows]) => ({ label, n: rows.length, rows }));
   const ask = !items.length ? "" : [
-    "SPEEKS Categories — rule feedback (Not Wrong) from the stores",
+    "SPEEKS Categories — rule feedback (System Is Wrong) from the stores",
     `${scope.stores.join(", ")} · last ${days} days · ${items.length} note${items.length === 1 ? "" : "s"}`,
     "",
     "A store looked at these listings, decided the category check was wrong about where they belong, and wrote why.",

@@ -70667,15 +70667,15 @@ function _pqRow(r, done, rc) {
             : isReorder && !r.stale
             ? `<button class="lt-ok" onclick="pqReorder('${_ecEsc(id)}')" ${busy ? 'disabled' : ''}>${busy && !checking ? 'Saving…' : 'Approve Order'}</button>
                <button class="lt-no" onclick="pqDismiss('${_ecEsc(id)}', true)" ${busy ? 'disabled' : ''}
-                  title="The current order is fine. Say why, and the note comes to Listing Health Notes.">Not Wrong</button>`
+                  title="The current order is fine. Say why, and the note comes to Listing Health Notes.">System Is Wrong</button>`
             : oneClick && del
             ? `<button class="lt-ok" onclick="pqDeletePhotos('${_ecEsc(id)}')" ${busy ? 'disabled' : ''}>${busy && !checking ? 'Saving…' : 'Approve Deletion'}</button>
                <button class="lt-no" onclick="pqDismiss('${_ecEsc(id)}', false)" ${busy ? 'disabled' : ''}
-                  title="Keep the photo. Say why, and the note comes to Listing Health Notes.">Not Wrong</button>`
+                  title="Keep the photo. Say why, and the note comes to Listing Health Notes.">System Is Wrong</button>`
             : `<button class="lt-ok" onclick="pqRecheck('${_ecEsc(id)}')" ${busy ? 'disabled' : ''}
                   title="After the photos are retaken in Shopify, this grades them again now instead of waiting for the next sweep. About a minute.">${checking ? 'Checking…' : 'Recheck'}</button>
                <button class="lt-no" onclick="pqDismiss('${_ecEsc(id)}', false)" ${busy ? 'disabled' : ''}
-                  title="The photos are fine as they are. Say why, and the note comes to Listing Health Notes so the rule gets looked at.">Not Wrong</button>`}
+                  title="The photos are fine as they are. Say why, and the note comes to Listing Health Notes so the rule gets looked at.">System Is Wrong</button>`}
         </div>
         <!-- A duplicate to delete beside a reorder, or on a flagged row: its own
              line, so the row's main pair keeps its one job. -->
@@ -70707,7 +70707,7 @@ async function pqDismiss(pid, isReorder) {
         note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: isReorder ? 'e.g. the box shot first is deliberate here' : 'e.g. the serial is under the battery cover',
                 hint: 'Required — this note is how we find out a rule is wrong. Nothing on the listing changes.' },
-        go: 'Not Wrong', cancel: 'Cancel' });
+        go: 'System Is Wrong', cancel: 'Cancel' });
     if (!said) return;
     _pqBusy.add(pid); ecRender();
     const res = await _pqPost({ action: isReorder ? 'deny-reorder' : 'dismiss', store: _ecStore,
@@ -71286,7 +71286,7 @@ function _fqDtHtml(c, l, store, ro) {
     if ((f.auto || []).length) secs += `<div class="dtk-auto">Already filled in for you: ${f.auto.map(a => `<b>${_ecEsc(a[0])}</b> → ${_ecEsc(a[1])}`).join(' · ')}. Nothing to do.</div>`;
     const err = _dtErr.get(pid);
     const acts = ro ? '' : `<div class="lr-acts"><button type="button" class="lr-btn ${posOnly ? 'lr-btn-main' : 'lr-btn-go'}" ${busy} onclick="fqDtSave('${st}','${id}')">${posOnly ? 'I Fixed It — Recheck It' : 'Save These Changes'}</button>
-        <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqDtNotWrong('${st}','${id}')">Not Wrong…</button></div>`;
+        <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqDtNotWrong('${st}','${id}')">System Is Wrong…</button></div>`;
     return `<div class="lr-fix"><div class="lr-fix-h"><span class="lr-chip lr-c-de">Details</span><b>${n} ${n === 1 ? 'Detail' : 'Details'} To Fix</b>${l.test ? '<span class="dtk-test">Test Run</span>' : ''}</div>
       ${_dtBackHtml(l)}
       <span class="lr-from-who">For the manager and ASM. Not sent to the person who listed it.</span>
@@ -71314,7 +71314,7 @@ function _fqRlHtml(c, l, store, ro) {
         <div class="dtk-coll dtk-coll-to"><small>Belongs Under</small>${name(r.to)}</div></div>
       ${r.why ? `<p class="lr-say">${_ecEsc(r.why)}</p>` : ''}
       ${ro ? '' : `<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqRelisted('${st}','${id}')">I Re-Listed It</button>
-        <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqDtNotWrong('${st}','${id}', true)">Not Wrong…</button></div>`}</div>`;
+        <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqDtNotWrong('${st}','${id}', true)">System Is Wrong…</button></div>`}</div>`;
 }
 function fqDtTick(pid, k, off) { _dtGet(_dtOff, pid)[k] = !!off; _fqRender(); }
 function fqDtVal(pid, k, v, redraw) {
@@ -71336,10 +71336,10 @@ async function fqDtSave(store, pid) {
     _dtErr.delete(pid);
     // Each unticked row: its own Not Wrong, note required. Cancel on any = nothing saved.
     const askNote = async (title, pairs) => {
-        const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title,
+        const said = await _ltAsk({ kind: 'warn', eyebrow: 'System Is Wrong', title,
             body: `<div class="lt-ask-pair">${pairs.map(([a, b]) => `<div class="lt-now"><span class="lt-lab">${_ecEsc(a)}</span><span class="lt-cur">${_ecEsc(b)}</span></div>`).join('')}</div>`,
             note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: 'e.g. the photo shows a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
-            go: 'Not Wrong', cancel: 'Cancel' });
+            go: 'System Is Wrong', cancel: 'Cancel' });
         return said && said.note ? said.note : null;
     };
     for (const [i, w] of (f.wrong || []).entries()) {
@@ -71362,19 +71362,19 @@ async function fqDtSave(store, pid) {
     const ok = await _fqRun(pid, async () => { const r = await _ldPost({ action: 'save', store, productId: pid, rows: rowsOut }); body = r.body; return r; }, false, 'details');
     if (ok) { _dtOff.delete(pid); _dtVal.delete(pid); }
     if (ok && body && body.dry) await _ltAsk({ kind: 'ok', eyebrow: 'Details Check', title: 'Test Run — Nothing Changed',
-        body: `<p class="lt-ask-say">On a real listing, Save would have written:</p><ul class="dtk-did">${(body.did || []).map(d => `<li>${_ecEsc(d)}</li>`).join('') || '<li>Nothing — every row was Not Wrong.</li>'}</ul>`
-            + ((body.notWrong || []).length ? `<p class="lt-ask-say">Not Wrong, to Listing Health Notes:</p><ul class="dtk-did">${body.notWrong.map(n => `<li>“${_ecEsc(n.note)}”</li>`).join('')}</ul>` : '')
+        body: `<p class="lt-ask-say">On a real listing, Save would have written:</p><ul class="dtk-did">${(body.did || []).map(d => `<li>${_ecEsc(d)}</li>`).join('') || '<li>Nothing — every row was System Is Wrong.</li>'}</ul>`
+            + ((body.notWrong || []).length ? `<p class="lt-ask-say">System Is Wrong, to Listing Health Notes:</p><ul class="dtk-did">${body.notWrong.map(n => `<li>“${_ecEsc(n.note)}”</li>`).join('')}</ul>` : '')
             + ((body.skipped || []).length ? `<p class="lt-ask-say">Left alone: ${_ecEsc(body.skipped.join('; '))}</p>` : ''),
         cancel: null, go: 'Got It' });
 }
 async function fqDtNotWrong(store, pid, relist) {
     const c = _fqCard(pid), l = c && (c.lines || []).find(x => x.kind === (relist ? 'relist' : 'details'));
-    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title: relist ? 'Is The Collection Right As It Is?' : 'Are These Details Right As They Are?',
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'System Is Wrong', title: relist ? 'Is The Collection Right As It Is?' : 'Are These Details Right As They Are?',
         body: relist && l && l.relist ? `<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Listed Under</span><span class="lt-cur">${_ecEsc((l.relist.from || []).filter(Boolean).join(' › '))}</span></div>
                 <div class="lt-now"><span class="lt-lab">The Check Said</span><span class="lt-cur">${_ecEsc((l.relist.to || []).join(' › '))}</span></div></div>`
             : `<p class="lt-ask-say">${_ecEsc(c?.title || '')}</p><p class="lt-ask-say">Every row on the Details box stays as it is. To keep some changes and refuse others, untick just those rows and press Save instead. The Photos, Title and Category boxes are not touched.</p>`,
         note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: relist ? 'e.g. it is a kit, not just a dock' : 'e.g. the photos are of a different unit', hint: 'Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.' },
-        go: 'Not Wrong', cancel: 'Cancel' });
+        go: 'System Is Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
     await _fqRun(pid, () => _ldPost({ action: 'not-wrong', store, productId: pid, note: said.note }), false, relist ? 'relist' : 'details');
 }
@@ -71466,7 +71466,7 @@ Object.assign(window, { lhToolDtCopy, lhToolDtDone, lhToolDtSendBack });
 // button that does it (or where to do it), then "Not Wrong…".
 function _fqFixHtml(c, l, store, ro) {
     const id = _ecEsc(c.productId), st = _ecEsc(store), busy = _fqBusy.has(c.productId) ? 'disabled' : '';
-    const notWrong = fn => `<button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="${fn}('${st}','${id}'${fn === 'fqDismissPhotos' ? `, ${l.verdict === 'reorder'}` : ''})">Not Wrong…</button>`;
+    const notWrong = fn => `<button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="${fn}('${st}','${id}'${fn === 'fqDismissPhotos' ? `, ${l.verdict === 'reorder'}` : ''})">System Is Wrong…</button>`;
     // `ro` (My Listing Corrections): what to fix, without the store's buttons.
     const box = (tag, head, body, acts) => `<div class="lr-fix"><div class="lr-fix-h">${tag}<b>${head}</b></div>${body}${acts && (!ro || ro === 'mine') ? `<div class="lr-acts">${acts}</div>` : ''}</div>`;
     // Answered, and saving in the background (see _fqRun) — nothing to press.
@@ -71899,7 +71899,7 @@ async function fqDismissPhotos(store, pid, isReorder) {
         note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: 'e.g. the serial is under the battery cover',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
-        go: 'Not Wrong', cancel: 'Cancel' });
+        go: 'System Is Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
     await _fqRun(pid, () => _pqPost({ action: isReorder ? 'deny-reorder' : 'dismiss', store, productId: pid, reason: said.note }), false, 'photos');
 }
@@ -71983,11 +71983,11 @@ async function fqDismissTitle(store, pid) {
     const l = _fqLine(pid, ['title', 'label']);
     if (!l) return;
     const kind = _ltDenyKind(l);
-    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title: 'Is This Title Fine As It Is?',
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'System Is Wrong', title: 'Is This Title Fine As It Is?',
         body: `<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Title</span><span class="lt-cur">${_ecEsc(l.current || '')}</span></div></div>`,
         note: { label: 'Why Is It Fine?', required: true, sentence: true, placeholder: 'e.g. the model name really does repeat on the box',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
-        go: 'Not Wrong', cancel: 'Cancel' });
+        go: 'System Is Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
     await _fqRun(pid, () => _ltPost({ action: 'deny', store, productId: pid, reason: said.note, as: kind.as }), false, l.kind);
 }
@@ -72012,11 +72012,11 @@ async function fqApproveCategory(store, pid, mode) {
 }
 async function fqDismissCategory(store, pid) {
     const l = _fqLine(pid, ['category']);
-    const said = await _ltAsk({ kind: 'warn', eyebrow: 'Not Wrong', title: 'Is The Category Right As It Is?',
+    const said = await _ltAsk({ kind: 'warn', eyebrow: 'System Is Wrong', title: 'Is The Category Right As It Is?',
         body: `<p class="lt-ask-say">${_ecEsc(l?.title || '')}</p>`,
         note: { label: 'Why Is It Right?', required: true, sentence: true, placeholder: 'e.g. a dashcam belongs on Car Electronics',
                 hint: 'Required — kept with the skip, so the rule that raised it can be fixed.' },
-        go: 'Not Wrong', cancel: 'Cancel' });
+        go: 'System Is Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
     await _fqRun(pid, () => _rcPost({ action: 'skip', store, productId: pid, reason: said.note }), false, 'category');
 }
@@ -72137,7 +72137,7 @@ function _tdHtml() {
               <span>Passes you sent back — the checks missed these</span></div>
             <button type="button" class="lr-btn lr-btn-main" ${spotN ? '' : 'disabled'} onclick="openSpotNotes()">Open</button></div>
           ${_tdNotes != null ? `<div class="lr-notes${_tdNotes ? '' : ' lr-notes-off'}"><div><b>${_tdNotes} Listing Health Note${_tdNotes === 1 ? '' : 's'}</b>
-              <span>Stores said “Not Wrong” — the checks may be too strict</span></div>
+              <span>Stores said “System Is Wrong” — the checks may be too strict</span></div>
             <button type="button" class="lr-btn lr-btn-main" ${_tdNotes ? '' : 'disabled'} onclick="openListingHealthTool()">Open</button></div>` : ''}
         </div>
       </div>
@@ -73025,7 +73025,7 @@ function _mfHtml() {
             <div class="lr-done">
               ${_fqOneClickPhotos(pl) ? '' : `<button type="button" class="lr-btn lr-btn-main" ${busy} onclick="mfMarkFixed('${_ecEsc(c.productId)}')">I Fixed It — Recheck It</button>`}
               <button type="button" class="lr-btn lr-btn-ghost lr-btn-green" ${busy} onclick="mfMarkSold('${_ecEsc(c.productId)}')">It Sold</button>
-              <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="mfNotWrong('${_ecEsc(c.productId)}')">Not Wrong…</button>
+              <button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="mfNotWrong('${_ecEsc(c.productId)}')">System Is Wrong…</button>
               <span class="lr-hint">${_fqOneClickPhotos(pl) ? 'Fix The Order For Me does it for you — nothing to change in Shopify.' : 'Fix the photos in Shopify first. I Fixed It moves it to Being Rechecked — the photos are checked again within about 15 minutes of your last change.'}</span></div>
           </div>`
         : `<div class="lr-detail-in">
@@ -73294,7 +73294,7 @@ async function mfNotWrong(pid) {
         note: { label: isReorder ? 'Why Keep This Order?' : 'Why Are They Fine?', required: true, sentence: true,
                 placeholder: 'e.g. the serial is under the battery cover',
                 hint: 'Required — it goes to Ethan’s rule notes, and it is how a wrong rule gets fixed.' },
-        go: 'Not Wrong', cancel: 'Cancel' });
+        go: 'System Is Wrong', cancel: 'Cancel' });
     if (!said || !said.note) return;
     if (c && c.sample) return _mfSampleAct(pid, 'dismiss');
     await _mfRun(pid, { action: 'mine-dismiss', reason: said.note });
@@ -74764,7 +74764,7 @@ function _ltDenyKind(r) {
             hint: 'Our Shopify title is right as it is — it is the eBay copy that needs correcting, and Marketplace Connect owns that. Clears the row without recording this as a bad rule.',
             ask: 'Confirm our Shopify title here is the right one?\n\nThis clears the row and records that the EBAY listing is the copy that needs correcting. Nothing is changed on either listing.' }
         // "Not Wrong", the word all three tools use (Ethan, 2026-11-27: "I like Not Wrong better than Dismiss"). It was Dismiss, and before that Deny.
-        : { as: 'not-a-problem', label: 'Not Wrong',
+        : { as: 'not-a-problem', label: 'System Is Wrong',
             hint: 'This title is fine as it is — the finding was wrong.',
             ask: 'Why is this title fine as it is?' };
 }
@@ -75098,7 +75098,7 @@ async function ltDeny(pid) {
                     against the rule that raised it.</p>`,
             go: 'Ours Is Fine', cancel: 'Cancel' })
         : await _ltAsk({
-            kind: 'warn', eyebrow: 'Not Wrong',
+            kind: 'warn', eyebrow: 'System Is Wrong',
             title: 'Is This Title Fine As It Is?',
             body: `<div class="lt-ask-pair"><div class="lt-now">
                      <span class="lt-lab">Title</span>
@@ -75107,7 +75107,7 @@ async function ltDeny(pid) {
                     placeholder: 'e.g. the model name really does repeat on the box',
                     hint: 'Required — shown in Confirmed Correct on this tab, and it is how we find'
                         + ' out a rule is wrong. Four of these on one rule is a rule to go and fix.' },
-            go: 'Not Wrong', cancel: 'Cancel' });
+            go: 'System Is Wrong', cancel: 'Cancel' });
     if (!said) return;
     const reason = said.note || '';
     _ltBusy.add(pid); ecRender();
@@ -75388,7 +75388,7 @@ function _rcHtml() {
                     onclick="rcFileOne(this.dataset.id, this)">Submit</button>
             <button class="ec-btn ec-btn-sm ec-btn-off" data-id="${id}"
                     title="${_rcMode === 'misfiled' ? 'Leave it on the shelf it is on and stop offering it' : 'Leave it in Other and stop offering it'}"
-                    onclick="rcSkip(this.dataset.id, this)">Not Wrong</button>
+                    onclick="rcSkip(this.dataset.id, this)">System Is Wrong</button>
           </td>
         </tr>`;
     }).join('');
@@ -75593,7 +75593,7 @@ async function rcSkip(id, btn) {
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     const res = await _rcPost({ action: 'skip', store: _ecStore, productId: id });
     if (!res.ok) {
-        if (btn) { btn.disabled = false; btn.textContent = 'Not Wrong'; }
+        if (btn) { btn.disabled = false; btn.textContent = 'System Is Wrong'; }
         alert(res.body?.detail || res.body?.error || 'Could not skip that.');
         return;
     }

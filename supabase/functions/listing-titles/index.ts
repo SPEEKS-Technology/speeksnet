@@ -242,7 +242,9 @@ async function shopifyGql(shop: string, token: string, query: string, variables?
 // spec table, and the What's Included list that decides whether "Bundle" is a
 // word we have earned. Batched with `nodes(ids:)` so one request covers a page
 // of candidates instead of one request each.
-type Extra = { specs: Record<string, string>; included: string[]; tags: string[] };
+// `functionality`: the listing's Functionality condition text, for the Listing
+// Facts rules (docs/plans/listing-facts.md). Null when the section is missing.
+type Extra = { specs: Record<string, string>; included: string[]; tags: string[]; functionality?: string | null };
 
 const stripTags = (s: string) =>
   s.replace(/<[^>]*>/g, " ")
@@ -347,6 +349,7 @@ async function extrasFor(shop: string, token: string, productIds: string[]): Pro
         // Shopify tags carry, among other things, WHO LISTED IT — "CMeadows"
         // beside a channel tag like "eBay". See listerFrom.
         tags: Array.isArray(n.tags) ? n.tags.map((t: unknown) => String(t)) : [],
+        functionality: functionalityText(html),
       };
     }
   }
@@ -1709,6 +1712,15 @@ function photoCannotSee(wrong: string, right: string): boolean {
     }
     if (diff === flips) return true;
   }
+  // ⚠️ A SYSTEM SCREEN SHOWS WHAT IS LEFT, NOT WHAT WAS FITTED (Eli, 2026-12-02,
+  // WSP Valve Steam Deck MO02-5496A-R2R3: "It is 16Gb, it cannot have 14GB"). The
+  // Deck has 16GB; its info screen reports 14 because the GPU takes a share. A
+  // "correction" that only lowers an advertised memory size by under 15% is that.
+  {
+    const a = /^(\d+)\s?GB(?:\s+RAM)?$/i.exec(wrong.trim()), b = /^(\d+)\s?GB(?:\s+RAM)?$/i.exec(right.trim());
+    if (a && b && [4, 6, 8, 12, 16, 24, 32, 48, 64, 128].includes(Number(a[1]))
+        && Number(b[1]) < Number(a[1]) && Number(b[1]) >= Number(a[1]) * 0.85) return true;
+  }
   const kit = (s: string) => {
     const m = /(\d+)\s*GB\s*\(\s*(\d+)\s*x\s*(\d+)\s*GB\s*\)/i.exec(s);
     return m ? { n: Number(m[2]), per: Number(m[3]) } : null;
@@ -1910,6 +1922,40 @@ function fieldBacksCorrection(wrong: string, right: string,
   for (const k of order) {
     const v = alnum(fields[k]);
     if (v.includes(ours) && !(theirs && v.includes(theirs))) return { field: k, value: fields[k] };
+  }
+  return null;
+}
+
+// ⚠️ A PART-NUMBER FAMILY THAT NAMES ITS OWN TYPE IS A FACT, NOT A GUESS (Ethan,
+// 2026-12-05, four denials whose note said the change was right and asked "why
+// no recommended button"): Cisco Meraki MX80 typed as a Network Switch (MX is the
+// security-appliance line; the switches are MS), three Brother TN433 cartridges
+// typed as Ink (TN is Brother toner), and an Apple Watch SE whose MPN A2352 is the
+// 44mm GPS 1st gen while its Model said 2nd Gen. All were withheld as
+// name-disputed because the only thing contradicting the listing was the model's
+// KNOWLEDGE — the shape that overruled SanDisk's microSD (see fieldBacksCorrection).
+//
+// So this is not the model's knowledge: it is a SHORT TABLE kept in code, matched
+// literally. An identifier field (MPN / Model, never the one being corrected) must
+// be exactly the family, and the correction must say what the family is. Anything
+// not in the table stays a recommendation with no button. Add a row here when a
+// family is certain; never add one that is only usually true.
+const KNOWN_FAMILIES: { id: RegExp; says: string }[] = [
+  { id: /^TN\d{3,4}[A-Z]{0,3}$/, says: "toner" },               // Brother TN-433M, TN-760 …
+  { id: /^MERAKIMX\d{2,3}[A-Z]?$/, says: "securityappliance" }, // Meraki MX = appliance, MS = switch
+  { id: /^A235[12]$/, says: "se1stgen" },                        // Apple Watch SE 1st gen, 40/44mm GPS
+];
+function knownFamilyBacks(wrong: string, right: string, specs: Record<string, string>,
+                          echoField: string): { field: string; value: string } | null {
+  const flat = (x: string) => x.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+  const r = flat(right), w = flat(wrong);
+  const fields = identityFields(specs);
+  for (const k of Object.keys(fields)) {
+    if (k === echoField) continue;
+    const id = flat(fields[k]).toUpperCase();
+    for (const f of KNOWN_FAMILIES) {
+      if (f.id.test(id) && r.includes(f.says) && !w.includes(f.says)) return { field: k, value: fields[k] };
+    }
   }
   return null;
 }
@@ -2606,7 +2652,11 @@ function stripRestricted(t: string): { title: string; hits: typeof RESTRICTED_WO
     const swap = w.to && !new RegExp(`(?<![A-Za-z0-9])${w.to}(?![A-Za-z0-9])`, "i").test(out) ? w.to : "";
     out = out.replace(w.re, swap);
   }
-  out = out.replace(/\(\s*\)/g, " ").replace(/\s+[-/,]\s+(?=[-/,]|$)/g, " ")
+  // ⚠️ AN EMPTIED [ ] GOES TOO (Ethan, 2026-12-05, OVL + LEE Assassin's Creed II
+  // "[GameStop]" -> "[]": "Change is correct but it should also get rid of the
+  // []"). Game titles carry the retailer edition in square brackets, so removing
+  // the word leaves the pair standing empty. Only an EMPTY pair is removed.
+  out = out.replace(/\[\s*\]/g, " ").replace(/\(\s*\)/g, " ").replace(/\s+[-/,]\s+(?=[-/,]|$)/g, " ")
     .replace(/\s+[-/,]$/g, "").replace(/^[-/,]\s+/g, "").replace(/\s+/g, " ").trim();
   return { title: out, hits };
 }
@@ -2623,6 +2673,15 @@ function stripRestricted(t: string): { title: string; hits: typeof RESTRICTED_WO
 // work in progress, and moving it would make it vanish from their list.
 const RESTRICTED_BACKFILL_CODES = new Set(["restricted-word", "incomplete-model"]);
 const RESTRICTED_BACKFILL_BEFORE = "2026-12-05T22:00:00Z";
+// ⚠️ LISTING FACTS GO THE SAME WAY (Ethan, 2026-12-05: "backfill any titles from
+// before today that will get re-flagged or newly flagged since this change is going
+// to start going forward"). A condition-missing / condition-conflict finding on a
+// listing made BEFORE the rule shipped is the DM's backfill, not the store's list;
+// a listing made after is a normal finding for the store. The cutoff is the moment
+// of deploy, set below.
+const FACTS_BACKFILL_CODES = new Set(["condition-missing", "condition-conflict"]);
+const FACTS_BACKFILL_BEFORE = "2026-12-05T23:32:37Z";
+
 function goesToBackfill(prior: any, codes: string[], listedAt: string | null | undefined): boolean {
   if (prior?.backfill === true) return true;
   // An out-of-stock row (oosSweep) is routed once, when it is made, and then stays
@@ -2630,10 +2689,12 @@ function goesToBackfill(prior: any, codes: string[], listedAt: string | null | u
   // their stores (2026-12-05), and the next sweep must not pull them back: their
   // only finding is the restricted code, which is exactly what moves a row here.
   if (prior?.out_of_stock === true) return false;
-  if (!codes.some(c => RESTRICTED_BACKFILL_CODES.has(c))) return false;
-  if (!listedAt || listedAt >= RESTRICTED_BACKFILL_BEFORE) return false;
+  const isOld = !!listedAt && (codes.some(c => RESTRICTED_BACKFILL_CODES.has(c)) && listedAt < RESTRICTED_BACKFILL_BEFORE
+    || codes.some(c => FACTS_BACKFILL_CODES.has(c)) && listedAt < FACTS_BACKFILL_BEFORE);
+  if (!isOld) return false;
   const storeWork = prior?.status === "open" && prior?.backfill !== true
-    && (prior?.findings || []).some((f: any) => !RESTRICTED_BACKFILL_CODES.has(String(f?.code || "")));
+    && (prior?.findings || []).some((f: any) => !RESTRICTED_BACKFILL_CODES.has(String(f?.code || ""))
+                                              && !FACTS_BACKFILL_CODES.has(String(f?.code || "")));
   return !storeWork;
 }
 
@@ -3088,10 +3149,14 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // A NAME backed by another field (the Kospet) is unaffected.
     const oneCharCode = !!right && wrong.length === right.length && /\d/.test(wrong)
       && [...wrong].filter((ch, i) => ch.toLowerCase() !== right[i].toLowerCase()).length === 1;
-    const backedBy = saidBy && right && !placeholder && !oneCharCode
+    const literalBack = saidBy && right && !placeholder && !oneCharCode
       ? fieldBacksCorrection(wrong, right, extra?.specs || {}, saidBy.field,
                              nameVerdict.evidence_field)
       : null;
+    // See KNOWN_FAMILIES: a certain family in another identity field is a one-click.
+    const familyBack = !literalBack && saidBy && right && !placeholder
+      ? knownFamilyBacks(wrong, right, extra?.specs || {}, saidBy.field) : null;
+    const backedBy = literalBack || familyBack;
     // ⚠️ A LABEL READ IS ONE READER AGAINST THE LISTING, NOT A TIEBREAK. BAL and
     // LEE, denied 2026-11-20/21 — four in two days, every one a part code:
     //   Denon AVR-S760H → "S720H"   (photo 4 reads S760H, plainly)
@@ -3274,7 +3339,9 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
         // Only where we genuinely cannot settle it from the listing. Every other
         // finding on this page is read off the title and the spec table, and
         // saying so on those rows too would train people to ignore the line.
-        warn: backedBy
+        warn: familyBack
+          ? `Settled by this listing's own ${familyBack.field} (${familyBack.value}), a part-number family that names its own type — check the title and the ${saidBy?.field || "field"} read right after you approve.`
+          : backedBy
           ? `Settled by this listing's own ${backedBy.field}, not by outside knowledge.`
           : (photoSaysOurs || photoFix)
             ? `Settled by ${shot.toLowerCase()} of this listing, not by outside knowledge — look at ${photo?.photo ? "it" : "them"} before you decide.`
@@ -3586,7 +3653,11 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
   // See RESTRICTED_WORDS. Runs on `title`, after the rules above, so what is
   // suggested is the normal best title with the words gone, not the original
   // with a hole in it. One finding names every restricted word found.
-  const restricted = stripRestricted(title);
+  // A -CheckOut SKU is exempt: it carries those words on purpose (isCheckoutSku).
+  const restricted = isCheckoutSku(row.sku)
+    ? { title: "", hits: [] as typeof RESTRICTED_WORDS }
+    : stripRestricted(title);
+  const restrictedTitle = withBrokenForBattery(restricted.title, restricted.hits);
   if (restricted.hits.length) {
     const said = restricted.hits.map(h => `"${h.label}"${h.to ? ` (use "${h.to}")` : ""}`).join(", ");
     const notes = [...new Set(restricted.hits.map(h => h.why))].join(" ");
@@ -3595,10 +3666,58 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
       code: "restricted-word",
       says: `The title uses ${restricted.hits.length === 1 ? "a word" : "words"} PayMore and eBay restrict: ${said}. `
         + `A listing that uses one can be taken out of stock until it is fixed. PayMore's note: ${notes}`
-        + (cond.length ? ` Taking ${cond.join(" / ")} out of the title does not change the item — it still has to be handled the way that note says.` : ""),
+        + (cond.length ? ` Taking ${cond.join(" / ")} out of the title does not change the item — it still has to be handled the way that note says.` : "")
+        + (restrictedTitle !== restricted.title ? ` "Broken" goes at the front because the title says the battery is bad, and PayMore treats a bad battery as broken.` : ""),
       severity: 3, fixable: restricted.title.length > 0,
     });
-    if (restricted.title) { title = restricted.title; fixable = true; }
+    if (restricted.title) { title = restrictedTitle; fixable = true; }
+  }
+
+  // ⚠️ THE LISTING'S OWN FUNCTIONALITY TEXT AGAINST THE TITLE (Listing Facts,
+  // docs/plans/listing-facts.md, slice 1; Ethan, 2026-12-05: "all of the tools
+  // will feed off one another"). OVL's iPhone XS Max (KS01-KS01-5457B-E3) said BATT
+  // in its title and "bad battery" in its Functionality text, and nothing joined
+  // the two: the title had no word saying the phone is broken.
+  //
+  // STATED ONLY. functionalityFacts reads the listing's own words by code; an
+  // ambiguous text writes no fact, so this stays silent on it. A stated bad
+  // battery / no power is a confident one-click ("Broken" at the front, the
+  // evidence quoted). A stated GOOD battery against a title that says BATT or Bad
+  // Battery is a disagreement between two parts of the listing: reported, never
+  // rewritten. A stated lock the title never mentions is reported too — what a
+  // locked unit's title should say is not settled, so no button.
+  // A -CheckOut SKU is exempt, as for the restricted words.
+  if (!isCheckoutSku(row.sku)) {
+    const fx = functionalityFacts(extra?.functionality);
+    const broke = fx.find(f => f.value === "bad" && (f.fact === "battery" || f.fact === "power"));
+    if (broke && !BROKEN_WORD.test(title) && !/(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i.test(title)) {
+      const next = `Broken ${title}`;
+      const fits = next.length <= EBAY_TITLE_MAX;
+      findings.push({
+        code: "condition-missing",
+        says: `The Functionality condition says "${broke.evidence}", but the title does not say the item is broken.`
+          + (broke.fact === "battery" ? " PayMore treats a bad battery as broken." : "")
+          + (fits ? "" : " It does not fit in 80 characters with Broken in front, so it needs editing by hand."),
+        severity: 2, fixable: fits,
+      });
+      if (fits) { title = next; fixable = true; }
+    }
+    const okBatt = fx.find(f => f.fact === "battery" && f.value === "ok");
+    if (okBatt && /(?<![A-Za-z0-9])(?:batt|bad\s+batt(?:ery)?)(?![A-Za-z0-9])/i.test(original)) {
+      findings.push({
+        code: "condition-conflict",
+        says: `The title says the battery is bad, but the Functionality condition says "${okBatt.evidence}". One of them is wrong — check the phone, then fix whichever is.`,
+        severity: 2, fixable: false,
+      });
+    }
+    const locked = fx.find(f => f.fact === "locked" && f.value === "bad");
+    if (locked && !/(?<![A-Za-z0-9])(?:icloud|activation|frp|locked|lock)(?![A-Za-z0-9])/i.test(original)) {
+      findings.push({
+        code: "condition-conflict",
+        says: `The Functionality condition says "${locked.evidence}", but the title never mentions it. A buyer needs to know before they bid — check the phone and say it in the title.`,
+        severity: 2, fixable: false,
+      });
+    }
   }
 
   // ⚠️ A MODEL NUMBER WITH "XXX" IN IT IS NOT FINISHED. PayMore's Restricted Words
@@ -4126,6 +4245,113 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
     quantity: s.c.quantity || 0,
     listed_at: s.c.product_created_at || null,
   }));
+}
+
+// ⚠️ A CHECKOUT LISTING IS EXEMPT (Ethan, 2026-12-05, WSP MO02-2621A-CheckOut,
+// "This is checkout and should not appear in this tool"). The AT&T / Bad IMEI
+// note itself names Checkout as where those phones are supposed to go, and a
+// checkout listing carries those words on purpose. PayMore marks one by the SKU
+// ending in -CheckOut.
+function isCheckoutSku(sku: string | null | undefined): boolean {
+  return /[-_ ]check-?out$/i.test(String(sku || "").trim());
+}
+
+// ⚠️ BAD BATTERY MEANS BROKEN (Ethan, 2026-12-05, OVL KS01-KS01-5457B-E3 "AT&T
+// Apple iPhone XS Max … A1921 BAD IMEI BATT": "since it is broken with a bad
+// batt, we probably need to add in Broken at the front"). The original title
+// already said BATT; the rule took out AT&T and Bad IMEI and left a bare BATT with
+// no word saying what is wrong. PayMore's own note says Bad Battery devices are
+// broken. So when a restricted-word fix leaves a battery tag (BATT / Bad Batt) or
+// removed "Bad Battery", and no Broken/Parts/Damaged word is at the front, the
+// suggestion starts with "Broken". Only runs where the restricted rule already did.
+const BROKEN_WORD = /(?<![A-Za-z0-9])(?:broken|for\s+parts|parts|damaged)(?![A-Za-z0-9])/i;
+function withBrokenForBattery(title: string, hits: { label: string }[]): string {
+  if (!title) return title;
+  const bad = hits.some(h => h.label === "Bad Battery");
+  if (!bad && !/(?<![A-Za-z0-9])batt(?![A-Za-z0-9])/i.test(title)) return title;
+  if (BROKEN_WORD.test(title)) return title;
+  const next = `Broken ${title}`;
+  return next.length <= 80 ? next : title;
+}
+
+// ======================= LISTING FACTS (Functionality text) =================
+// docs/plans/listing-facts.md, slice 1 (Ethan, 2026-12-05). A fact is what the
+// listing's OWN Functionality condition text says in so many words — read by
+// code, no model, no cost. "Stated" only: anything ambiguous writes NOTHING
+// (null is always safe), and a percentage is never a fact — "battery health 82%"
+// is something a buyer wants in a title, not what makes a phone broken.
+//
+// ⚠️ THIS BLOCK IS IDENTICAL IN listing-details AND listing-titles (the two
+// functions that write facts); scripts/listing-facts-check.js fails if the copies
+// drift. Edit both together.
+type FuncFact = { fact: "battery" | "power" | "locked"; value: "bad" | "ok"; evidence: string };
+const FACT_RULES: { fact: FuncFact["fact"]; value: FuncFact["value"]; re: RegExp }[] = [
+  { fact: "battery", value: "bad", re: /\b(?:bad|dead|weak|failing|swollen|bloated)\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "bad", re: /\bbatt(?:ery)?\s+(?:is\s+|has\s+|was\s+)?(?:bad|dead|weak|failing|swollen|bloated)\b/gi },
+  { fact: "battery", value: "bad", re: /\bbatt(?:ery)?\s+(?:needs?|requires?)\s+(?:to be\s+)?replac\w*/gi },
+  { fact: "battery", value: "bad", re: /\b(?:needs?|requires?)\s+(?:a\s+)?(?:new\s+)?batt(?:ery)?\s+replac\w*/gi },
+  { fact: "battery", value: "bad", re: /\bneeds?\s+a\s+new\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "bad", re: /\b(?:won'?t|will not|does(?:n'?t| not)|cannot|can'?t)\s+hold\s+(?:a\s+)?charge\b/gi },
+  { fact: "power", value: "bad", re: /\bno\s+power\b(?!\s+(?:button|issue|problem|loss))/gi },
+  { fact: "power", value: "bad", re: /\b(?:won'?t|will not|does(?:n'?t| not)|cannot|can'?t)\s+(?:power|turn)\s+on\b/gi },
+  { fact: "locked", value: "bad", re: /\b(?:icloud|activation|google|frp|passcode|mdm|knox)\s+lock(?:ed)?\b/gi },
+  { fact: "battery", value: "ok", re: /\b(?:good|great|excellent|healthy|strong)\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "ok", re: /\bbatt(?:ery)?\s+(?:is\s+)?(?:good|fine|great|excellent|healthy)\b/gi },
+];
+const FACT_NEG = /(?:\bno|\bnot|\bwithout|\bnever|n't)\s+(?:a\s+|any\s+|\w+\s+)?$/i;
+function functionalityFacts(text: string | null | undefined): FuncFact[] {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return [];
+  const out: FuncFact[] = [];
+  for (const r of FACT_RULES) {
+    if (out.some(o => o.fact === r.fact && (o.value === r.value || (r.value === "ok" && o.value === "bad")))) continue;
+    r.re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = r.re.exec(t))) {
+      const before = t.slice(Math.max(0, m.index - 24), m.index);
+      const after = t.slice(m.index + m[0].length, m.index + m[0].length + 24);
+      if (FACT_NEG.test(before)) continue;
+      if (r.fact === "locked" && /^\s*(?:removed|off|cleared|free|disabled)/i.test(after)) continue;
+      out.push({ fact: r.fact, value: r.value, evidence: t.slice(Math.max(0, m.index - 30), Math.min(t.length, m.index + m[0].length + 30)).trim() });
+      break;
+    }
+  }
+  return out;
+}
+// A changed text must drop what was read from it: compared on read, never trusted stale.
+function factsTextHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + "-" + s.length.toString(36);
+}
+
+// The Functionality section of a description: the text after "Functionality
+// condition:" up to the next heading. The same reading listing-details does
+// (condText there); null when the section is not there at all.
+function functionalityText(html: string): string | null {
+  const i = html.search(/Functionality condition:/i);
+  if (i < 0) return null;
+  const after = html.slice(i), close = after.indexOf("</h2>");
+  if (close < 0) return "";
+  const rest = after.slice(close + 5), end = rest.search(/<h2|<\/div>\s*$/i);
+  return stripTags(end >= 0 ? rest.slice(0, end) : rest);
+}
+// Replace what this source wrote for a batch of products, then write what each
+// text says now. Best-effort: the sweep never fails over it.
+async function saveFactsFor(store: string, ids: string[], extras: Record<string, Extra>) {
+  try {
+    for (const pid of ids) {
+      const text = extras[pid]?.functionality ?? null;
+      const q = `store_code=eq.${encodeURIComponent(store)}&product_id=eq.${encodeURIComponent(pid)}&source=eq.functionality-text`;
+      await sb(`listing_facts?${q}`, { method: "DELETE" });
+      const facts = functionalityFacts(text);
+      if (!facts.length) continue;
+      const hash = factsTextHash(String(text || ""));
+      await sb("listing_facts", { method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(facts.map(f => ({ store_code: store, product_id: pid, fact: f.fact, source: "functionality-text",
+          value: f.value, evidence: f.evidence, confidence: "stated", content_hash: hash }))) });
+    }
+  } catch (e) { console.error("listing_facts write failed (the sweep itself is fine):", String(e)); }
 }
 
 // ======================= OUT-OF-STOCK RESTRICTED WORDS ======================
@@ -4752,6 +4978,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     });
   }
 
+  if (save) await saveFactsFor(store, cands.map(c => c.product_id), extras);
   if (save) {
     // Stamp everything examined, not just what had a finding — otherwise a
     // clean product is re-examined on every single run and the sweep never
@@ -5108,6 +5335,8 @@ const CODE_LABEL: Record<string, string> = {
   "repeated-phrase": "A phrase repeated in the title",
   "repeated-condition": "The condition is said at both ends",
   "restricted-word": "A word PayMore and eBay restrict",
+  "condition-missing": "The Functionality text says it is broken, the title does not",
+  "condition-conflict": "The title and the Functionality text disagree",
   "incomplete-model": "Model number is unfinished (XXX)",
   "title-drift": "Shopify and eBay disagree",
   "ebay-not-synced": "eBay has not picked up our fix",

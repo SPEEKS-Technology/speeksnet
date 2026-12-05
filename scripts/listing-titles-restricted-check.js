@@ -48,5 +48,28 @@ same('Samsung ATT-100 Speaker', 'ATT inside a model number is not AT&T');
 same('Crackedscreen Protector Pack', 'a longer word that contains Cracked is not Cracked');
 same('Contested Ground Board Game', 'a word that merely ends in -tested is not Tested');
 
+// --- 2026-12-05 denials ------------------------------------------------------
+// An emptied [ ] goes with the word (OVL + LEE Assassin's Creed II).
+fix("Assassin's Creed II [GameStop] (Microsoft Xbox 360, 2009)", "Assassin's Creed II (Microsoft Xbox 360, 2009)", 'GameStop');
+same("Halo 3 [Platinum Hits] (Microsoft Xbox 360, 2007)", 'a bracket with real words in it is left alone');
+
+// The checkout exemption and the Broken-for-battery prefix are lifted whole too.
+const h0 = src.indexOf('function isCheckoutSku');
+const h1 = src.indexOf('\n// ======================= LISTING FACTS', h0);
+if (h0 < 0 || h1 < 0) { console.error('could not slice the helpers'); process.exit(1); }
+const helpers = new Function(src.slice(h0, h1)
+    .replace('function isCheckoutSku(sku: string | null | undefined): boolean', 'function isCheckoutSku(sku)')
+    .replace('function withBrokenForBattery(title: string, hits: { label: string }[]): string', 'function withBrokenForBattery(title, hits)')
+    + '\nreturn { isCheckoutSku, withBrokenForBattery };')();
+ok(helpers.isCheckoutSku('MO02-2621A-CheckOut') && helpers.isCheckoutSku('MO02-2621A-checkout'), 'a -CheckOut SKU is exempt');
+ok(!helpers.isCheckoutSku('KS01-6550B4-CB1R1') && !helpers.isCheckoutSku('MO02-2621A-E3') && !helpers.isCheckoutSku(null), 'an ordinary SKU is not');
+const brk = (t) => { const r = strip.strip(t); return helpers.withBrokenForBattery(r.title, r.hits); };
+ok(brk('AT&T Apple iPhone XS Max 256GB 18.1.1 A1921 BAD IMEI BATT') === 'Broken Apple iPhone XS Max 256GB 18.1.1 A1921 BATT',
+    'XS Max: AT&T and Bad IMEI go, BATT stays, Broken goes on the front', brk('AT&T Apple iPhone XS Max 256GB 18.1.1 A1921 BAD IMEI BATT'));
+ok(brk('Apple iPad 9th Gen Bad Battery 64GB') === 'Broken Apple iPad 9th Gen 64GB', 'Bad Battery removed -> Broken at the front', brk('Apple iPad 9th Gen Bad Battery 64GB'));
+ok(brk('Broken AT&T Apple iPhone 12 BATT') === 'Broken Apple iPhone 12 BATT', 'never says Broken twice', brk('Broken AT&T Apple iPhone 12 BATT'));
+ok(brk('AT&T Apple iPhone 13 128GB Blue') === 'Apple iPhone 13 128GB Blue', 'no battery word, no Broken added', brk('AT&T Apple iPhone 13 128GB Blue'));
+ok(helpers.withBrokenForBattery('Apple iPhone 11 128GB Black', []) === 'Apple iPhone 11 128GB Black', 'a clean title is untouched');
+
 console.log(fails ? '\n' + fails + ' FAILED' : '\nall passed');
 process.exit(fails ? 1 : 0);

@@ -293,6 +293,72 @@ function condText(html: string, name: "Cosmetic" | "Functionality"): string | nu
   const rest = after.slice(close + 5), end = rest.search(/<h2|<\/div>\s*$/i);
   return strip(end >= 0 ? rest.slice(0, end) : rest);
 }
+// ======================= LISTING FACTS (Functionality text) =================
+// docs/plans/listing-facts.md, slice 1 (Ethan, 2026-12-05). A fact is what the
+// listing's OWN Functionality condition text says in so many words — read by
+// code, no model, no cost. "Stated" only: anything ambiguous writes NOTHING
+// (null is always safe), and a percentage is never a fact — "battery health 82%"
+// is something a buyer wants in a title, not what makes a phone broken.
+//
+// ⚠️ THIS BLOCK IS IDENTICAL IN listing-details AND listing-titles (the two
+// functions that write facts); scripts/listing-facts-check.js fails if the copies
+// drift. Edit both together.
+type FuncFact = { fact: "battery" | "power" | "locked"; value: "bad" | "ok"; evidence: string };
+const FACT_RULES: { fact: FuncFact["fact"]; value: FuncFact["value"]; re: RegExp }[] = [
+  { fact: "battery", value: "bad", re: /\b(?:bad|dead|weak|failing|swollen|bloated)\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "bad", re: /\bbatt(?:ery)?\s+(?:is\s+|has\s+|was\s+)?(?:bad|dead|weak|failing|swollen|bloated)\b/gi },
+  { fact: "battery", value: "bad", re: /\bbatt(?:ery)?\s+(?:needs?|requires?)\s+(?:to be\s+)?replac\w*/gi },
+  { fact: "battery", value: "bad", re: /\b(?:needs?|requires?)\s+(?:a\s+)?(?:new\s+)?batt(?:ery)?\s+replac\w*/gi },
+  { fact: "battery", value: "bad", re: /\bneeds?\s+a\s+new\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "bad", re: /\b(?:won'?t|will not|does(?:n'?t| not)|cannot|can'?t)\s+hold\s+(?:a\s+)?charge\b/gi },
+  { fact: "power", value: "bad", re: /\bno\s+power\b(?!\s+(?:button|issue|problem|loss))/gi },
+  { fact: "power", value: "bad", re: /\b(?:won'?t|will not|does(?:n'?t| not)|cannot|can'?t)\s+(?:power|turn)\s+on\b/gi },
+  { fact: "locked", value: "bad", re: /\b(?:icloud|activation|google|frp|passcode|mdm|knox)\s+lock(?:ed)?\b/gi },
+  { fact: "battery", value: "ok", re: /\b(?:good|great|excellent|healthy|strong)\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "ok", re: /\bbatt(?:ery)?\s+(?:is\s+)?(?:good|fine|great|excellent|healthy)\b/gi },
+];
+const FACT_NEG = /(?:\bno|\bnot|\bwithout|\bnever|n't)\s+(?:a\s+|any\s+|\w+\s+)?$/i;
+function functionalityFacts(text: string | null | undefined): FuncFact[] {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return [];
+  const out: FuncFact[] = [];
+  for (const r of FACT_RULES) {
+    if (out.some(o => o.fact === r.fact && (o.value === r.value || (r.value === "ok" && o.value === "bad")))) continue;
+    r.re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = r.re.exec(t))) {
+      const before = t.slice(Math.max(0, m.index - 24), m.index);
+      const after = t.slice(m.index + m[0].length, m.index + m[0].length + 24);
+      if (FACT_NEG.test(before)) continue;
+      if (r.fact === "locked" && /^\s*(?:removed|off|cleared|free|disabled)/i.test(after)) continue;
+      out.push({ fact: r.fact, value: r.value, evidence: t.slice(Math.max(0, m.index - 30), Math.min(t.length, m.index + m[0].length + 30)).trim() });
+      break;
+    }
+  }
+  return out;
+}
+// A changed text must drop what was read from it: compared on read, never trusted stale.
+function factsTextHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + "-" + s.length.toString(36);
+}
+
+// Functionality facts for one listing: replace what this source wrote before (a
+// changed text must not leave a stale fact behind), then write what the text
+// says now. Best-effort — a failure here never fails the check.
+async function saveFunctionalityFacts(store: string, pid: string, text: string | null) {
+  try {
+    const q = `store_code=eq.${encodeURIComponent(store)}&product_id=eq.${encodeURIComponent(pid)}&source=eq.functionality-text`;
+    await sb(`listing_facts?${q}`, { method: "DELETE" });
+    const facts = functionalityFacts(text);
+    if (!facts.length) return;
+    const hash = factsTextHash(String(text || ""));
+    await sb("listing_facts", { method: "POST", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify(facts.map(f => ({ store_code: store, product_id: pid, fact: f.fact, source: "functionality-text",
+        value: f.value, evidence: f.evidence, confidence: "stated", content_hash: hash }))) });
+  } catch (e) { console.error("listing_facts write failed (the check itself is fine):", String(e)); }
+}
 const collOf = (l: Listing) => {
   const c = specCells(l.html);
   return { coll: (c.find(x => fid(x.key) === "collection") || { value: "" }).value,
@@ -932,6 +998,8 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
       // is reported as skipped and never saved.
       if (!l.photos.length || !collOf(l).coll) return results.push({ id: l.id, sku: l.sku, title: l.title, kind: "skipped",
         why: !l.photos.length ? "no photos" : "not a PayMore listing (no spec table)" });
+      // Listing Facts (docs/plans/listing-facts.md): what the Functionality text says, free.
+      if (!opts.dry && !opts.test) await saveFunctionalityFacts(store, l.id, condText(l.html, "Functionality"));
       const { answer, cost, photosOk } = await ask(client, l);
       spent += cost;
       const f = toFindings(l, answer, photosOk);
@@ -1091,7 +1159,7 @@ async function feedback(days: number) {
     const ph = await notePhotos(st, [...new Set(waiting.filter(n => n.store === st).map(n => n.productId))] as string[]);
     for (const n of waiting) if (n.store === st) n.photos = ph.get(n.productId) || [];
   }
-  const label: Record<string, string> = { wrong: "Said A Detail Was Wrong", items: "Said What's Included Was Wrong", blank: "Suggested A Blank Row", all: "Whole Card Marked Not Wrong", relist: "Said To Re-List" };
+  const label: Record<string, string> = { wrong: "Said A Detail Was Wrong", items: "Said What's Included Was Wrong", blank: "Suggested A Blank Row", all: "Whole Card Marked System Is Wrong", relist: "Said To Re-List" };
   const groups = Object.keys(label).map(k => ({ code: k, label: label[k], rows: waiting.filter(n => n.kind === k), n: waiting.filter(n => n.kind === k).length })).filter(g => g.n);
   const ask = waiting.length ? `The SPEEKSNET Details Check (listing-details) said these listings had wrong or missing details, and a store manager said it was wrong. For each: work out whether the check or the store is right, quote the evidence, and propose the rule change before changing anything.\n\n`
     + waiting.map(n => `- ${n.store} ${n.sku} "${n.title}"\n  We said: ${n.said.join(" | ")}\n  The store said: "${n.note}" (${n.by})`).join("\n") : "";
@@ -1134,7 +1202,7 @@ async function handlePost(req: Request, scope: Scope) {
     if (bad) return json({ error: bad }, 400);
     await patch({ status: "dismissed", note, ...stamp });
     if (!r.test) await setFlagDismissed(store, pid, true);
-    return json({ ok: true, did: [`Marked Not Wrong: "${note}" → Listing Health Notes`], dry: !!r.test });
+    return json({ ok: true, did: [`Marked System Is Wrong: "${note}" → Listing Health Notes`], dry: !!r.test });
   }
   if (b.action === "relisted") {
     if (r.kind !== "relist") return json({ error: "not a re-list card" }, 400);
@@ -1189,7 +1257,7 @@ async function handlePost(req: Request, scope: Scope) {
       const pick = (t: string, arr: any[]) => (arr || []).filter((_: any, i: number) => keys.includes(t + i));
       findings = { ...f, wrong: pick("w", f.wrong), blanks: pick("b", f.blanks), items: pick("i", f.items),
                    cond: [], self: [], auto: [] };
-      if (!rowCount(findings)) return json({ error: "none of those rows were answered Not Wrong" }, 400);
+      if (!rowCount(findings)) return json({ error: "none of those rows were answered System Is Wrong" }, 400);
     }
     await patch({ status: "open", findings, note: null,
       decisions: { prev: r.decisions || null, prevNote: r.note || null, returned: note, returnedBy: scope.name, returnedAt: new Date().toISOString() },
