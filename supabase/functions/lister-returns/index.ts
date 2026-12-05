@@ -386,8 +386,8 @@ function build(data: StoreData[], winStart: string, winEnd: string, store = "") 
   const stat = (value: string, label: string, color: string) =>
     `<td width="33%" align="center" style="font-size:12px;color:${C.faint};text-align:center;">
        <b style="color:${color};font-size:20px;">${value}</b><br>${esc(label)}</td>`;
-  const th = (t: string, align = "right") =>
-    `<td style="padding:6px 4px;font-size:11px;font-weight:700;color:${C.faint};text-align:${align};">${esc(t)}</td>`;
+  const th = (t: string, align = "right", width = "") =>
+    `<td${width ? ` width="${width}"` : ""} style="padding:6px 4px;font-size:11px;font-weight:700;color:${C.faint};text-align:${align};">${esc(t)}</td>`;
   const td = (v: string, align = "right", extra = "") =>
     `<td style="padding:6px 4px;font-size:13px;color:${C.ink};text-align:${align};border-top:1px solid ${C.line};${extra}">${v}</td>`;
   // Red when a lister runs at 1.5x the comparison rate with at least two
@@ -396,9 +396,9 @@ function build(data: StoreData[], winStart: string, winEnd: string, store = "") 
   // run, 2026-12-05, had a 50% and three 25%s off 2–4 sales).
   const rateCell = (f: number, s: number) => {
     const r = s ? f / s : 0;
-    if (s < MIN_SOLD) return td(pct(f, s), "right", `color:${C.faint};`);
+    if (s < MIN_SOLD) return td(pct(f, s), "center", `color:${C.faint};`);
     const hot = f >= 2 && rate > 0 && r >= rate * 1.5;
-    return td(pct(f, s), "right", hot ? `color:${C.bad};font-weight:700;` : "");
+    return td(pct(f, s), "center", hot ? `color:${C.bad};font-weight:700;` : "");
   };
   const topReason = (m: Map<string, number>) => {
     const [r] = [...m.entries()].sort((a, b) => b[1] - a[1]);
@@ -409,23 +409,23 @@ function build(data: StoreData[], winStart: string, winEnd: string, store = "") 
   const storeTable = !district ? "" : `
     <tr><td style="padding:8px 10px;">
       <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>${th("Store", "left")}${th("eBay Sold")}${th("INAD Returns")}${th("Rate")}</tr>
+        <tr>${th("Store", "left", "40%")}${th("eBay Sold", "center", "20%")}${th("INAD Returns", "center", "20%")}${th("Rate", "center", "20%")}</tr>
         ${data.map((d) => {
           const s = [...d.sold.values()].reduce((x, y) => x + y, 0);
           const f = d.returns.length;
-          return `<tr>${td(esc(STORE_NAME[d.store] || d.store), "left")}${td(d.error ? "—" : String(s))}${td(String(f))}${d.error ? td("—") : rateCell(f, s)}</tr>`;
+          return `<tr>${td(esc(STORE_NAME[d.store] || d.store), "left")}${td(d.error ? "—" : String(s), "center")}${td(String(f), "center")}${d.error ? td("—", "center") : rateCell(f, s)}</tr>`;
         }).join("")}
       </table></td></tr>`;
 
   const listerTable = `
     <tr><td style="padding:8px 10px;">
       <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>${th("Lister", "left")}${th("Sold")}${th("Returns", "center")}${th("Rate")}${th("Top Reason", "left")}</tr>
+        <tr>${th("Lister", "left", "30%")}${th("Sold", "center", "14%")}${th("Returns", "center", "14%")}${th("Rate", "center", "14%")}${th("Top Reason", "center", "28%")}</tr>
         ${rows.map((r) => `<tr>
           ${td(`${esc(r.lister)}${district ? `<br><span style="font-size:11px;color:${C.faint};">${esc(r.store)}</span>` : ""}`, "left",
               r.lister === UNTAGGED || r.lister === UNMATCHED ? `color:${C.faint};` : "font-weight:600;")}
-          ${td(String(r.sold))}${td(String(r.fault), "center")}${rateCell(r.fault, r.sold)}
-          ${td(topReason(r.reasons), "left", "font-size:12px;")}
+          ${td(String(r.sold), "center")}${td(String(r.fault), "center")}${rateCell(r.fault, r.sold)}
+          ${td(topReason(r.reasons), "center", "font-size:12px;")}
         </tr>`).join("")}
       </table>
       ${clean ? `<div style="font-size:12px;color:${C.faint};padding:8px 4px 0;">${clean} more lister${clean === 1 ? "" : "s"} sold on eBay with no INAD returns — see each store's email.</div>` : ""}
