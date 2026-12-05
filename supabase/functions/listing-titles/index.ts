@@ -2625,6 +2625,11 @@ const RESTRICTED_BACKFILL_CODES = new Set(["restricted-word", "incomplete-model"
 const RESTRICTED_BACKFILL_BEFORE = "2026-12-05T22:00:00Z";
 function goesToBackfill(prior: any, codes: string[], listedAt: string | null | undefined): boolean {
   if (prior?.backfill === true) return true;
+  // An out-of-stock row (oosSweep) is routed once, when it is made, and then stays
+  // where it was put. Ethan moved the XXX ones whose model is not in the photos to
+  // their stores (2026-12-05), and the next sweep must not pull them back: their
+  // only finding is the restricted code, which is exactly what moves a row here.
+  if (prior?.out_of_stock === true) return false;
   if (!codes.some(c => RESTRICTED_BACKFILL_CODES.has(c))) return false;
   if (!listedAt || listedAt >= RESTRICTED_BACKFILL_BEFORE) return false;
   const storeWork = prior?.status === "open" && prior?.backfill !== true

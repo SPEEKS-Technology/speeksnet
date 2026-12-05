@@ -31,6 +31,9 @@ ok(go({ backfill: false, status: 'open', findings: [{ code: 'missing-screen-size
 ok(go({ backfill: false, status: 'open', findings: [{ code: 'restricted-word' }] }, ['restricted-word'], OLD) === true,
    'an open row whose only finding is the restricted word moves');
 ok(go({ backfill: false, status: 'clean', findings: [] }, ['restricted-word'], OLD) === true, 'a clean row that now has the finding moves');
+ok(go({ backfill: false, out_of_stock: true, status: 'open', findings: [{ code: 'incomplete-model' }] }, ['incomplete-model'], OLD) === false,
+   'an out-of-stock row moved to its store is not pulled back into the backfill');
+ok(go({ backfill: true, out_of_stock: true, status: 'open', findings: [] }, ['incomplete-model'], OLD) === true, 'an out-of-stock row in the backfill stays there');
 
 console.log(fails ? '\n' + fails + ' FAILED' : '\nall passed');
 process.exit(fails ? 1 : 0);
