@@ -4500,9 +4500,16 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     // in `regrade`: the title we flagged, why, what we suggested, what it was
     // changed to, and when the check passed it. A listing already holding an
     // unfinished card (photos, a send-back) is left to that card.
+    //
+    // ⚠️ `clean` ROWS ARE listing_title_reviews ROWS: the title is `current_title`
+    // and there is no `title` on them (2026-12-05). Reading `c.title` left every
+    // card's After line blank, and made the "was it edited" test always true, so
+    // a flag that cleared on its own — eBay catching up to a drift — became a
+    // hand fix nobody made. An unchanged title is not a fix: no card.
     const handFixed = clean.filter(c => {
       const p = prior.get(c.product_id);
-      return p && p.status === "open" && p.current_title !== c.title && (p.findings || []).length;
+      return p && p.status === "open" && (c.current_title || "").trim()
+        && p.current_title !== c.current_title && (p.findings || []).length;
     });
     if (handFixed.length) {
       const have: any[] = await rows(`listing_review_cards?store_code=eq.${store}&product_id=in.(${handFixed.map(c => `"${c.product_id}"`).join(",")})&select=product_id,status`).catch(() => []);
@@ -4510,12 +4517,12 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
       const cards = handFixed.filter(c => !busy.has(c.product_id)).map(c => {
         const p = prior.get(c.product_id);
         return {
-          store_code: store, product_id: c.product_id, sku: c.sku, title: c.title, price: c.price,
+          store_code: store, product_id: c.product_id, sku: c.sku, title: c.current_title, price: c.price,
           lister_tag: listerFrom(extras[c.product_id]?.tags, listerIx, store)?.tag ?? null,
           status: "confirm", round: 0, ticks: null,
           returned_kind: null, returned_note: null, returned_by: null, returned_at: null,
           fixed_by: by, fixed_at: stampedAt, regrade_batch: null,
-          regrade: { kind: "title", was: p.current_title, now: c.title, severity: p.severity ?? null,
+          regrade: { kind: "title", was: p.current_title, now: c.current_title, severity: p.severity ?? null,
                      suggested: p.suggested_title || null, findings: p.findings || [], passedAt: stampedAt,
                      how: by ? "recheck" : "sweep" },
           regraded_at: stampedAt, confirmed_by: null, confirmed_at: null,
