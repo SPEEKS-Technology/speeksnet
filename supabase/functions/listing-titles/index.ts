@@ -3615,7 +3615,10 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
       code: "incomplete-model",
       says: `"${xxxTok[0]}" has XXX standing in for part of the model number, so the title names a family, not this exact model. `
         + `PayMore's note: The MPN is incomplete. Please run the HP warranty checker. `
-        + `The full number is on the bottom label ("Model No.") — or the Product No. / System SKU (System Information, About) tells you which model it is. `
+        + `The full number is printed on the BOTTOM of the device — on the label or etched into the case, next to the serial number ("Model" or the line like 16-cc0013dx). `
+        + `Look at the bottom of the device and read it from there. `
+        + `If your photos don't show the bottom label clearly, take a close-up of it and add it to the listing. `
+        + `Don't use the Windows About or System Information screen: on these HP laptops Windows shows the model with XXX masked too. `
         + `Then put the full model number in the title and in the MPN field.`,
       severity: 3, fixable: false,
     });
