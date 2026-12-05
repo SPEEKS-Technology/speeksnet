@@ -388,6 +388,7 @@ const USAGE_TRACK = Object.assign(Object.create(null), {
     // the feed open, and the report counts readers rather than openers.
     'annDocsModal':     'Documents',
     'patchNotesModal':  'Patch Notes',
+    'bonusModal':       'Bonus Calculator',
     // reference tools
     'hotkeysDropdown':  'Hotkeys & Commands',
     'quickMsgDropdown': 'Quick Messages',
@@ -36193,6 +36194,429 @@ async function prjSubmitForm(btn) {
 // tracker's Triage.
 
 // ============================================================================
+// 24d. MODULE: BONUS CALCULATOR  (SPEEKS Tools -> Bonus Calculator, 2026-12)
+// ============================================================================
+// Paul's monthly store bonus, as Ethan simplified it (2026-12-05): a manager
+// sees what THIS month pays their team and what would move it; the DM and CEO
+// see any store from a dropdown plus a Settings tab for every rate, gate and
+// tier cutoff. Nobody else sees the tool (Tools menu items carry only
+// role-manager / role-district-manager / role-ceo, and the function refuses
+// every other role — by role, deliberately not a Feature Access switch).
+//
+// THE RULES (all editable in Settings; defaults in BONUS_DEFAULTS, the
+// `bonus-calculator` function and migration 0235 — change one, change all):
+//   Gates — miss ANY and nobody is paid: new 5-star reviews, Google rating, NP
+//     as % of net sales (30%), and NP reaching 100% of goal. The goal gate is
+//     Ethan's 2026-12-05 call: "no one gets paid if they don't hit that". It
+//     REPLACED Paul's 95-99.9% half-pay band, so there is no half-pay setting.
+//   Bonus base — at goal or over: goal + 2 x (NP over goal), no cap.
+//   Scorecard — 100% + points, kept between a minimum (0%) and a maximum
+//     (125%). Points: unlisted value on the last day (flat $20K target, Ethan),
+//     % of stock over 30 days, recycled cost as % of net sales.
+//   Payout — rate x base x scorecard, per person, rounded: Manager 0.75%, ASM
+//     0.50%, each Buyer 0.30% of NP. Part-time staff get half (employment_type).
+//
+// NUMBERS START LIVE AND STAY EDITABLE. Everything the site tracks is prefilled
+// (goal, NP, net sales, 5-star reviews, recycled cost, team); every box takes an
+// exact number and has a slider, a changed one turns amber, and "Back To Live"
+// undoes it all. The three numbers no feed carries — Google rating, % of stock
+// over 30 days, unlisted value — are TYPED, kept per store per month, and carry
+// a Save link: editing them is first a what-if, and Save makes it the entry.
+// (Day End's available_value is ALL stock in stock, not the unlisted pile, so
+// it is never used as unlisted. See the bonus-calculator function's banner.)
+//
+// bonusCalc is pure (numbers + settings in, payout out) so the harness can test
+// the rules without a DOM: scripts/bonus-check.js carries the Excel's verified
+// cases. No prompt()/confirm() (they hang the headless checks); messages are
+// inline, never floating toasts.
+
+const BONUS_URL = `${_BASE}/bonus-calculator`;
+const BONUS_DEFAULTS = {
+    mgr: 0.75, asm: 0.5, buy: 0.3, ptShare: 50,
+    over: 2, goalGate: 100,
+    rev: 40, rat: 4.7, mar: 30,
+    scMin: 0, scMax: 125,
+    unl: [[15000, 10], [20000, 0], [30000, -10], [40000, -25]], unlTop: -50,
+    aged: [[40, 10], [50, 0], [60, -25]], agedTop: -50,
+    rec: [[0.25, 5], [0.5, 0], [1, -15]], recTop: -30,
+};
+const BONUS_KEYS = ['np', 'sales', 'rev', 'rat', 'rec', 'unl', 'aged'];
+const BONUS_TYPED = { rat: 'rating', aged: 'aged', unl: 'unlisted' };   // input key -> POST field
+const BONUS_LABEL = { np: 'Net profit so far', sales: 'Net sales so far', rev: 'New 5-star reviews', rat: 'Google rating', rec: 'Recycled cost', unl: 'Unlisted value, last day', aged: 'Stock over 30 days' };
+const BONUS_UNIT = { np: ['$', ''], sales: ['$', ''], rec: ['$', ''], unl: ['$', ''], aged: ['', '%'], rev: ['', ''], rat: ['', ''] };
+const BONUS_STEP = { np: 500, sales: 1000, rev: 1, rat: 0.1, rec: 50, unl: 500, aged: 1 };
+const BONUS_NAMES = { mgr: 'Manager rate', asm: 'ASM rate', buy: 'Buyer rate', ptShare: 'Part-time share', over: 'Over-goal multiplier', goalGate: 'Goal gate', rev: '5-star reviews gate', rat: 'Google rating gate', mar: 'NP % of sales gate', scMin: 'Scorecard minimum', scMax: 'Scorecard maximum' };
+
+let _bn = null;            // last payload from the function
+let _bnStore = null;       // the store on screen
+let _bnView = 'bonus';     // 'bonus' | 'settings'
+let _bnLive = null;        // the live (or saved) numbers for _bnStore
+let _bnCur = null;         // what's on screen — _bnLive plus whatever was changed
+let _bnDraft = null;       // Settings, being edited
+let _bnLoading = false;
+
+// ---- the rules (pure) -------------------------------------------------------
+function bonusTiers(S) {
+    return { unl: S.unl.concat([[Infinity, S.unlTop]]), aged: S.aged.concat([[Infinity, S.agedTop]]), rec: S.rec.concat([[Infinity, S.recTop]]) };
+}
+function bonusPts(tier, x) {
+    for (const r of tier) if (x <= r[0]) return r[1];
+    return tier[tier.length - 1][1];
+}
+// What the team's NP earns: nothing under the goal gate, goal + over x the excess
+// at goal, plain NP only if a DM lowers the gate below 100%.
+function bonusBase(att, goal, np, S) {
+    if (!(att * 100 >= S.goalGate)) return 0;
+    return att >= 1 ? goal + S.over * (np - goal) : np;
+}
+// v: { goal, np, sales, rev, rat, rec, unl, aged, team:[{role,name,ft}] } — rat,
+// unl, aged may be null (not entered yet): the rating then misses its gate and
+// the other two score 0, never a free bonus.
+function bonusCalc(v, S) {
+    const T = bonusTiers(S);
+    const sales = Number(v.sales) || 0;
+    const npPct = sales > 0 ? v.np / sales * 100 : 0;
+    const att = v.goal > 0 ? v.np / v.goal : 0;
+    const g = {
+        rev: v.rev != null && v.rev >= S.rev,
+        rat: v.rat != null && v.rat >= S.rat,
+        mar: sales > 0 && npPct >= S.mar,
+        goal: v.goal > 0 && att * 100 >= S.goalGate,
+    };
+    const pass = g.rev && g.rat && g.mar && g.goal;
+    const base = pass ? bonusBase(att, v.goal, v.np, S) : 0;
+    const recPct = sales > 0 && v.rec != null ? v.rec / sales * 100 : null;
+    const p = {
+        unl: v.unl == null ? 0 : bonusPts(T.unl, v.unl),
+        aged: v.aged == null ? 0 : bonusPts(T.aged, v.aged),
+        rec: recPct == null ? 0 : bonusPts(T.rec, recPct),
+    };
+    const card = Math.max(S.scMin / 100, Math.min(S.scMax / 100, 1 + (p.unl + p.aged + p.rec) / 100));
+    const rate = { Manager: S.mgr, ASM: S.asm, Buyer: S.buy };
+    const pay = v.team.map(m => ({ role: m.role, name: m.name, ft: m.ft, amt: Math.round(rate[m.role] / 100 * base * card * (m.ft ? 1 : S.ptShare / 100)) }));
+    return { npPct, att, g, pass, base, p, card, recPct, pay, total: pay.reduce((a, b) => a + b.amt, 0) };
+}
+
+// ---- helpers -----------------------------------------------------------------
+const _bnMoney = n => '$' + Math.round(n).toLocaleString();
+const _bnClone = o => JSON.parse(JSON.stringify(o));
+const _bnS = () => (_bn && _bn.settings) || BONUS_DEFAULTS;
+function _bnTeam(sd) {
+    const t = (sd.team || []).map(m => ({ role: m.role, name: m.name, ft: m.ft !== false }));
+    if (!t.some(m => m.role === 'Manager')) t.unshift({ role: 'Manager', name: null, ft: true });
+    return t;
+}
+function _bnLiveFor(store) {
+    const sd = _bn.byStore[store], sv = sd.saved || {};
+    return { goal: sd.goal, np: sd.np, sales: sd.sales, rev: sd.reviews, rec: sd.recycled,
+        rat: sv.rating == null ? null : Number(sv.rating), aged: sv.aged == null ? null : Number(sv.aged), unl: sv.unlisted == null ? null : Number(sv.unlisted) };
+}
+const _bnV = () => Object.assign({}, _bnCur, { team: _bnTeam(_bn.byStore[_bnStore]) });
+const _bnVL = () => Object.assign({}, _bnLive, { team: _bnTeam(_bn.byStore[_bnStore]) });
+const _bnIsChg = k => _bnCur[k] !== _bnLive[k];
+const _bnAnyChg = () => BONUS_KEYS.some(_bnIsChg);
+const _bnFmt = (k, v) => v == null ? '—' : k === 'rat' ? Number(v).toFixed(1) : k === 'aged' ? v + '%' : k === 'rev' ? String(v) : _bnMoney(v);
+function _bnShortDate(ymd) { if (!ymd) return ''; const d = new Date(ymd + 'T12:00:00'); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
+
+// ---- load --------------------------------------------------------------------
+function toggleBonusCalculator() {
+    toggleModal('bonusModal');
+    if (document.getElementById('bonusModal').classList.contains('show')) bonusLoad();
+}
+async function bonusLoad(quiet) {
+    const body = document.getElementById('bonus-body');
+    if (!body || _bnLoading) return;
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    if (!pin) { body.innerHTML = '<div class="status-message">The Bonus Calculator needs a PIN sign-in. Sign out and back in with your PIN.</div>'; return; }
+    _bnLoading = true;
+    if (!quiet && !_bn) body.innerHTML = '<div class="status-message">Loading the Bonus Calculator…</div>';
+    try {
+        const res = await fetch(`${BONUS_URL}?v=${Date.now()}`, { headers: { 'x-user-pin': pin } });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.success === false) throw new Error(json.error || `HTTP ${res.status}`);
+        _bn = json;
+        if (!_bnStore || !json.stores.includes(_bnStore)) {
+            const home = (sessionStorage.getItem('speeksUserStore') || '').toUpperCase();
+            _bnStore = json.stores.includes(home) ? home : json.stores[0];
+        }
+        _bnLive = _bnLiveFor(_bnStore);
+        _bnCur = _bnClone(_bnLive);
+        if (!json.canSettings) _bnView = 'bonus';
+        bonusRender();
+    } catch (e) {
+        body.innerHTML = `<div class="status-message">Couldn't load the Bonus Calculator. ${escapeHtml(e.message || '')}</div>`;
+    } finally { _bnLoading = false; }
+}
+
+// ---- Bonus view -------------------------------------------------------------
+function _bnInfo(k, r, S) {
+    const sd = _bn.byStore[_bnStore];
+    if (k === 'rev') return [_bnPillG(r.g.rev), 'Need ' + S.rev + ' or more' + (sd.reviewsAsOf ? ' · as of ' + _bnShortDate(sd.reviewsAsOf) + ', the POS can lag' : '')];
+    if (k === 'rat') return [_bnCur.rat == null ? '<span class="bn-pill zero">Enter</span>' : _bnPillG(r.g.rat), 'Need ' + S.rat + ' or higher · you enter this'];
+    if (k === 'mar') return [_bnPillG(r.g.mar), 'Need ' + S.mar + '% or more of net sales'];
+    if (k === 'att') return [_bnPillG(r.g.goal), 'Need ' + S.goalGate + '% of your goal or more'];
+    if (k === 'unl') return [_bnCur.unl == null ? '<span class="bn-pill zero">Enter</span>' : _bnPillP(r.p.unl), (_bnCur.unl == null ? 'Counts as 0 until entered' : _bnNext(S, 'unl')) + ' · you enter this' + (sd.inStockValue != null ? ' · all stock in stock is ' + _bnMoney(sd.inStockValue) + ' (Day End)' : '')];
+    if (k === 'aged') return [_bnCur.aged == null ? '<span class="bn-pill zero">Enter</span>' : _bnPillP(r.p.aged), (_bnCur.aged == null ? 'Counts as 0 until entered' : _bnNext(S, 'aged')) + ' · you enter this'];
+    if (k === 'rec') {
+        const pend = sd.recycledPendingLines ? ' · ' + _bnMoney(sd.recycledPending) + ' not reviewed yet' : '';
+        return [_bnPillP(r.p.rec), (r.recPct == null ? '' : r.recPct.toFixed(2) + '% of sales · ') + _bnNext(S, 'rec') + pend];
+    }
+    if (k === 'np') return ['', sd.npThrough ? 'Through ' + _bnShortDate(sd.npThrough) + ' · shipping costs still posting' : 'No net profit yet this month'];
+    return ['', ''];
+}
+const _bnPillG = ok => `<span class="bn-pill ${ok ? 'ok' : 'no'}">${ok ? 'Pass' : 'Miss'}</span>`;
+const _bnPillP = x => `<span class="bn-pill ${x > 0 ? 'ok' : x < 0 ? 'no' : 'zero'}">${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x)} pts</span>`;
+function _bnNext(S, k) {
+    const T = bonusTiers(S)[k];
+    const x = k === 'rec' ? (_bnCur.sales > 0 ? _bnCur.rec / _bnCur.sales * 100 : 0) : _bnCur[k];
+    const i = T.findIndex(t => x <= t[0]);
+    if (i <= 0) return 'Best tier';
+    const t = T[i - 1];
+    const lab = k === 'unl' ? _bnMoney(t[0]) + ' or less' : k === 'aged' ? t[0] + '% or less' : t[0] + '% of sales or less';
+    return 'Next: ' + lab + ' for ' + (t[1] > 0 ? '+' : '') + t[1] + ' points';
+}
+function _bnSub(k, r, S) {
+    let t = _bnInfo(k, r, S)[1];
+    if (BONUS_KEYS.includes(k) && _bnIsChg(k)) {
+        t += (t ? ' · ' : '') + 'Live ' + _bnFmt(k, _bnLive[k]) + ' · <a class="bn-undo" onclick="bonusUndo(\'' + k + '\')">Reset</a>';
+        if (BONUS_TYPED[k] && _bnCur[k] != null) t += ' · <a class="bn-undo" onclick="bonusSaveInput(\'' + k + '\')">Save</a>';
+    }
+    return t;
+}
+function _bnCtl(k, r) {
+    if (k === 'goal') return '<span></span><span class="bn-static">' + _bnMoney(_bnCur.goal) + '</span>';
+    if (k === 'mar') return '<span></span><span class="bn-static" id="bn-v-mar">' + r.npPct.toFixed(1) + '%</span>';
+    if (k === 'att') return '<span></span><span class="bn-static" id="bn-v-att">' + Math.round(r.att * 100) + '%</span>';
+    const u = BONUS_UNIT[k], c = _bnCur[k], sd = _bn.byStore[_bnStore];
+    let lo = 0, hi;
+    if (k === 'np') hi = Math.max(sd.goal * 1.6, (c || 0) * 1.5, 10000);
+    else if (k === 'sales') hi = Math.max((c || 0) * 2, 50000);
+    else if (k === 'rev') hi = Math.max(80, (c || 0) * 1.5);
+    else if (k === 'rat') { lo = 4; hi = 5; }
+    else if (k === 'rec') hi = Math.max((c || 0) * 3, 2000);
+    else if (k === 'unl') hi = Math.max((c || 0) * 2, 60000);
+    else hi = 100;
+    hi = Math.ceil(hi / BONUS_STEP[k]) * BONUS_STEP[k];
+    const val = c == null ? '' : c;
+    return '<div class="bn-sl"><input type="range" data-bk="' + k + '" min="' + lo + '" max="' + hi + '" step="' + BONUS_STEP[k] + '" value="' + (c == null ? lo : c) + '" oninput="bonusInput(this)" aria-label="' + BONUS_LABEL[k] + ' slider"></div>' +
+        '<span class="bn-num' + (_bnIsChg(k) ? ' chg' : '') + '" id="bn-num-' + k + '">' + u[0] + '<input type="number" data-bk="' + k + '" step="' + BONUS_STEP[k] + '" value="' + val + '" oninput="bonusInput(this)" aria-label="' + BONUS_LABEL[k] + '">' + u[1] + '</span>';
+}
+function _bnRow(k, label, r, S) {
+    const i = _bnInfo(k, r, S);
+    return '<div class="bn-r2"><div><div class="lb">' + label + '</div><div class="sb" id="bn-sub-' + k + '">' + _bnSub(k, r, S) + '</div></div>' + _bnCtl(k, r) + '<div class="bn-pc" id="bn-p-' + k + '">' + i[0] + '</div></div>';
+}
+function _bnProg(r, S) {
+    const mx = Math.max(1.3, r.att), c = r.att >= 1 ? '#178048' : r.att * 100 >= S.goalGate ? '#d97706' : '#dc2626';
+    const msg = r.att >= 1 ? 'Goal hit. Every dollar over goal counts ' + S.over + ' times.' : 'Reach ' + S.goalGate + '% of goal to earn a bonus.';
+    return '<div class="bn-prog"><i style="width:' + Math.min(100, r.att / mx * 100) + '%;background:' + c + '"></i><u style="left:' + (100 / mx) + '%"></u></div><div class="bn-muted bn-between"><span>' + _bnMoney(_bnCur.np) + ' of ' + _bnMoney(_bnCur.goal) + ' goal</span><span>' + msg + '</span></div>';
+}
+// Every lever: "if only this changed, what would the team get". Sorted best first.
+function _bnLevers(r, S) {
+    const out = [], V = _bnV(), T = bonusTiers(S);
+    const tryK = (k, label) => {
+        const x = k === 'rec' ? (V.sales > 0 && V.rec != null ? V.rec / V.sales * 100 : 0) : V[k];
+        if (x == null) return;
+        const i = T[k].findIndex(t => x <= t[0]);
+        if (i <= 0) return;
+        const t = T[k][i - 1], v2 = Object.assign({}, V);
+        v2[k] = k === 'rec' ? Math.floor(t[0] / 100 * V.sales) : t[0];
+        out.push([label(t[0]), bonusCalc(v2, S).total - r.total]);
+    };
+    tryK('unl', x => 'Get unlisted down to ' + _bnMoney(x) + ' or less');
+    tryK('aged', x => 'Get stock over 30 days down to ' + x + '% or less');
+    tryK('rec', x => 'Keep recycling under ' + x + '% of sales');
+    const v3 = Object.assign({}, V); v3.np += 1000;
+    out.push(['Add $1,000 of net profit', bonusCalc(v3, S).total - r.total]);
+    out.sort((a, b) => b[1] - a[1]);
+    return out;
+}
+function _bnHero(r, rl, S) {
+    const chg = _bnAnyChg(), d = r.total - rl.total;
+    const missed = [['5-star reviews', r.g.rev], ['Google rating', r.g.rat], ['NP % of sales', r.g.mar], ['NP goal', r.g.goal]].filter(x => !x[1]).map(x => x[0]);
+    let next;
+    if (!r.pass) next = 'A gate is missed (' + missed.join(', ') + '), so there is no bonus yet.';
+    else {
+        const b = _bnLevers(r, S).find(x => x[1] > 0);
+        const pts = r.p.unl + r.p.aged + r.p.rec;
+        if (b) next = 'Best next move: ' + b[0].charAt(0).toLowerCase() + b[0].slice(1) + ' (+' + _bnMoney(b[1]) + ').';
+        // Scorecard on its floor: one fix alone moves nothing, so no lever shows a gain. Say so
+        // rather than claiming the top tier (found on the first look at the real page, OVL October case).
+        else if (1 + pts / 100 <= S.scMin / 100) {
+            const w = [['unlisted', r.p.unl], ['stock over 30 days', r.p.aged], ['recycling', r.p.rec]].sort((a, c) => a[1] - c[1])[0];
+            next = 'The scorecard is at its floor (' + pts + ' points), so no single fix pays yet. The biggest penalty is ' + w[0] + ' (' + w[1] + ' points).';
+        } else next = 'You are at the top of every tier. Keep it there.';
+    }
+    const people = r.pay.map(p => {
+        const first = p.name ? escapeHtml(String(p.name).split(' ')[0]) : '';
+        return '<div class="bn-person"><b>' + _bnMoney(p.amt) + '</b><span>' + p.role + (first ? ' · ' + first : '') + (p.ft ? '' : ' · half') + '</span></div>';
+    }).join('');
+    return '<div class="bn-hero"><div><div class="bn-big">' + _bnMoney(r.total) + '</div><div class="bn-muted">Team bonus ' + (chg ? 'at these numbers' : 'if the month ended today') + '</div>' +
+        (chg && d ? '<div class="bn-delta ' + (d > 0 ? 'pos' : 'neg') + '">' + (d > 0 ? '+' : '−') + _bnMoney(Math.abs(d)) + ' vs. live</div>' : '') + '</div><div class="bn-people">' + people + '</div></div><div class="bn-next">' + next + '</div>';
+}
+const _bnHd = r => [Object.values(r.g).filter(Boolean).length + ' of 4 passed', Math.round(r.att * 100) + '% of goal', Math.round(r.card * 100) + '% of the bonus'];
+function _bnBonusHTML() {
+    const S = _bnS(), r = bonusCalc(_bnV(), S), rl = bonusCalc(_bnVL(), S), h = _bnHd(r);
+    // Ethan 2026-12-05: this is a calculator, not the payout. Said above the dollar figures, to every role.
+    return '<div class="bn-disc"><b>Calculator Only.</b> These figures are an estimate. The final bonus numbers come from the DM after month end.</div>' +
+        '<div class="bn-flash" id="bn-flash"></div><div id="bn-hero">' + _bnHero(r, rl, S) + '</div>' +
+        '<div class="bn-sec"><div class="bn-sh"><span>1 · Gates</span><span class="r" id="bn-hd0">' + h[0] + '</span></div>' +
+        _bnRow('rev', 'New 5-star reviews', r, S) + _bnRow('rat', 'Google rating', r, S) + _bnRow('mar', 'Net profit % of sales', r, S) + _bnRow('att', 'Net profit reaches your goal', r, S) + '</div>' +
+        '<div class="bn-sec"><div class="bn-sh"><span>2 · Net Profit Goal</span><span class="r" id="bn-hd1">' + h[1] + '</span></div><div id="bn-prog" class="bn-progwrap">' + _bnProg(r, S) + '</div>' +
+        _bnRow('np', 'Net profit so far', r, S) + _bnRow('sales', 'Net sales so far', r, S) + _bnRow('goal', 'Goal, set by the DM', r, S) + '</div>' +
+        '<div class="bn-sec"><div class="bn-sh"><span>3 · Scorecard</span><span class="r" id="bn-hd2">' + h[2] + '</span></div>' +
+        _bnRow('unl', 'Unlisted value, last day', r, S) + _bnRow('aged', 'Stock over 30 days', r, S) + _bnRow('rec', 'Recycled cost', r, S) + '</div>' +
+        '<p class="bn-foot">Numbers start at this month\'s live figures. Google rating, stock over 30 days and unlisted value are entered by you, and Save keeps your entry for the month. All four gates must pass or the bonus is $0.</p>';
+}
+function _bnUpdate() {
+    const S = _bnS(), r = bonusCalc(_bnV(), S), rl = bonusCalc(_bnVL(), S), h = _bnHd(r), g = id => document.getElementById(id);
+    g('bn-hero').innerHTML = _bnHero(r, rl, S);
+    g('bn-prog').innerHTML = _bnProg(r, S);
+    h.forEach((t, i) => { g('bn-hd' + i).textContent = t; });
+    ['rev', 'rat', 'mar', 'att', 'unl', 'aged', 'rec'].forEach(k => { g('bn-p-' + k).innerHTML = _bnInfo(k, r, S)[0]; });
+    ['rev', 'rat', 'mar', 'att', 'unl', 'aged', 'rec', 'np', 'sales'].forEach(k => { g('bn-sub-' + k).innerHTML = _bnSub(k, r, S); });
+    BONUS_KEYS.forEach(k => { const n = g('bn-num-' + k); if (n) n.classList.toggle('chg', _bnIsChg(k)); });
+    g('bn-v-mar').textContent = r.npPct.toFixed(1) + '%';
+    g('bn-v-att').textContent = Math.round(r.att * 100) + '%';
+    const b = g('bonus-reset'); if (b) b.style.display = _bnAnyChg() ? 'inline-block' : 'none';
+}
+function _bnSync(k, except) {
+    document.querySelectorAll('#bonus-body input[data-bk="' + k + '"]').forEach(el => { if (el !== except) el.value = _bnCur[k] == null ? '' : _bnCur[k]; });
+}
+function bonusInput(el) {
+    const k = el.dataset.bk;
+    if (el.value === '') { if (el.type === 'number' && BONUS_TYPED[k]) { _bnCur[k] = null; _bnUpdate(); } return; }
+    const v = parseFloat(el.value);
+    if (isNaN(v)) return;
+    _bnCur[k] = v;
+    _bnSync(k, el);
+    _bnUpdate();
+}
+function bonusUndo(k) { _bnCur[k] = _bnLive[k]; _bnSync(k); _bnUpdate(); }
+function bonusBackToLive() { _bnCur = _bnClone(_bnLive); bonusRender(); }
+function _bnFlashMsg(text, bad) {
+    const f = document.getElementById('bn-flash'); if (!f) return;
+    f.className = 'bn-flash show ' + (bad ? 'bad' : 'good'); f.textContent = text;
+}
+async function bonusSaveInput(k) {
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    const body = { action: 'save-inputs', store: _bnStore }; body[BONUS_TYPED[k]] = _bnCur[k];
+    try {
+        const res = await fetch(BONUS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-pin': pin }, body: JSON.stringify(body) });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.success === false) throw new Error(json.error || `HTTP ${res.status}`);
+        const sd = _bn.byStore[_bnStore];
+        sd.saved = Object.assign({}, sd.saved, json.saved);
+        _bnLive[k] = _bnCur[k];
+        _bnUpdate();
+        _bnFlashMsg('Saved. ' + BONUS_LABEL[k] + ' is now ' + _bnFmt(k, _bnCur[k]) + ' for this month.');
+    } catch (e) { _bnFlashMsg("Couldn't save: " + (e.message || 'try again'), true); }
+}
+
+// ---- Settings view (DM / CEO) ----------------------------------------------
+const _bnGet = (o, path) => path.split('.').reduce((a, k) => a[k], o);
+function _bnSetP(o, path, v) { const ks = path.split('.'), last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v; }
+const _bnIn = (path, l, r, step) => '<span class="bn-in" id="bn-w-' + path + '">' + l + '<input type="number" data-sp="' + path + '" value="' + _bnGet(_bnDraft, path) + '" step="' + (step || 1) + '" oninput="bonusSettingsInput(this)" aria-label="' + path + '">' + r + '</span>';
+const _bnSRow = (label, sub, inp) => '<div class="bn-srow"><div><div class="lb">' + label + '</div><div class="sb">' + sub + '</div></div>' + inp + '</div>';
+function _bnLadder(k, title, sub, l, r, step) {
+    const rows = _bnDraft[k].map((x, i) => '<div class="bn-lad"><span>Up to</span>' + _bnIn(k + '.' + i + '.0', l, r, step) + '<span class="arr">earns</span>' + _bnIn(k + '.' + i + '.1', '', 'points') + '</div>').join('');
+    return '<div class="bn-sec"><div class="bn-sh"><span>' + title + '</span><span class="r">' + sub + '</span></div>' + rows + '<div class="bn-lad"><span>Anything higher</span><span></span><span class="arr">earns</span>' + _bnIn(k + 'Top', '', 'points') + '</div></div>';
+}
+function _bnExample() {
+    const D = _bnDraft, goal = 50000;
+    const rows = [['Hits the goal ($50,000)', 50000], ['Beats it by 10% ($55,000)', 55000], ['Misses it by 3% ($48,500)', 48500]];
+    const amt = (rate, b) => '$' + Math.round(rate / 100 * b).toLocaleString();
+    return '<table class="bn-tbl"><tr><th></th><th class="r">Manager</th><th class="r">ASM</th><th class="r">Buyer</th></tr>' + rows.map(x => {
+        const b = bonusBase(x[1] / goal, goal, x[1], D);
+        return '<tr><td>' + x[0] + '</td><td class="r">' + amt(D.mgr, b) + '</td><td class="r">' + amt(D.asm, b) + '</td><td class="r">' + amt(D.buy, b) + '</td></tr>';
+    }).join('') + '</table><p class="bn-muted bn-note">Scorecard at 100%, all gates passed. A part-time buyer gets ' + D.ptShare + '% of the buyer amount.</p>';
+}
+function _bnLogHTML() {
+    const log = (_bn && _bn.log) || [];
+    if (!log.length) return '<div class="bn-log">No changes yet.</div>';
+    return log.slice(0, 5).map(l => '<div class="bn-log">' + escapeHtml(l.summary) + '<span>' + escapeHtml(l.changed_by || '') + ' · ' + _bnShortDate(String(l.changed_at).slice(0, 10)) + '</span></div>').join('');
+}
+function _bnSettingsHTML() {
+    return '<div class="bn-flash" id="bn-flash"></div><div class="bn-grid"><div>' +
+        '<div class="bn-sec"><div class="bn-sh"><span>Who Gets Paid</span><span class="r">Share of the store\'s net profit</span></div>' +
+        _bnSRow('Manager earns', 'Of the bonus base net profit', _bnIn('mgr', '', '%', '0.05')) + _bnSRow('ASM earns', 'Per person', _bnIn('asm', '', '%', '0.05')) + _bnSRow('Each buyer earns', 'Per person', _bnIn('buy', '', '%', '0.05')) + _bnSRow('Part-time staff get', 'Of the full amount', _bnIn('ptShare', '', '%')) + '</div>' +
+        '<div class="bn-sec"><div class="bn-sh"><span>Beating The Goal</span><span class="r">How the NP goal pays</span></div>' +
+        _bnSRow('Net profit over the goal counts', 'Every extra dollar, no cap', _bnIn('over', '', 'times')) + '</div>' +
+        '<div class="bn-sec"><div class="bn-sh"><span>Gates</span><span class="r">Miss one and there is no bonus</span></div>' +
+        _bnSRow('Net profit reaches', 'Of the store\'s goal', _bnIn('goalGate', '', '% of goal')) + _bnSRow('New 5-star Google reviews, at least', 'This month', _bnIn('rev', '', 'reviews')) + _bnSRow('Google rating, at least', 'Store rating on Google', _bnIn('rat', '', 'stars', '0.1')) + _bnSRow('Net profit, at least', 'Of net sales', _bnIn('mar', '', '%')) + '</div>' +
+        '<div class="bn-sec"><div class="bn-sh"><span>Scorecard Limits</span><span class="r">Starts at 100%, points move it</span></div>' +
+        _bnSRow('Lowest the scorecard can go', '0 means points can wipe out the bonus', _bnIn('scMin', '', '%')) + _bnSRow('Highest it can go', 'Caps the bonus', _bnIn('scMax', '', '%')) + '</div>' +
+        _bnLadder('unl', 'Unlisted Value, Last Day', 'Lower is better', '$', '', '500') + _bnLadder('aged', 'Stock Over 30 Days', 'Lower is better', '', '%') + _bnLadder('rec', 'Recycled Cost', 'As % of net sales', '', '%', '0.05') +
+        '</div><div class="bn-side"><div class="bn-card"><h4>What This Pays</h4><div id="bn-ex">' + _bnExample() + '</div></div><div class="bn-card"><h4>Recent Changes</h4><div id="bn-log">' + _bnLogHTML() + '</div></div></div></div>' +
+        '<div class="bn-bar"><span class="msg" id="bn-msg">No changes</span><span class="btns"><button class="bn-btn" id="bn-discard" onclick="bonusSettingsDiscard()">Discard</button><button class="bn-save" onclick="bonusSettingsSave()">Save Settings</button></span></div>';
+}
+function _bnDiffs() {
+    const S = _bnS(), d = [];
+    const flat = (o, pre) => Object.keys(o).forEach(k => { const v = o[k], p = pre ? pre + '.' + k : k; if (v && typeof v === 'object') flat(v, p); else if (v !== _bnGet(S, p)) d.push(p); });
+    flat(_bnDraft, '');
+    return d;
+}
+function _bnErrors() {
+    const D = _bnDraft, e = [];
+    ['unl', 'aged', 'rec'].forEach(k => { for (let i = 1; i < D[k].length; i++) if (!(D[k][i][0] > D[k][i - 1][0])) e.push('Each step in a ladder must be higher than the one before it.'); });
+    if (D.scMin > D.scMax) e.push('The scorecard minimum is above the maximum.');
+    return Array.from(new Set(e));
+}
+function _bnSettingsUpdate(done) {
+    const m = document.getElementById('bn-msg'); if (!m) return;
+    const d = _bnDiffs(), err = _bnErrors();
+    document.querySelectorAll('#bonus-body .bn-in').forEach(w => { const p = w.id.slice(5); w.classList.toggle('chg', _bnGet(_bnDraft, p) !== _bnGet(_bnS(), p)); });
+    document.getElementById('bn-ex').innerHTML = _bnExample();
+    if (done) { m.className = 'msg good'; m.textContent = done; }
+    else if (err.length) { m.className = 'msg bad'; m.textContent = err[0]; }
+    else if (d.length) { m.className = 'msg warn'; m.textContent = d.length + (d.length === 1 ? ' change' : ' changes') + ' not saved yet'; }
+    else { m.className = 'msg'; m.textContent = 'No changes'; }
+    document.getElementById('bn-discard').style.visibility = d.length ? 'visible' : 'hidden';
+}
+function bonusSettingsInput(el) { const v = parseFloat(el.value); if (isNaN(v)) return; _bnSetP(_bnDraft, el.dataset.sp, v); _bnSettingsUpdate(); }
+function bonusSettingsDiscard() { _bnDraft = _bnClone(_bnS()); bonusRender(); }
+async function bonusSettingsSave() {
+    if (!_bnDiffs().length) return;
+    if (_bnErrors().length) { _bnSettingsUpdate(); return; }
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    try {
+        const res = await fetch(BONUS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-pin': pin }, body: JSON.stringify({ action: 'save-settings', settings: _bnDraft }) });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.success === false) throw new Error(json.error || `HTTP ${res.status}`);
+        _bn.settings = json.settings;
+        if (json.log) _bn.log = json.log;
+        _bnDraft = _bnClone(json.settings);
+        document.getElementById('bn-log').innerHTML = _bnLogHTML();
+        _bnSettingsUpdate('Saved. The Bonus tab now uses these numbers for every store.');
+    } catch (e) { const m = document.getElementById('bn-msg'); if (m) { m.className = 'msg bad'; m.textContent = "Couldn't save: " + (e.message || 'try again'); } }
+}
+
+// ---- chrome ----------------------------------------------------------------
+function bonusPickStore(s) {
+    _bnStore = s; _bnLive = _bnLiveFor(s); _bnCur = _bnClone(_bnLive);
+    sessionStorage.setItem('speeksBonusStore', s);
+    bonusRender();
+}
+function bonusPickTab(v) { _bnView = v; if (v === 'settings') _bnDraft = _bnClone(_bnS()); bonusRender(); }
+function bonusRender() {
+    if (!_bn) return;
+    const body = document.getElementById('bonus-body'); if (!body) return;
+    const multi = _bn.stores.length > 1, canSet = _bn.canSettings;
+    if (!canSet) _bnView = 'bonus';
+    if (_bnView === 'settings' && !_bnDraft) _bnDraft = _bnClone(_bnS());
+    body.innerHTML = _bnView === 'settings' ? _bnSettingsHTML() : _bnBonusHTML();
+    const tabs = document.getElementById('bonus-tabs'); if (tabs) { tabs.style.display = canSet ? 'inline-flex' : 'none'; tabs.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.v === _bnView)); }
+    const sel = document.getElementById('bonus-store');
+    if (sel) {
+        sel.style.display = multi && _bnView === 'bonus' ? 'inline-block' : 'none';
+        sel.innerHTML = _bn.stores.map(s => '<option value="' + s + '"' + (s === _bnStore ? ' selected' : '') + '>' + s + '</option>').join('');
+    }
+    const sub = document.getElementById('bonus-sub');
+    if (sub) sub.textContent = _bnView === 'settings' ? 'Rates, gates and tier cutoffs for every store.' : multi ? 'Pick a store. Numbers start live; change any to see what it does.' : 'Starts from this month\'s live numbers. Change any number to see what it does.';
+    const rb = document.getElementById('bonus-reset'); if (rb) rb.style.display = _bnView === 'bonus' && _bnAnyChg() ? 'inline-block' : 'none';
+    if (_bnView === 'settings') _bnSettingsUpdate();
+}
+
+// ============================================================================
 // 25. MODULE: COMPANY INITIATIVES & STORE PROJECTS
 // ============================================================================
 
@@ -46067,6 +46491,9 @@ const FEATURE_CATALOG = [
     // works rather than hiding a 403.
     { key: 'tool-store-comment-drafts', label: 'Daily Store Messages',         tab: 'tools', group: 'Store Ops', def: ['district-manager'] },
     { key: 'tool-box-order',           label: 'Box Order',                     tab: 'tools', group: 'Orders', def: ['district-manager', 'ceo', 'manager', 'owner-manager'] },
+    // Bonus Calculator (2026-12): manager, DM and CEO only — Ethan: "No other role sees
+    // this". The function enforces the same set by role, so this key can only HIDE it.
+    { key: 'tool-bonus-calculator',   label: 'Bonus Calculator',              tab: 'tools', group: 'Store Ops', def: ['district-manager', 'ceo', 'manager'] },
     { key: 'tool-recycle-inventory',   label: 'Recycle Inventory',             tab: 'tools', group: 'Orders', def: ['district-manager', 'ceo', 'manager', 'owner-manager', 'assistant-manager'] },
     // The Downloads link itself: on for everyone (Ethan, 11-13). What is IN it
     // is gated per download by its own key (e.g. 'fb-lister', listed beside
@@ -47348,6 +47775,7 @@ const JUMP_KEYWORDS = {
     'tool-claims-store':         'claim claims shopify usps ups damaged lost package item not received insurance',
     'tool-claims-oversight':     'claims oversight all stores review insurance',
     'tool-box-order':            'boxes box shipping supplies packaging tape order',
+    'tool-bonus-calculator':     'bonus calculator pay payout goal scorecard gates incentive commission',
     'tool-recycle-inventory':    'recycle scrap ewaste e waste pickup haul junk',
     'fb-lister':                 'downloads download facebook marketplace fb lister list listing extension chrome post sell',
     'tool-preferred-request':    'preferred purchase purchases request buy approval',

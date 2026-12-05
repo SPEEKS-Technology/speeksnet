@@ -9,7 +9,7 @@
        styles.css (loaded next) restores their display:flex + off-canvas positioning. */
     .goals-side-panel, .checklist-side-panel { display: none; }
   </style>
-  <link rel="stylesheet" href="styles.css?v=20261203z">
+  <link rel="stylesheet" href="styles.css?v=20261206a">
   <style>
     /* Cache-proof guarantees for the order-tool modals (Box Order / Recycle
        Inventory). These also live in styles.css, but are duplicated inline here
@@ -31,7 +31,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.0.0"></script>
-  <script src="speeks.js?v=20261203z" defer></script>
+  <script src="speeks.js?v=20261206a" defer></script>
 </head>
 
 <body class="preload">
@@ -1872,6 +1872,31 @@
 </div>
 
 <!-- ===== RECYCLE INVENTORY MODAL ===== -->
+<!-- Bonus Calculator: speeks.js "24d. MODULE: BONUS CALCULATOR"; server: the bonus-calculator edge function.
+     Manager, DM and CEO only — see the module banner. -->
+<div class="modal-menu manage-menu" id="bonusModal">
+    <div class="modal-header tool-head">
+      <div class="tool-head-main">
+        <span class="tool-head-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="8.01" y2="11"/><line x1="12" y1="11" x2="12.01" y2="11"/><line x1="16" y1="11" x2="16.01" y2="11"/><line x1="8" y1="15" x2="8.01" y2="15"/><line x1="12" y1="15" x2="12.01" y2="15"/><line x1="16" y1="15" x2="16.01" y2="15"/></svg></span>
+        <div class="tool-head-titles">
+          <span class="tool-head-eyebrow">SPEEKS Tools</span>
+          <span class="tool-head-title">Bonus Calculator</span>
+          <span class="tool-head-sub" id="bonus-sub">See what this month pays and what moves it.</span>
+        </div>
+      </div>
+      <button class="modal-close-btn" onclick="closeAllModals()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="bn-top">
+      <div class="notif-tabs" id="bonus-tabs" style="display:none;">
+        <button class="tab-btn active" data-v="bonus" onclick="bonusPickTab('bonus')">Bonus</button>
+        <button class="tab-btn" data-v="settings" onclick="bonusPickTab('settings')">Settings</button>
+      </div>
+      <select class="bn-sel" id="bonus-store" style="display:none;" onchange="bonusPickStore(this.value)" aria-label="Store"></select>
+      <button class="bn-btn" id="bonus-reset" style="display:none;" onclick="bonusBackToLive()">Back To Live</button>
+    </div>
+    <div class="manage-content"><div id="bonus-body"><div class="status-message">Loading the Bonus Calculator…</div></div></div>
+</div>
+
 <div class="modal-menu manage-menu" id="recycleInvModal">
     <div class="modal-header tool-head">
       <div class="tool-head-main">
@@ -2087,6 +2112,11 @@
       <a class="tools-item dynamic-module-flex role-district-manager role-ceo role-manager role-owner-manager role-assistant-manager" data-feature="tool-recycle-inventory" onclick="_closeToolsPanel(); toggleRecycleInventory();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></span>Recycle Inventory</a>
       <a class="tools-item dynamic-module-flex role-district-manager role-manager role-assistant-manager" data-mobile="hide" data-tablet="show" data-feature="tool-preferred-request" onclick="_closeToolsPanel(); togglePreferredPurchases();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V6a3 3 0 0 1 6 0v5"/><path d="M4 11h16l-1.2 9.2A2 2 0 0 1 16.8 22H7.2a2 2 0 0 1-2-1.8z"/></svg></span><span class="pl-tool-label">Preferred Purchases</span></a>
       <a class="tools-item dynamic-module-flex role-owner-manager" data-mobile="hide" data-tablet="show" data-feature="tool-preferred-approve" onclick="_closeToolsPanel(); openPreferredOwner();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V6a3 3 0 0 1 6 0v5"/><path d="M4 11h16l-1.2 9.2A2 2 0 0 1 16.8 22H7.2a2 2 0 0 1-2-1.8z"/><polyline points="9 15 11 17 15 13"/></svg></span><span class="pl-tool-label">Preferred Purchases</span></a>
+    </div>
+
+    <div class="tools-group dynamic-module-block role-district-manager role-ceo role-manager">
+      <div class="tools-group-label">Pay</div>
+      <a class="tools-item dynamic-module-flex role-district-manager role-ceo role-manager" data-feature="tool-bonus-calculator" onclick="_closeToolsPanel(); toggleBonusCalculator();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="8.01" y2="11"/><line x1="12" y1="11" x2="12.01" y2="11"/><line x1="16" y1="11" x2="16.01" y2="11"/><line x1="8" y1="15" x2="8.01" y2="15"/><line x1="12" y1="15" x2="12.01" y2="15"/><line x1="16" y1="15" x2="16.01" y2="15"/></svg></span>Bonus Calculator</a>
     </div>
 
     <div class="tools-group dynamic-module-block role-district-manager role-ceo role-owner-manager">
