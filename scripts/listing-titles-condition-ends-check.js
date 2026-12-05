@@ -13,7 +13,7 @@ let fails = 0;
 const ok = (c, l, g) => { console.log('  ' + (c ? 'PASS ' : 'FAIL ') + l + (g === undefined ? '' : '   ' + g)); if (!c) fails++; };
 
 const i = src.indexOf('  const COND_ENDS = ');
-const j = src.indexOf('\n  // UNDECLARED BUNDLE', i);
+const j = src.indexOf('\n  // ⚠️ RESTRICTED WORDS', i);
 if (i < 0 || j < 0) { console.error('could not slice the rule'); process.exit(1); }
 const block = src.slice(i, j);
 const run = (t) => new Function('original', 'title', 'findings', 'fixable',

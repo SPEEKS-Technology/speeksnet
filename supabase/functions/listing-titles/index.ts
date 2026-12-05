@@ -2491,6 +2491,11 @@ type Row = {
   product_handle: string | null; price: number | null; quantity: number;
   category_id?: string | null; category_name?: string | null;
   ebay_title?: string | null;
+  // When the product was first listed (ebay_catalog.product_created_at). Only
+  // read to route the restricted-word findings — see goesToBackfill.
+  listed_at?: string | null;
+  // A listing at zero stock found by oosSweep, not read from ebay_catalog.
+  outOfStock?: boolean;
   // Whether the (low-precision, opt-in) brand/model name checks may report.
   wantNames?: boolean;
   // When our eBay snapshot for this SKU was taken. The drift finding quotes it,
@@ -2540,6 +2545,92 @@ function capTitle(raw: string): string {
 // and acronyms are already upper case in the sources we draw from.
 const titleWord = (w: string) =>
   /^[A-Z0-9/-]+$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+
+// ======================= RESTRICTED WORDS (PayMore / eBay) ==================
+// Ethan, 2026-12-05: "PayMore/eBay has restricted words that can't be in our
+// listings. They actually take those listings out of stock … until we can fix
+// it." The list is PayMore's own Restricted Words screen; `why` is its wording,
+// kept verbatim so the reviewer reads the same sentence they would there.
+//
+// ⚠️ THIS IS THE LIST AS SEEN ON 2026-12-05 — TEN WORDS ON TWO SCREENSHOTS, NOT
+// NECESSARILY ALL OF THEM. Add a row here when PayMore adds one; nothing else
+// needs to change. Every row is a WHOLE-WORD match.
+//
+// `to` is a replacement ("Cracked" → "Damaged": eBay reads Cracked as meaning
+// jailbroken, and PayMore says to use Damaged); null means the word just goes.
+// Removing a word never changes what the item IS, so for the three that are
+// really a CONDITION problem (Bad Battery, Bad IMEI, Untested) the finding says
+// so — the title can lose the words, but the unit still has to be listed the way
+// PayMore's note says.
+//
+// ⚠️ XXX IS NOT HERE. It is a PARTIAL-word restriction that only applies to the
+// HP Laptop collection and means "the MPN is incomplete — run the HP warranty
+// checker". It is a field problem, and stripping "XXX" out of a title would hide
+// the very thing it is warning about.
+//
+// ⚠️ "TESTED" IS THE SAME SHAPE AS "UNTESTED": "All devices sold by PayMore
+// Stores are tested … If you cannot test, you should list as broken."
+const RESTRICTED_WORDS: { re: RegExp; label: string; to: string | null; why: string; condition?: boolean }[] = [
+  { re: /(?<![A-Za-z0-9])AT\s?&\s?T(?![A-Za-z0-9])/gi, label: "AT&T", to: null,
+    why: "There is no such thing as a clean AT&T device, it is always Bad IMEI if it cannot be unlocked." },
+  { re: /(?<![A-Za-z0-9])Bad\s+Battery(?![A-Za-z0-9])/gi, label: "Bad Battery", to: null, condition: true,
+    why: "Bad Battery devices are broken. They are not allowed to be on your online store or on the megastore." },
+  { re: /(?<![A-Za-z0-9])Bad\s+IMEI(?![A-Za-z0-9])/gi, label: "Bad IMEI", to: null, condition: true,
+    why: "Should either be checkout (Phones), PayMore Marketplace only (Phones), or listed as Wifi/GPS Only (Tablets and Smart Watches)." },
+  { re: /(?<![A-Za-z0-9])Cracked(?![A-Za-z0-9])/gi, label: "Cracked", to: "Damaged",
+    why: "eBay has flagged this word as possibly meaning \"jailbroken\" and will put strikes on your account. Please use \"Damaged\" instead or \"Read\"." },
+  { re: /(?<![A-Za-z0-9])GameStop(?![A-Za-z0-9])/gi, label: "GameStop", to: null,
+    why: "Only sell on eBay and PM Marketplace." },
+  { re: /(?<![A-Za-z0-9])Genuine(?![A-Za-z0-9])/gi, label: "Genuine", to: null,
+    why: "All devices sold by PayMore Stores are genuine as part of our guarantee. Please remove this word." },
+  { re: /(?<![A-Za-z0-9])Sealed(?![A-Za-z0-9])/gi, label: "Sealed", to: null,
+    why: "If an item is \"Sealed\" it is New. We already add \"New\" to the front of the titles. This word is not necessary." },
+  { re: /(?<![A-Za-z0-9])Tested(?![A-Za-z0-9])/gi, label: "Tested", to: null, condition: true,
+    why: "All devices sold by PayMore Stores are tested as part of our guarantee. If you cannot test, you should list as broken." },
+  { re: /(?<![A-Za-z0-9])Untested(?![A-Za-z0-9])/gi, label: "Untested", to: null, condition: true,
+    why: "All devices sold by PayMore Stores are tested as part of our guarantee. If you cannot test, you should list as broken." },
+];
+
+// The title with every restricted word taken out (or swapped), and which ones
+// were there. Tidies what the removal leaves behind: doubled spaces, and a
+// dangling "-", "/", "," or "(" ")" with nothing inside.
+function stripRestricted(t: string): { title: string; hits: typeof RESTRICTED_WORDS } {
+  let out = t;
+  const hits: typeof RESTRICTED_WORDS = [];
+  for (const w of RESTRICTED_WORDS) {
+    w.re.lastIndex = 0;
+    if (!w.re.test(out)) continue;
+    w.re.lastIndex = 0;
+    hits.push(w);
+    // Never write "Damaged Damaged": if the swap word is already there, just drop.
+    const swap = w.to && !new RegExp(`(?<![A-Za-z0-9])${w.to}(?![A-Za-z0-9])`, "i").test(out) ? w.to : "";
+    out = out.replace(w.re, swap);
+  }
+  out = out.replace(/\(\s*\)/g, " ").replace(/\s+[-/,]\s+(?=[-/,]|$)/g, " ")
+    .replace(/\s+[-/,]$/g, "").replace(/^[-/,]\s+/g, "").replace(/\s+/g, " ").trim();
+  return { title: out, hits };
+}
+
+// ⚠️ WHERE A RESTRICTED-WORD FINDING GOES (Ethan, 2026-12-05: "add all of the
+// restricted words listing fixes to my backfill, but going forward any new ones
+// … get the titles fixed in this tool"). The rule shipped on 2026-12-05, so every
+// listing made BEFORE that already carries whatever it carries: those are the
+// DM's backfill (0226 — no flags, store-facing lists leave them out). A listing
+// made after is a normal finding for the store, like any other title rule.
+//
+// It only ever SETS backfill, never clears it, and it leaves a row alone that is
+// already an open store-facing finding about something else — that is a store's
+// work in progress, and moving it would make it vanish from their list.
+const RESTRICTED_BACKFILL_CODES = new Set(["restricted-word", "incomplete-model"]);
+const RESTRICTED_BACKFILL_BEFORE = "2026-12-05T22:00:00Z";
+function goesToBackfill(prior: any, codes: string[], listedAt: string | null | undefined): boolean {
+  if (prior?.backfill === true) return true;
+  if (!codes.some(c => RESTRICTED_BACKFILL_CODES.has(c))) return false;
+  if (!listedAt || listedAt >= RESTRICTED_BACKFILL_BEFORE) return false;
+  const storeWork = prior?.status === "open" && prior?.backfill !== true
+    && (prior?.findings || []).some((f: any) => !RESTRICTED_BACKFILL_CODES.has(String(f?.code || "")));
+  return !storeWork;
+}
 
 // modelReal: true it exists, false the market has never heard of it, null not
 // asked. Null and false must never be conflated — silence is not evidence.
@@ -3469,7 +3560,9 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
   // and only with a real title between them. "Broken Screen … No Power" and
   // "Parts Only … For Parts" are different words or different claims; they are
   // not touched.
-  const COND_ENDS = /^(broken|untested|damaged|cracked|locked|sealed|refurbished)$/i;
+  // (Untested, Cracked and Sealed are NOT here: they are restricted words and
+  // the rule below takes every one of them out, so a pair is moot.)
+  const COND_ENDS = /^(broken|damaged|locked|refurbished)$/i;
   const endsMatch = original.trim().match(/^(\S+)\s+(.+?)\s+(\S+)$/);
   if (endsMatch && COND_ENDS.test(endsMatch[1].replace(/[^A-Za-z]/g, ""))
       && endsMatch[1].replace(/[^A-Za-z]/g, "").toLowerCase()
@@ -3482,6 +3575,50 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     });
     title = title.trim().replace(/\s+\S+$/, "");
     fixable = true;
+  }
+
+  // ⚠️ RESTRICTED WORDS — SEVERITY 3 BECAUSE PAYMORE / EBAY TAKE THE LISTING DOWN.
+  // See RESTRICTED_WORDS. Runs on `title`, after the rules above, so what is
+  // suggested is the normal best title with the words gone, not the original
+  // with a hole in it. One finding names every restricted word found.
+  const restricted = stripRestricted(title);
+  if (restricted.hits.length) {
+    const said = restricted.hits.map(h => `"${h.label}"${h.to ? ` (use "${h.to}")` : ""}`).join(", ");
+    const notes = [...new Set(restricted.hits.map(h => h.why))].join(" ");
+    const cond = restricted.hits.filter(h => h.condition).map(h => `"${h.label}"`);
+    findings.push({
+      code: "restricted-word",
+      says: `The title uses ${restricted.hits.length === 1 ? "a word" : "words"} PayMore and eBay restrict: ${said}. `
+        + `A listing that uses one can be taken out of stock until it is fixed. PayMore's note: ${notes}`
+        + (cond.length ? ` Taking ${cond.join(" / ")} out of the title does not change the item — it still has to be handled the way that note says.` : ""),
+      severity: 3, fixable: restricted.title.length > 0,
+    });
+    if (restricted.title) { title = restricted.title; fixable = true; }
+  }
+
+  // ⚠️ A MODEL NUMBER WITH "XXX" IN IT IS NOT FINISHED. PayMore's Restricted Words
+  // screen lists XXX as a PARTIAL-word restriction on the HP Laptop collection:
+  // "The MPN is incomplete. Please run the HP warranty checker." HP's own System
+  // Information shows the family — "HP Laptop 17-cp2xxx", "TP01-3XXX" — with the
+  // X's standing for the digits that make it one exact model. BAL, 2026-12-05:
+  // HP LAPTOP 17-CP2XXX (MO04-2727A-R5R3) and HP Pavilion TP01-3XXX (MO04-2479A-E10).
+  //
+  // ⚠️ REPORT-ONLY, NEVER A SUGGESTED TITLE. Stripping "XXX" would hide the very
+  // thing it warns about, and the real digits are not in the title — they are on
+  // the bottom label (Model No.) or implied by the Product No. / System SKU, which
+  // is a person's (or the photo check's) read. The finding says where to look.
+  // A token must have something BEFORE the X's ("2XXX", "3XXX") so a bare "XXX"
+  // and clothing sizes ("XXXL") are left alone.
+  const xxxTok = original.match(/(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9-]*XXX(?![A-Za-z0-9])/i);
+  if (xxxTok) {
+    findings.push({
+      code: "incomplete-model",
+      says: `"${xxxTok[0]}" has XXX standing in for part of the model number, so the title names a family, not this exact model. `
+        + `PayMore's note: The MPN is incomplete. Please run the HP warranty checker. `
+        + `The full number is on the bottom label ("Model No.") — or the Product No. / System SKU (System Information, About) tells you which model it is. `
+        + `Then put the full model number in the title and in the MPN field.`,
+      severity: 3, fixable: false,
+    });
   }
 
   // UNDECLARED BUNDLE — two distinct MAJOR product categories named in one
@@ -3924,7 +4061,7 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
   // any of its SKUs being live on eBay brings the whole product in).
   const [allCat, liveSkus]: [any[], any[]] = await Promise.all([
     allRows(`ebay_catalog?store_code=eq.${store}&quantity=gt.0`
-      + `&select=store_code,sku,product_id,title,price,quantity,online_published&order=sku`),
+      + `&select=store_code,sku,product_id,title,price,quantity,online_published,product_created_at&order=sku`),
     allRows(`ebay_live?store_code=eq.${store}&select=sku&order=sku`),
   ]);
   const onEbay = new Set<string>(liveSkus.map((r: any) => r.sku));
@@ -3979,7 +4116,105 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
     title: s.c.title || "", product_handle: null,
     price: s.c.price == null ? null : Number(s.c.price),
     quantity: s.c.quantity || 0,
+    listed_at: s.c.product_created_at || null,
   }));
+}
+
+// ======================= OUT-OF-STOCK RESTRICTED WORDS ======================
+// Ethan, 2026-12-05: "PayMore/eBay … take those listings out of stock when they
+// aren't sold or anything until we can fix it … add the rule to search for out of
+// stock restricted words listings so we can fix those."
+//
+// THE TITLE CHECK ONLY EVER READS IN-STOCK LISTINGS (ebay_catalog holds what is
+// for sale; a pulled listing drops out of it), so a listing PayMore has already
+// pulled is invisible to every other pass here. This pass goes to Shopify for
+// them: ACTIVE products at zero stock whose title carries a restricted word or an
+// XXX model, updated in the last 60 days.
+//
+// ⚠️ "ZERO STOCK" IS MOSTLY "SOLD". 1,716 products across the five stores had
+// zero stock and a restricted word on 2026-12-05; nearly all were simply sold
+// (903 were last touched on 09-17 and 716 on 08-03, bulk edits that say nothing
+// about when anything was pulled). The only evidence there is for "pulled, not
+// sold" is the ABSENCE of an order for the SKU, and Shopify's order history stops
+// at 60 days — so this looks back 60 days and no further, and drops anything with
+// an order. What is left is a SHORTLIST ("no sale found"), not proof. 17 of 61 on
+// the first run.
+//
+// What it does with a listing it keeps: runs the ordinary title rules on it
+// (rules only, free), saves a queue row flagged out_of_stock, and the queue view
+// (0234) shows it with a ready "Use This Title" like any other. Old listings go
+// to the DM's backfill (goesToBackfill), newer ones to the store. A row whose title
+// has since been fixed — or that sold, or came back in stock — is closed.
+const OOS_TERMS = ["*genuine*", "*cracked*", "*gamestop*", "*sealed*", "*tested*",
+  "*battery*", "*imei*", "*at&t*", "*xxx*"];
+const OOS_DAYS = 60;
+function titleHasRestricted(title: string): boolean {
+  return RESTRICTED_WORDS.some(w => { w.re.lastIndex = 0; return w.re.test(title); })
+    || /(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9-]*XXX(?![A-Za-z0-9])/i.test(title);
+}
+async function oosGql(shop: string, token: string, query: string, variables?: unknown) {
+  for (let i = 0; ; i++) {
+    try { return await shopifyGql(shop, token, query, variables); }
+    catch (e) {
+      // Throttling comes back as a 200 with errors (see shopifyGql); wait it out.
+      if (i >= 4 || !String(e).includes("THROTTLED")) throw e;
+      await new Promise(r => setTimeout(r, 2000 * (i + 1)));
+    }
+  }
+}
+async function oosSweep(store: string, save: boolean) {
+  const { shop, token } = await shopFor(store);
+  const sinceMs = Date.now() - OOS_DAYS * 86400e3;
+  const day = new Date(sinceMs).toISOString().slice(0, 10);
+  const found = new Map<string, any>();
+  for (const t of OOS_TERMS) {
+    let after: string | null = null;
+    for (let page = 0; page < 6; page++) {
+      const d: any = await oosGql(shop, token, `query($q:String!,$a:String){products(first:100,after:$a,query:$q){
+          pageInfo{hasNextPage endCursor}
+          nodes{id title handle status totalInventory createdAt updatedAt variants(first:1){nodes{sku price}}}}}`,
+        { q: `title:${t} status:active updated_at:>=${day}`, a: after });
+      for (const p of d.products.nodes) {
+        if (p.status === "ACTIVE" && Number(p.totalInventory) <= 0 && titleHasRestricted(p.title || "")) found.set(p.id, p);
+      }
+      if (!d.products.pageInfo.hasNextPage) break;
+      after = d.products.pageInfo.endCursor;
+    }
+  }
+  // No order for the SKU in the window → "no sale found".
+  const keep: Row[] = [];
+  let sold = 0;
+  for (const p of found.values()) {
+    const v = p.variants?.nodes?.[0] || {};
+    const sku = String(v.sku || "");
+    if (!sku) continue;
+    const o: any = await oosGql(shop, token, `query($q:String!){orders(first:1,query:$q){nodes{name}}}`,
+      { q: `sku:${sku} created_at:>=${day}` });
+    if (o.orders.nodes.length) { sold++; continue; }
+    keep.push({ store_code: store, product_id: p.id, sku, title: String(p.title || ""),
+      product_handle: p.handle || null, price: v.price == null ? null : Number(v.price),
+      quantity: 0, listed_at: p.createdAt || null, outOfStock: true });
+  }
+  let queued = 0;
+  if (save && keep.length) {
+    const res: any = await sweep(store, keep.length, false, true, false, false, keep, null);
+    queued = res?.queued ?? 0;
+  }
+  // Close what is no longer true: fixed, sold, restocked, or no longer found.
+  let closed = 0;
+  if (save) {
+    const live = new Set(keep.map(k => k.product_id));
+    const open: any[] = await rows(
+      `listing_title_reviews?store_code=eq.${store}&out_of_stock=is.true&status=eq.open&select=product_id`);
+    for (const r of open) {
+      if (live.has(r.product_id)) continue;
+      await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(r.product_id)}`, {
+        method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ status: "clean" }) });
+      closed++;
+    }
+  }
+  return { store, withRestrictedWord: found.size, soldInWindow: sold, noSaleFound: keep.length, queued, closed,
+    titles: keep.map(k => ({ sku: k.sku, title: k.title })) };
 }
 
 async function sweep(store: string, limit: number, wantMarket: boolean, save: boolean,
@@ -4017,7 +4252,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
   const priorRows: any[] = await allRows(
     `listing_title_reviews?store_code=eq.${store}`
     + `&select=product_id,current_title,suggested_title,findings,basis,confidence,comps,severity`
-    + `,asked_title,asked_at,status,ebay_title,decided_at`
+    + `,asked_title,asked_at,status,ebay_title,decided_at,backfill,out_of_stock`
     + `&order=product_id`);
   const prior = new Map(priorRows.map(r => [r.product_id, r]));
 
@@ -4490,6 +4725,11 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
                             ? row.ebay_title ?? null : null,
                           a.findings.map(f => f.code)) ? "denied" : "open",
       swept_at: stampedAt,
+      // Every row in this batch carries the key (PostgREST refuses a mixed batch),
+      // and it only ever stays or turns on — see goesToBackfill.
+      backfill: goesToBackfill(prior.get(row.product_id), a.findings.map(f => f.code), row.listed_at),
+      // Zero-stock listings found by oosSweep (see there). Same rule: only ever on.
+      out_of_stock: row.outOfStock === true || prior.get(row.product_id)?.out_of_stock === true,
       // Who listed it, from the product's own Shopify tags. Null when no tag
       // matched a person — a leaver, a typo, or a product listed before the
       // convention — and that is deliberately indistinguishable from "not swept
@@ -4857,6 +5097,8 @@ const CODE_LABEL: Record<string, string> = {
   "missing-screen-size": "Screen size missing from the title",
   "repeated-phrase": "A phrase repeated in the title",
   "repeated-condition": "The condition is said at both ends",
+  "restricted-word": "A word PayMore and eBay restrict",
+  "incomplete-model": "Model number is unfinished (XXX)",
   "title-drift": "Shopify and eBay disagree",
   "ebay-not-synced": "eBay has not picked up our fix",
   "ebay-cut-off": "Too long — eBay cuts it at 80",
@@ -7209,6 +7451,22 @@ Deno.serve(async (req: Request) => {
           : `market=1 is capped at ${MARKET_MAX} items per store per run so the request finishes inside the 150s function limit; asked for ${limit}. Run it again to walk further — the sweep takes the least-recently-checked items first.` } : {}),
         stores: out,
       });
+    }
+
+    // --- out-of-stock restricted words (see oosSweep) -------------------------
+    // Reads Shopify and writes queue rows, so it always needs the secret.
+    // `save=1` writes; without it this only reports what it would queue.
+    if (url.searchParams.get("oos")) {
+      if (url.searchParams.get("secret") !== SECRET) {
+        return json({ error: "forbidden", detail: "the out-of-stock search needs the sweep secret" }, 403);
+      }
+      const asked = (url.searchParams.get("store") || "").toUpperCase();
+      const list = asked === "ALL" ? STORES : STORES.includes(asked) ? [asked] : [];
+      if (!list.length) return json({ error: "store required", detail: `one of ${STORES.join(", ")}, or ALL` }, 400);
+      const save = url.searchParams.get("save") === "1";
+      const out = [];
+      for (const s of list) out.push(await oosSweep(s, save));
+      return json({ ok: true, saved: save, days: OOS_DAYS, stores: out });
     }
 
     return json({ error: "nothing to do",
