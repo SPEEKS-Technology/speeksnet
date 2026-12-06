@@ -12,7 +12,7 @@ const strip = s => s.replace(/^type FuncFact.*$/m, '').replace(/const FACT_RULES
   .replace('function functionalityFacts(text: string | null | undefined): FuncFact[]', 'function functionalityFacts(text)')
   .replace('const out: FuncFact[] = [];', 'const out = [];').replace('let m: RegExpExecArray | null;', 'let m;')
   .replace('function factsTextHash(s: string): string', 'function factsTextHash(s)')
-  .replace('function functionalityContradicts(text: string | null | undefined): string | null', 'function functionalityContradicts(text)');
+  .replace('const seen: Record<string, { bad?: string; ok?: string }> = {};','const seen = {};').replace('const seen: Record<string, { bad?: string; ok?: string }> = {};', 'const seen = {};').replace('function functionalityContradicts(text: string | null | undefined): string | null', 'function functionalityContradicts(text)');
 const X = new Function(strip(bT) + '\n' + strip(cT) + '\nreturn { functionalityContradicts };')();
 const c = t => X.functionalityContradicts(t);
 ok(c("The speaker does not power on, so I’m unable to fully test. The audio is fully functional."), 'Peavey: no power + audio fully functional -> contradiction');
@@ -20,4 +20,14 @@ ok(!c("Battery removed. This is because the battery is bad. The display is fully
 ok(!c("The speaker does not power on, so I’m unable to fully test."), 'no power alone is fine');
 ok(!c("Works great. No power issues."), 'works only: nothing');
 ok(!c(""), 'empty');
+ok(c('The camera works great. The camera does not work when you flip it.'), 'same part both ways');
+ok(c('Battery is bad. Battery health is good.'), 'battery bad then good');
+ok(!c('The battery is bad. The camera works fine. Screen is not bad.'), 'different parts are fine');
+ok(!c('Screen works perfectly. Speaker works. Charging port works.'), 'all good');
+ok(c('Speaker does not work. The speaker is fully functional.'), 'speaker both');
+ok(c('The camera works great. The camera does not work when you flip it.'), 'same part both ways');
+ok(c('Battery is bad. Battery health is good.'), 'battery bad then good');
+ok(!c('The battery is bad. The camera works fine. Screen is not bad.'), 'different parts are fine');
+ok(!c('Screen works perfectly. Speaker works. Charging port works.'), 'all good');
+ok(c('Speaker does not work. The speaker is fully functional.'), 'speaker both');
 process.exit(fail ? 1 : 0);

@@ -3785,7 +3785,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // A text that says "does not power on" AND "fully functional" cannot make a title Broken:
     // the Details check puts the contradiction to the store, and the title follows its answer.
     const contra = functionalityContradicts(extra?.functionality);
-    const broke = fx.find(f => f.value === "bad" && (f.fact === "battery" || (f.fact === "power" && !contra)));
+    const broke = contra ? undefined : fx.find(f => f.value === "bad" && (f.fact === "battery" || f.fact === "power"));
     if (broke && !BROKEN_WORD.test(title) && !/(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i.test(title)) {
       const next = `Broken ${title}`;
       const fits = next.length <= EBAY_TITLE_MAX;
@@ -4428,22 +4428,43 @@ function factsTextHash(s: string): string {
 
 // ⚠️ A FUNCTIONALITY TEXT THAT CONTRADICTS ITSELF IS NOT A FACT (Ethan, 2026-12-05, LEE Peavey
 // DM 112 PA speaker MO01-6404A-E10: "does not power on, so I'm unable to fully test" followed by
-// "the audio is fully functional"). One of the two sentences is wrong and nothing here can tell
-// which, so a Broken title built on the first would be a guess. Stated only: a "does not power
-// on / no power" sentence AND a "fully functional / works fine / is working" sentence in the same
-// text. A bad BATTERY beside a working display is not a contradiction and is not tested. Used by
-// the title rule (no Broken suggestion on a contradiction) and the Details check (the store
-// settles the text; the title follows on the re-check). Identical in listing-titles and
-// listing-details.
+// "the audio is fully functional"; then "anything that says something and then says something
+// else that immediately contradicts it should be a flag"). One of the two statements is wrong
+// and nothing here can tell which, so a Broken title built on either would be a guess.
+// Stated only, two shapes:
+//   1. the unit "does not power on / has no power" AND the text says something is fully
+//      functional / works fine anywhere else (a dead unit cannot have a working part);
+//   2. ONE part (battery, screen, camera, speaker …) called both working and not working,
+//      clause by clause ("The camera works." … "The camera does not work.").
+// A bad BATTERY beside a working DISPLAY is two parts and is not a contradiction. Used by the
+// title rule (no Broken suggestion built from a text that contradicts itself) and the Details
+// check (the store settles the text; the title follows on the re-check). Identical in
+// listing-titles and listing-details.
 const CONTRA_WORKS = /\b(?:fully\s+functional|(?:works?|working|functions?)\s+(?:great|fine|perfectly|well|properly|correctly)|(?:is|are)\s+(?:fully\s+)?(?:functional|working))\b/i;
+const CONTRA_PARTS = /\b(batter(?:y|ies)|screen|display|touch(?:\s*screen)?|camera|speakers?|audio|sound|microphone|mic|charging\s+port|charger\s+port|port|wi-?fi|bluetooth|buttons?|keyboard|trackpad|fingerprint|face\s*id|cellular|signal|hinge)\b/i;
+const CONTRA_BAD = /\b(?:not\s+work(?:ing)?|(?:does(?:n'?t| not)|do(?:n'?t| not)|did(?:n'?t| not))\s+(?:work|function|turn\s+on|power\s+on|charge)|(?:won'?t|will\s+not|cannot|can'?t)\s+(?:work|function|turn\s+on|power\s+on|charge)|stopped\s+working|dead|broken|fails?|failed|failing|no\s+(?:sound|display|signal|power|picture)|bad|defective|inoperable)\b/i;
+const CONTRA_OK = /\b(?:works?|working|functions?|functional|functioning|good|fine|great|excellent|perfect(?:ly)?|no\s+(?:issues?|problems?))\b/i;
 function functionalityContradicts(text: string | null | undefined): string | null {
   const t = String(text || "").replace(/\s+/g, " ").trim();
   if (!t) return null;
   const off = functionalityFacts(t).find(f => f.fact === "power" && f.value === "bad");
-  if (!off) return null;
-  const w = CONTRA_WORKS.exec(t);
-  if (!w) return null;
-  return off.evidence + " … " + t.slice(Math.max(0, w.index - 20), Math.min(t.length, w.index + w[0].length + 20)).trim();
+  if (off) {
+    const w = CONTRA_WORKS.exec(t);
+    if (w) return off.evidence + " … " + t.slice(Math.max(0, w.index - 20), Math.min(t.length, w.index + w[0].length + 20)).trim();
+  }
+  const seen: Record<string, { bad?: string; ok?: string }> = {};
+  for (const raw of t.split(/[.;!?]|\bbut\b|\bhowever\b/i)) {
+    const c = raw.trim();
+    const part = CONTRA_PARTS.exec(c);
+    if (!c || !part) continue;
+    const key = part[1].toLowerCase().replace(/ies$/, "y").replace(/s$/, "").replace(/^(display|screen|touch.*)$/, "screen").replace(/^(audio|sound|speaker|microphone|mic)$/, "audio");
+    const noNotBad = c.replace(/\b(?:not|never|isn'?t|no)\s+(?:a\s+)?bad\b/gi, "good");
+    const slot = seen[key] || (seen[key] = {});
+    if (CONTRA_BAD.test(noNotBad)) slot.bad = slot.bad || c;
+    else if (CONTRA_OK.test(noNotBad) && !/\b(?:not|never|isn'?t|aren'?t|no)\s+\w*\s*(?:work|function|good|fine)/i.test(noNotBad)) slot.ok = slot.ok || c;
+    if (slot.bad && slot.ok) return slot.ok + " … " + slot.bad;
+  }
+  return null;
 }
 
 // ⚠️ PHOTO READS (Listing Facts slice 2). The Details check pays to look at the
