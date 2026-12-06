@@ -7277,7 +7277,43 @@ async function handlePost(req: Request, scope: Scope) {
                   alsoUpdated, stillSays,
                   ...(fieldsNotFound.length ? { fieldsNotFound } : {}) });
   }
-  if (fieldsOnly && !descriptionHtml && !staleMetafields.length) {
+  // ⚠️ BROKEN MEANS EBAY ONLY (Ethan, 2026-12-05: "if it ever switches something to broken, we
+  // need to take it off of the online store and keep it just for eBay … the sales channel
+  // online store needs to be turned off, and then the no tag needs to be applied to take it off
+  // of PayMore's Megastore"; the tag is literally "no", for every store). It runs FIRST, before
+  // the condition is written, and a refusal stops everything with its reason: a listing must not
+  // end up with the condition changed and still on the storefront (or the reverse) without the
+  // store being told. Both calls are safe to repeat. The opposite direction — Broken back to
+  // working — re-publishes and removes "no", but only a person with the item in hand can say
+  // what grade it is now, so no button writes that.
+  const toBroken = fieldsOnly && (body.resolve === "condition-metafield" || body.resolve === "condition-broken");
+  let offStore: { channel: boolean; tag: boolean } | null = null;
+  if (toBroken) {
+    try {
+      const pubs = await shopifyGql(shop, token, `{ publications(first: 25) { nodes { id name } } }`);
+      const online = (pubs?.publications?.nodes || []).find((n: any) => /^online store$/i.test(String(n?.name || "").trim()));
+      if (!online) return json({ error: "could not take it off the online store",
+        detail: "Shopify showed no Online Store sales channel for this shop, so nothing was changed." }, 422);
+      const un = await shopifyGql(shop, token, `
+        mutation($id: ID!, $input: [PublicationInput!]!) {
+          publishableUnpublish(id: $id, input: $input) { userErrors { field message } }
+        }`, { id: productId, input: [{ publicationId: online.id }] });
+      const ue1 = un?.publishableUnpublish?.userErrors || [];
+      if (ue1.length) return json({ error: "could not take it off the online store",
+        detail: ue1.map((e: any) => e.message).join("; ").slice(0, 300) + " Nothing else was changed." }, 422);
+      const tg = await shopifyGql(shop, token, `
+        mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { field message } } }`,
+        { id: productId, tags: ["no"] });
+      const ue2 = tg?.tagsAdd?.userErrors || [];
+      if (ue2.length) return json({ error: "took it off the online store but could not add the no tag",
+        detail: ue2.map((e: any) => e.message).join("; ").slice(0, 300) + " The condition was not changed yet." }, 422);
+      offStore = { channel: true, tag: true };
+    } catch (e) {
+      return json({ error: "could not take it off the online store",
+        detail: `${String((e as Error)?.message || e).slice(0, 260)} — Shopify may need to allow this app to manage sales channels and tags. Nothing was changed.` }, 422);
+    }
+  }
+  if (fieldsOnly && !descriptionHtml && !staleMetafields.length && !offStore) {
     return json({ error: "nothing to change",
                   detail: fieldsNotFound.length
                     ? `No field of these names on this listing: ${fieldsNotFound.join(", ")}.`
@@ -7376,7 +7412,7 @@ async function handlePost(req: Request, scope: Scope) {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ title: saved, updated_at: new Date().toISOString() }),
     }).catch(() => { /* cosmetic only; the next sweep fixes it */ });
-  } else if ((body.resolve === "spec-conflict" || body.resolve === "condition-metafield") && (specRows || metafieldsFixed)) {
+  } else if ((body.resolve === "spec-conflict" || body.resolve === "condition-metafield") && (specRows || metafieldsFixed || offStore)) {
     // THE TITLE IS RIGHT (Ethan, 2026-12-02): a spec-conflict answered by fixing
     // the field to match the title. The row is done — the title stays, so a
     // recheck against the catalogue's day-old description would only flag it
@@ -7393,6 +7429,7 @@ async function handlePost(req: Request, scope: Scope) {
   // approve said ok, the title changed, and nobody could tell from the answer
   // whether the description had been carried along or quietly skipped.
   return json({ ok: true, applied: productId, title: saved,
+                ...(offStore ? { offStore } : {}),
                 descriptionCopies: descHits,
                 ...(specRows ? { specRows } : {}),
                 ...(metafieldsFixed ? { metafieldsFixed } : {}),

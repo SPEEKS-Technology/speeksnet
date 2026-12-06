@@ -71969,7 +71969,7 @@ async function fqSetBroken(store, pid) {
     if (!l) return;
     const settingOnly = (l.findings || []).some(f => f.code === 'condition-metafield');
     const said = await _ltAsk({ kind: 'ok', eyebrow: 'Listing Fixes', title: 'Set The Condition To Broken?',
-        body: '<p class="lt-ask-say">The Condition row in the description and the eBay condition setting both become <b>Broken</b>, so they match the title. This updates the Shopify product, so it changes <b>the online store</b> and <b>eBay</b>.</p>',
+        body: '<p class="lt-ask-say">Four changes on the Shopify product: the Condition row becomes <b>Broken</b>, the eBay condition setting becomes <b>Broken</b>, the <b>Online Store</b> sales channel is turned off, and the tag <b>no</b> is added (off PayMore’s Megastore). A Broken item then stays on <b>eBay only</b>.</p>',
         go: 'Set To Broken', cancel: 'Cancel' });
     if (!said) return;
     await _fqRun(pid, async () => {
