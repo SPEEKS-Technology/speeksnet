@@ -7599,6 +7599,64 @@ Deno.serve(async (req: Request) => {
             mutation($input: ProductInput!) {
               productUpdate(input: $input) { userErrors { field message } }
             }`, { input: { id: productId, descriptionHtml: plan.html } });
+    // ⚠️ BROKEN-LISTING AUDIT — READ ONLY (Ethan, 2026-12-06: "are there any other listings with
+    // the wrong conditions, tags or channels activated based on conditions set?"). A Broken
+    // listing must say Broken in the title or the Condition row, carry eBay condition 7000,
+    // have the tag "no", and be OFF the Online Store channel (eBay only). Reads Shopify for
+    // every catalogue row whose title starts "Broken" or whose Condition is Broken, and lists
+    // what disagrees. Writes nothing, asks no model, costs nothing.
+    if (url.searchParams.get("audit") === "broken") {
+      if (url.searchParams.get("secret") !== SECRET) return json({ error: "forbidden" }, 403);
+      const out: any = {};
+      for (const st of STORES) {
+        const only = (url.searchParams.get("store") || "").toUpperCase();
+        if (only && only !== st) continue;
+        const cat: any[] = [];
+        for (let off = 0; ; off += 1000) {
+          const page: any[] = await rows(`ebay_catalog?store_code=eq.${st}&or=(title.ilike.Broken*,condition.eq.Broken)&select=product_id,sku,title,condition&order=sku&limit=1000&offset=${off}`);
+          cat.push(...page);
+          if (page.length < 1000) break;
+        }
+        const { shop, token } = await shopFor(st);
+        const problems: any[] = [];
+        let checked = 0, fine = 0;
+        for (let i = 0; i < cat.length; i += 25) {
+          const chunk = cat.slice(i, i + 25);
+          const data = await shopifyGql(shop, token, `
+            query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product {
+              id tags
+              metafields(first: 60) { edges { node { key value } } }
+              resourcePublicationsV2(first: 20) { nodes { isPublished publication { name } } }
+            } } }`, { ids: chunk.map(c => c.product_id) });
+          const by = new Map<string, any>((data?.nodes || []).filter(Boolean).map((n: any) => [n.id, n]));
+          for (const c of chunk) {
+            const n = by.get(c.product_id);
+            if (!n) { problems.push({ sku: c.sku, title: String(c.title || "").slice(0, 60), issues: ["not found in Shopify (gone or unpublished from the catalogue)"] }); continue; }
+            checked++;
+            const mf: Record<string, string> = {};
+            for (const e of (n.metafields?.edges || [])) { const k = String(e?.node?.key || ""); if (k && !mf[k]) mf[k] = String(e?.node?.value ?? ""); }
+            const tags: string[] = (n.tags || []).map((t: unknown) => String(t));
+            const online = (n.resourcePublicationsV2?.nodes || []).some((x: any) => x?.isPublished && /^online store$/i.test(String(x?.publication?.name || "").trim()));
+            const checkout = isCheckoutSku(c.sku);
+            const issues: string[] = [];
+            const titleBroken = BROKEN_WORD.test(String(c.title || ""));
+            const condBroken = c.condition === "Broken";
+            if (!checkout) {
+              if (titleBroken && !condBroken) issues.push(`title says Broken, Condition says ${c.condition || "nothing"}`);
+              if (condBroken && !titleBroken) issues.push("Condition says Broken, title does not");
+              if ((mf["ebay_condition"] || "").trim() !== "7000") issues.push(`eBay condition setting is ${mf["ebay_condition"] || "missing"}, not 7000`);
+            }
+            if (online) issues.push("still on the Online Store channel");
+            if (!tags.some(t => t.toLowerCase() === "no")) issues.push('missing the "no" tag');
+            if (issues.length) problems.push({ sku: c.sku, title: String(c.title || "").slice(0, 60), checkout, issues });
+            else fine++;
+          }
+        }
+        out[st] = { broken: cat.length, readInShopify: checked, allCorrect: fine, problems };
+      }
+      return json({ ok: true, audit: "broken", note: "read only; -CheckOut SKUs are only held to the channel and tag rules", ...out });
+    }
+
           out.descriptionErrors = r1?.productUpdate?.userErrors || [];
         }
         if (writes.length) {
