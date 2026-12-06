@@ -71532,7 +71532,8 @@ function _fqFixHtml(c, l, store, ro) {
             // ONE CLICK TO MAKE THE CONDITION SAY BROKEN (Ethan, 2026-12-05): a Broken title over a
             // Condition that does not say Broken is refused by eBay (25019).
             + ((l.findings || []).some(f => f.condFix) && !ro && !pick ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqSetBroken('${st}','${id}')">Set Condition To Broken</button>` : '')
-            + (changes || pick ? '' : `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`)
+            // Nor when Set Condition To Broken is offered: the system makes that change too (Ethan, 2026-12-05).
+            + (changes || pick || (l.findings || []).some(f => f.condFix) ? '' : `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`)
             // THE DM'S BACKFILL VIEW ONLY (Ethan, 2026-12-05): a row he cannot judge from here
             // (the Functionality text needs the item in hand) is handed to the store with a note.
             + (_fqBackfill && !ro ? `<button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqSendToStore('${st}','${id}')">Send To The Store…</button>` : '')
