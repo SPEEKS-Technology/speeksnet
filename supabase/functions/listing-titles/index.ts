@@ -7644,7 +7644,10 @@ Deno.serve(async (req: Request) => {
           }
           let newTitle = "";
           if (!BROKEN_WORD.test(pr.title)) {
-            const next = `Broken ${pr.title}`.replace(/\s+/g, " ").trim();
+            // ?settitle= (one SKU per call): the exact title to use instead of Broken + the old one,
+            // for a listing whose old title is too long to take the prefix.
+            const forced = skus.length === 1 ? (url.searchParams.get("settitle") || "").replace(/\s+/g, " ").trim() : "";
+            const next = forced || `Broken ${pr.title}`.replace(/\s+/g, " ").trim();
             if (next.length <= EBAY_TITLE_MAX) {
               newTitle = next;
               const sw = swapTitleInHtml(html, pr.title, next);
