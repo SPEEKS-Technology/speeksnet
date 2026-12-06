@@ -131,7 +131,7 @@ t('older rows with no reason stay findable under "No reason (older)"', function 
 
 t('Other with nothing filed shows the reason-specific empty state', function () {
     var w = _render('other');
-    return /No .Other. recycle requests/.test(w.textContent) || 'got: ' + w.textContent.slice(0, 200);
+    return /No .Other. shrinkage requests/.test(w.textContent) || 'got: ' + w.textContent.slice(0, 200);
 });
 
 t('manager side: the filter is there and totals adjust too', function () {

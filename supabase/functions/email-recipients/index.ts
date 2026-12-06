@@ -9,7 +9,7 @@ const corsHeaders = {
 
 // Every email list the DM can manage from the Email Recipients tool. Anything
 // not in this set is rejected so a typo'd key can't create an orphan list.
-// - recycle_report:    DM month-end recycle report (mailto To:)
+// - recycle_report:    DM month-end shrinkage report (mailto To:)
 // - box_order_<STORE>: supplier address(es) box orders go to, per store
 // - weekly_leadership: Monday weekly report, leadership copy (DM/CEO)
 // - weekly_store_<STORE>: Monday weekly report, per-store manager copy

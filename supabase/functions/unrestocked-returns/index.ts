@@ -1123,7 +1123,7 @@ Deno.serve(async (req: Request) => {
         const hit = (rr || []).find((x: any) => x.store === r.store && skuKey(x.sku) === skuKey(r.sku)
           && Date.parse(x.created_at) >= floor);
         if (hit) {
-          r.recycleHint = `Recycle Request Approved${hit.reviewed_at ? ` ${shortAt(hit.reviewed_at)}` : ""}`
+          r.recycleHint = `Shrinkage Request Approved${hit.reviewed_at ? ` ${shortAt(hit.reviewed_at)}` : ""}`
             + ` — Tick Recycled In POS To Close This`;
         }
       }

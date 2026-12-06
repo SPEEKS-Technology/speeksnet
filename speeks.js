@@ -44263,12 +44263,12 @@ function copyBoxOrder(button) {
 }
 
 // ============================================================
-// RECYCLE INVENTORY TOOL
+// SHRINKAGE REPORT TOOL
 // ============================================================
 // Stores log items that need to be recycled out of inventory. Each submission
 // is saved to Supabase (recycle_requests) as a line item under the store — no
 // more emails — and the DM reconciles per-store recycled cost at month end
-// through the Recycle Requests oversight tool below.
+// through the Shrinkage Requests oversight tool below.
 
 const RECYCLE_STORES = ['OVL', 'LEE', 'WSP', 'MPL', 'BAL'];
 
@@ -44287,7 +44287,7 @@ const RECYCLE_REASONS = [
 const _recycleReasonLabel = k => (RECYCLE_REASONS.find(x => x.key === k) || {}).label || '';
 const _recycleReasonKey = r => (RECYCLE_REASONS.some(x => x.key === r.reason) ? r.reason : 'none');
 
-// Which store(s) this user can file/view recycle requests for.
+// Which store(s) this user can file/view shrinkage requests for.
 function _recycleStores() {
     const role = (sessionStorage.getItem('speeksUserRole') || '').toLowerCase().trim();
     if (role === 'ceo' || role === 'district manager') return [...RECYCLE_STORES];
@@ -44926,8 +44926,8 @@ function renderMyRecycleTable() {
         let emptyMsg;
         if (!q) {
             emptyMsg = filterReason
-                ? `No “${escapeHtml(reasonName)}” recycle requests for ${_recycleMonthLabel(month)}.`
-                : `No recycle requests for ${_recycleMonthLabel(month)}.`;
+                ? `No “${escapeHtml(reasonName)}” shrinkage requests for ${_recycleMonthLabel(month)}.`
+                : `No shrinkage requests for ${_recycleMonthLabel(month)}.`;
         } else if (elsewhere.length) {
             const months = [...new Set(elsewhere.map(r => _recycleMonthKey(r.created_at)))]
                 .sort().reverse();
@@ -45244,7 +45244,7 @@ window.setRecyclePosDone = setRecyclePosDone;
 // Manager-side: request removal. Recycle lines are never deleted directly by a
 // manager — a DM/CEO must approve, so nothing quietly disappears.
 async function requestRecycleDelete(id) {
-    if (!confirm('Request deletion of this recycle request?\n\nA DM or CEO must approve it before the line is removed.')) return;
+    if (!confirm('Request deletion of this shrinkage request?\n\nA DM or CEO must approve it before the line is removed.')) return;
     try {
         const res = await fetch(RECYCLE_URL, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -45521,7 +45521,7 @@ async function checkRecycleReminders() {
             // are the fallback: they're information, not a block, so they only
             // choose the month when there's no action item to beat them to it.
             const blocking = needsReview.concat(pendingDelete, pendingEdit);
-            _recycleRenderBubble('♻️', 'Recycle requests need your review', summary + '.', summary,
+            _recycleRenderBubble('♻️', 'Shrinkage requests need your review', summary + '.', summary,
                 null, _recycleFocusMonth(blocking.length ? blocking : freshRep));
             // Nothing is actually blocked — this is only a manager writing back.
             // The feed card reads its title off this flag so it stops promising a
@@ -45587,8 +45587,8 @@ async function checkRecycleReminders() {
         if (denied) parts.push(`${denied} denied`);
         const summary = parts.length ? ` — ${parts.join(', ')}` : '';
         const noteTxt = noted ? ` ${noted === 1 ? '1 has' : noted + ' have'} a note for you.` : '';
-        _recycleRenderBubble('♻️', 'Your recycle requests were reviewed',
-            `${fresh.length} of your recycle request${fresh.length > 1 ? 's' : ''} ${fresh.length > 1 ? 'have' : 'has'} new activity from the DM${summary}.${noteTxt}`,
+        _recycleRenderBubble('♻️', 'Your shrinkage requests were reviewed',
+            `${fresh.length} of your shrinkage request${fresh.length > 1 ? 's' : ''} ${fresh.length > 1 ? 'have' : 'has'} new activity from the DM${summary}.${noteTxt}`,
             // Compact feed line — counts first, so nothing useful is lost to the cap.
             `${fresh.length} reviewed by the DM${summary}` + (noted ? ` · ${noted} with a note` : ''),
             fresh.map(r => r.store), _recycleFocusMonth(fresh));
@@ -45663,7 +45663,7 @@ function _recycleRenderBubble(icon, title, bodyText, summary, stores, focusMonth
         <div style="line-height:1.4; opacity:0.96;">${escapeHtml(bodyText)}</div>
         <button onclick="closeRecycleAlertBubble(); openRecycleFocused();"
             style="align-self:flex-start; background:rgba(255,255,255,0.18); border:1px solid rgba(255,255,255,0.5); color:#fff; font-weight:800; font-size:12px; border-radius:8px; padding:6px 12px; cursor:pointer;"
-            onmouseover="this.style.background='rgba(255,255,255,0.3)';" onmouseout="this.style.background='rgba(255,255,255,0.18)';">Open Recycle Requests</button>`;
+            onmouseover="this.style.background='rgba(255,255,255,0.3)';" onmouseout="this.style.background='rgba(255,255,255,0.18)';">Open Shrinkage Requests</button>`;
     b.style.display = 'flex';
     _positionRecycleAlert();
     // Re-stack shortly after: the store-comment bubble fades in on its own
@@ -45676,7 +45676,7 @@ function _recycleRenderBubble(icon, title, bodyText, summary, stores, focusMonth
 }
 
 async function deleteRecycleRequest(id) {
-    if (!confirm('Delete this recycle request?')) return;
+    if (!confirm('Delete this shrinkage request?')) return;
     try {
         const res = await fetch(RECYCLE_URL, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -45796,8 +45796,8 @@ const EMAIL_LIST_GROUPS = [
                   + 'plus any older order still unshipped, until it ships. Left empty, nobody gets it.' },
             { key: 'usage_report', label: 'Site Usage',
               desc: 'Nightly 8pm, plus the Saturday and month-end summaries.' },
-            { key: 'recycle_report', label: 'Recycle Month-End Report',
-              desc: 'Who the month-end recycle report email is addressed to.' },
+            { key: 'recycle_report', label: 'Shrinkage Month-End Report',
+              desc: 'Who the month-end shrinkage report email is addressed to.' },
             { key: 'expense_report', label: 'Expense Reports',
               desc: 'Where a monthly expense report goes when the DM sends one.' },
             { key: 'idea_submissions', label: 'Submit a Ticket',
@@ -46034,7 +46034,7 @@ function _recycleReportCompose() {
     const sections = RECYCLE_STORES.map(s => {
         const sRows = rows.filter(r => (r.store || '').toUpperCase() === s);
         const name = BOX_STORE_NAMES[s] || s;
-        if (!sRows.length) return `${s} - ${name}\n  No recycle requests this month.`;
+        if (!sRows.length) return `${s} - ${name}\n  No shrinkage requests this month.`;
         const counted = sum(sRows.filter(r => r.review_verdict !== 'ignore' && r.review_verdict !== 'denied'));
         const against = sum(sRows.filter(r => r.review_verdict === 'against'));
         const forUse  = sum(sRows.filter(r => r.review_verdict === 'for'));
@@ -46042,8 +46042,8 @@ function _recycleReportCompose() {
         const denied  = sum(sRows.filter(r => r.review_verdict === 'denied'));
         unreviewed += sRows.filter(r => !r.reviewed_at).length;
         grandCounted += counted; grandAgainst += against; grandFor += forUse;
-        let block = `${s} - ${name}\n  Total Recycled Cost: ${_fmtRecycleMoney(counted)}\n` +
-            `    - Recycled out of inventory (against the store): ${_fmtRecycleMoney(against)}\n` +
+        let block = `${s} - ${name}\n  Total Shrinkage Cost: ${_fmtRecycleMoney(counted)}\n` +
+            `    - Shrinkage out of inventory (against the store): ${_fmtRecycleMoney(against)}\n` +
             `    - Repurposed for store use: ${_fmtRecycleMoney(forUse)}`;
         if (ignored) block += `\n    - Not counted (cost consolidated into another SKU): ${_fmtRecycleMoney(ignored)}`;
         if (denied) block += `\n    - Not counted (request denied, item kept in inventory): ${_fmtRecycleMoney(denied)}`;
@@ -46054,15 +46054,15 @@ function _recycleReportCompose() {
         ? `\n\nNOTE: ${unreviewed} line item${unreviewed === 1 ? ' has' : 's have'} not been reviewed yet - ` +
           `their cost is included in the store totals but not in the breakdowns.`
         : '';
-    const body = `Hi,\n\nHere is the recycled inventory report for ${monthLabel}:\n\n` +
+    const body = `Hi,\n\nHere is the shrinkage report for ${monthLabel}:\n\n` +
         sections.join('\n\n') +
         `\n\nAll Stores Combined: ${_fmtRecycleMoney(grandCounted)}\n` +
-        `    - Recycled out of inventory: ${_fmtRecycleMoney(grandAgainst)}\n` +
+        `    - Shrinkage out of inventory: ${_fmtRecycleMoney(grandAgainst)}\n` +
         `    - Repurposed for store use: ${_fmtRecycleMoney(grandFor)}${warn}\n\n` +
         `Thank you,\n${userName}`;
     return {
         email: _recycleReportTo().join(','),
-        subject: `PayMore Recycle Report - ${monthLabel}`,
+        subject: `PayMore Shrinkage Report - ${monthLabel}`,
         body,
     };
 }
@@ -46191,7 +46191,7 @@ const FEATURE_CATALOG = [
     // works rather than hiding a 403.
     { key: 'tool-store-comment-drafts', label: 'Daily Store Messages',         tab: 'tools', group: 'Store Ops', def: ['district-manager'] },
     { key: 'tool-box-order',           label: 'Box Order',                     tab: 'tools', group: 'Orders', def: ['district-manager', 'ceo', 'manager', 'owner-manager'] },
-    { key: 'tool-recycle-inventory',   label: 'Recycle Inventory',             tab: 'tools', group: 'Orders', def: ['district-manager', 'ceo', 'manager', 'owner-manager', 'assistant-manager'] },
+    { key: 'tool-recycle-inventory',   label: 'Shrinkage Report',             tab: 'tools', group: 'Orders', def: ['district-manager', 'ceo', 'manager', 'owner-manager', 'assistant-manager'] },
     // The Downloads link itself: on for everyone (Ethan, 11-13). What is IN it
     // is gated per download by its own key (e.g. 'fb-lister', listed beside
     // 'b2b-capture-download' under Widgets → Operations).
@@ -48000,7 +48000,7 @@ function _jumpBuildIndex() {
 //
 // Namespaced per user. Store machines are shared and everyone signs in with a PIN
 // on the same browser, so a single 'speeksJumpPins' key meant one person's pins
-// were everyone's — the manager pinning Recycle Requests silently reordered the
+// were everyone's — the manager pinning Shrinkage Requests silently reordered the
 // box for every employee on that till. Same per-user keying the recycle seen marks
 // and the feed's dismissals already use (_recycleSeenKey, _samDismKey).
 //
@@ -56111,7 +56111,7 @@ const _QP_WSPEC = {
 // is the browser's one read of it, with cash and NP beside it, scoped by PIN
 // (see its header). One fetch, shared: _qpSnapGet caches it ten minutes and
 // every card and mini that needs it reads the same copy. The rest is reads the
-// site already makes (the Store Calendar, recycle requests, hotkeys, the feed's
+// site already makes (the Store Calendar, shrinkage requests, hotkeys, the feed's
 // own reminders, patch notes) — no new fetch for those beyond the tool's own.
 //
 // A SHELF is a ⅓ block of three one-row slots. A mini takes one slot or two
@@ -57068,8 +57068,8 @@ const QP_MINIS = {
             return { k: 'Customers · This Month', v: _qpN(tot),
                 s: (tot ? Math.round(v.r / tot * 100) + '% came back' : 'No customers yet') + (conv != null ? ' · ' + conv + '% conversion' : '') };
         } },
-    mrecycle: { label: 'Recycle Requests', sub: 'Requests waiting on a verdict', icon: _qpMI.recycle, tone: 'g', src: 'recycle', avail: () => typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('tool-recycle-inventory') && (_qpStoreSide() || _qpIsDist()),
-        draw: d => { const open = (d.rows || []).filter(r => !r.reviewed_at && !r.deleted_at); return { k: 'Recycle Requests', v: String(open.length), s: open.length ? (_qpIsDist() ? 'Waiting on your verdict' : 'Waiting on the DM') : 'Nothing waiting', go: 'openRecycleFocused()' }; } },
+    mrecycle: { label: 'Shrinkage Requests', sub: 'Requests waiting on a verdict', icon: _qpMI.recycle, tone: 'g', src: 'recycle', avail: () => typeof _jumpFeatureVisible === 'function' && _jumpFeatureVisible('tool-recycle-inventory') && (_qpStoreSide() || _qpIsDist()),
+        draw: d => { const open = (d.rows || []).filter(r => !r.reviewed_at && !r.deleted_at); return { k: 'Shrinkage Requests', v: String(open.length), s: open.length ? (_qpIsDist() ? 'Waiting on your verdict' : 'Waiting on the DM') : 'Nothing waiting', go: 'openRecycleFocused()' }; } },
     // RETIRED 2026-11-10 with SPEEKSNET Use and Live Listings (Ethan: "get rid
     // of the What's New, SPEEKSNET Use, and Live listings widget"): avail() is
     // false, so no drawer, rail or shelf offers or draws it, and a saved one is
@@ -57440,7 +57440,7 @@ Object.assign(QP_MINIS.mrecycle, { draw2: d => {
     const m = QP_MINIS.mrecycle, open = (d.rows || []).filter(r => !r.reviewed_at && !r.deleted_at)
         .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
     const age = r => { const n = r.created_at ? Math.floor((Date.now() - Date.parse(r.created_at)) / 86400000) : null; return n == null ? '' : n < 1 ? 'Today' : n + 'd'; };
-    return _qpX2.head(m, 'Recycle Requests', open.length + '<small>' + (open.length ? (_qpIsDist() ? 'waiting on your verdict' : 'waiting on the DM') : 'nothing waiting') + '</small>')
+    return _qpX2.head(m, 'Shrinkage Requests', open.length + '<small>' + (open.length ? (_qpIsDist() ? 'waiting on your verdict' : 'waiting on the DM') : 'nothing waiting') + '</small>')
         + open.slice(0, 3).map(r => _qpX2.line(r.store || '', 'grey', _qpPlain(r.description || r.sku || 'Request'), age(r))).join('')
         + (open.length > 3 ? _qpX2.cap('+' + (open.length - 3) + ' more') : '');
 } });
@@ -61802,8 +61802,8 @@ function _samReminderCfg() {
         // reply blocks nobody at all (grey, no deadline invented).
         { key: 'recycle', id: 'recycleAlertBubble', text: 'recycleAlertBubbleText',
           title: _rcDel === 'only'
-                   ? ({ edit: 'Recycle Edit Requests', both: 'Recycle Approvals' }[(_rcT && _rcT.dataset && _rcT.dataset.delkind) || ''] || 'Recycle Delete Requests')
-               : _rcReplyOnly ? 'Recycle Reply' : 'Recycle Review',
+                   ? ({ edit: 'Shrinkage Edit Requests', both: 'Shrinkage Approvals' }[(_rcT && _rcT.dataset && _rcT.dataset.delkind) || ''] || 'Shrinkage Delete Requests')
+               : _rcReplyOnly ? 'Shrinkage Reply' : 'Shrinkage Review',
           urgency: _rcDel ? 2 : 1,
           due: _rcDel ? 'Approve' : (_rcReplyOnly ? 'Reply' : 'Review'),
           cls: _rcDel ? 'sam-due-red' : (_rcReplyOnly ? 'sam-due-grey' : 'sam-due-amber'),
@@ -62129,7 +62129,7 @@ const _SAM_TEST_REMS = [
     ['expenseFile', 'd', 'Your expense report hasn’t been filed yet — email it, then mark it filed', null],
     ['gpgoals', 'd', 'LEE and MPL have no goals set for this month'],
     ['claims', 'md', '2 returns waiting on a reply · 1 eBay case escalated'],
-    ['recycle', 'md', '4 recycle requests awaiting your review'],
+    ['recycle', 'md', '4 shrinkage requests awaiting your review'],
     ['cbMatch', 'me', 'Nintendo Switch OLED White — Dana R. asked 20 days ago'],
     ['photoAlert', 'mde', '3 live listings have no pictures — a shopper sees an empty box'],
     ['recatQueue', 'me', '9 listings sit in “Other” — a shelf is suggested for each'],
