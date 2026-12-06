@@ -3782,7 +3782,10 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
   // A -CheckOut SKU is exempt, as for the restricted words.
   if (!isCheckoutSku(row.sku)) {
     const fx = functionalityFacts(extra?.functionality);
-    const broke = fx.find(f => f.value === "bad" && (f.fact === "battery" || f.fact === "power"));
+    // A text that says "does not power on" AND "fully functional" cannot make a title Broken:
+    // the Details check puts the contradiction to the store, and the title follows its answer.
+    const contra = functionalityContradicts(extra?.functionality);
+    const broke = fx.find(f => f.value === "bad" && (f.fact === "battery" || (f.fact === "power" && !contra)));
     if (broke && !BROKEN_WORD.test(title) && !/(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i.test(title)) {
       const next = `Broken ${title}`;
       const fits = next.length <= EBAY_TITLE_MAX;
@@ -4421,6 +4424,26 @@ function factsTextHash(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
   return h.toString(36) + "-" + s.length.toString(36);
+}
+
+// ⚠️ A FUNCTIONALITY TEXT THAT CONTRADICTS ITSELF IS NOT A FACT (Ethan, 2026-12-05, LEE Peavey
+// DM 112 PA speaker MO01-6404A-E10: "does not power on, so I'm unable to fully test" followed by
+// "the audio is fully functional"). One of the two sentences is wrong and nothing here can tell
+// which, so a Broken title built on the first would be a guess. Stated only: a "does not power
+// on / no power" sentence AND a "fully functional / works fine / is working" sentence in the same
+// text. A bad BATTERY beside a working display is not a contradiction and is not tested. Used by
+// the title rule (no Broken suggestion on a contradiction) and the Details check (the store
+// settles the text; the title follows on the re-check). Identical in listing-titles and
+// listing-details.
+const CONTRA_WORKS = /\b(?:fully\s+functional|(?:works?|working|functions?)\s+(?:great|fine|perfectly|well|properly|correctly)|(?:is|are)\s+(?:fully\s+)?(?:functional|working))\b/i;
+function functionalityContradicts(text: string | null | undefined): string | null {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  const off = functionalityFacts(t).find(f => f.fact === "power" && f.value === "bad");
+  if (!off) return null;
+  const w = CONTRA_WORKS.exec(t);
+  if (!w) return null;
+  return off.evidence + " … " + t.slice(Math.max(0, w.index - 20), Math.min(t.length, w.index + w[0].length + 20)).trim();
 }
 
 // ⚠️ PHOTO READS (Listing Facts slice 2). The Details check pays to look at the

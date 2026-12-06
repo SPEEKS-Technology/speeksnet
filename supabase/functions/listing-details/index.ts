@@ -344,6 +344,26 @@ function factsTextHash(s: string): string {
   return h.toString(36) + "-" + s.length.toString(36);
 }
 
+// ⚠️ A FUNCTIONALITY TEXT THAT CONTRADICTS ITSELF IS NOT A FACT (Ethan, 2026-12-05, LEE Peavey
+// DM 112 PA speaker MO01-6404A-E10: "does not power on, so I'm unable to fully test" followed by
+// "the audio is fully functional"). One of the two sentences is wrong and nothing here can tell
+// which, so a Broken title built on the first would be a guess. Stated only: a "does not power
+// on / no power" sentence AND a "fully functional / works fine / is working" sentence in the same
+// text. A bad BATTERY beside a working display is not a contradiction and is not tested. Used by
+// the title rule (no Broken suggestion on a contradiction) and the Details check (the store
+// settles the text; the title follows on the re-check). Identical in listing-titles and
+// listing-details.
+const CONTRA_WORKS = /\b(?:fully\s+functional|(?:works?|working|functions?)\s+(?:great|fine|perfectly|well|properly|correctly)|(?:is|are)\s+(?:fully\s+)?(?:functional|working))\b/i;
+function functionalityContradicts(text: string | null | undefined): string | null {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  const off = functionalityFacts(t).find(f => f.fact === "power" && f.value === "bad");
+  if (!off) return null;
+  const w = CONTRA_WORKS.exec(t);
+  if (!w) return null;
+  return off.evidence + " … " + t.slice(Math.max(0, w.index - 20), Math.min(t.length, w.index + w[0].length + 20)).trim();
+}
+
 // Functionality facts for one listing: replace what this source wrote before (a
 // changed text must not leave a stale fact behind), then write what the text
 // says now. Best-effort — a failure here never fails the check.
@@ -832,6 +852,11 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
   const cos = condText(l.html, "Cosmetic"), fun = condText(l.html, "Functionality");
   if (!cos || cos.length <= 15) out.cond.push("Cosmetic Condition");
   if ((!fun || fun.length <= 15) && !/tcg|trading card/i.test(coll + " " + sub)) out.cond.push("Functionality Condition");
+  // A Functionality text that says it does not power on AND that it is fully functional is
+  // put to the store as a text to settle (Ethan, 2026-12-05, LEE Peavey MO01-6404A-E10). Free,
+  // by code; it is a POS fix like a missing section, so it rides the same row and the same
+  // re-check. The title tool stays silent on it and follows the store's answer.
+  else { const clash = functionalityContradicts(fun); if (clash) out.cond.push("Functionality Condition contradicts itself: \"" + clash + "\""); }
 
   // ITEMS — a removal must name something listed; an addition must not be.
   const inc = included(l), inList = (x: string) => inc.some(i => squash(i).includes(squash(x)) || squash(x).includes(squash(i)));
@@ -1129,7 +1154,7 @@ async function recheck() {
       if (!l) continue;   // gone: settle closes it
       const still = (r.findings?.cond || []).filter((c: string) => {
         const t = condText(l.html, /cosmetic/i.test(c) ? "Cosmetic" : "Functionality");
-        return !t || t.length <= 15;
+        return !t || t.length <= 15 || (/contradicts itself/i.test(c) && !!functionalityContradicts(t));
       });
       const at = new Date().toISOString();
       if (!still.length) {

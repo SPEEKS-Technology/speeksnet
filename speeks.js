@@ -71271,9 +71271,14 @@ function _fqDtHtml(c, l, store, ro) {
           ${b.photo ? _dtProof(c, b.photo, b.seen) : ''}</div>`; }).join('')}</div>`;
     // ⚠️ FIXED IN THE POS, NEVER TYPED HERE (Ethan, 2026-11-30: "PayMore has good
     // built in language to select from, so we should just inform it").
-    if ((f.cond || []).length) secs += `<span class="dtk-sec">Missing From The Description — Fix In The POS</span><div class="dtk-rows">${f.cond.map(name =>
-        `<div class="dtk-row"><div class="dtk-f">${_ecEsc(name)}<span class="dtk-tag dtk-tag-miss">Missing</span></div>
-          <span class="dtk-src dtk-src-warn">Open this item in PayMore’s POS and pick the ${_ecEsc(name.toLowerCase())} from its built-in wording. Then press ${posOnly ? 'I Fixed It' : 'Save'} — it is rechecked, and closes once it shows on the listing.</span></div>`).join('')}</div>`;
+    // A contradicting Functionality text (2026-12-05) rides the same row: the store settles which
+    // sentence is true, in the POS wording, and the re-check closes it once the text agrees.
+    if ((f.cond || []).length) secs += `<span class="dtk-sec">${f.cond.some(n => /contradicts itself/i.test(n)) ? 'The Description Needs Fixing — In The POS' : 'Missing From The Description — Fix In The POS'}</span><div class="dtk-rows">${f.cond.map(name => {
+        const clash = /contradicts itself/i.test(name);
+        return clash ? `<div class="dtk-row"><div class="dtk-f">${_ecEsc(name.replace(/:.*$/, ''))}<span class="dtk-tag dtk-tag-miss">Contradicts</span></div>
+          <span class="dtk-src dtk-src-warn">The Functionality text says: ${_ecEsc(name.replace(/^[^:]*:\s*/, '').replace(/^"|"$/g, ''))}. Both cannot be true — test the item, then correct the Functionality wording in PayMore’s POS. Then press ${posOnly ? 'I Fixed It' : 'Save'} — it is rechecked, and the title follows what it says then.</span></div>`
+        : `<div class="dtk-row"><div class="dtk-f">${_ecEsc(name)}<span class="dtk-tag dtk-tag-miss">Missing</span></div>
+          <span class="dtk-src dtk-src-warn">Open this item in PayMore’s POS and pick the ${_ecEsc(name.toLowerCase())} from its built-in wording. Then press ${posOnly ? 'I Fixed It' : 'Save'} — it is rechecked, and closes once it shows on the listing.</span></div>`; }).join('')}</div>`;
     if ((f.items || []).length) secs += `<span class="dtk-sec">What’s Included</span><div class="dtk-rows">${f.items.map((it, i) => {
         const k = 'i' + i, o = off[k], add = it.move === 'add';
         return `<div class="dtk-row${o ? ' dtk-row-skip' : ''}"><div class="dtk-f">${_ecEsc(it.item)}${_dtTick(pid, k, ro)}</div>
