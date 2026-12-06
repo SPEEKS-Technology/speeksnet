@@ -115,7 +115,13 @@ const LOCATED = /\bgouge[ds]?\b|\b(dent|ding|scratch|scuff|mark|nick|scrape)\b[^
 // before SEVERE looks. A damage word outside such a clause still counts, and
 // the clause ends at ", and" / ", but" — "No manual, and the case is cracked"
 // is still a crack.
-const NOT_A_CLAIM = /\b(no|not any|without|free of|free from|(may|might|could)\s+(include|have|show)|including\s+(some\s+)?(small|minor|light|slight|possible|occasional)|(such as|like)\s+(some\s+)?(small|minor|light|slight|possible|occasional))\b[^.;]*?(?=,\s*(and|but)\b|[.;]|$)/gi;
+// "there may be small stains and/or noticeable scuffs" is the same hedge (Ethan,
+// 2026-12-05, LEE Meta Quest 3: PayMore's Good line for a headset — "The headband
+// remains in good condition with light to moderate wear, and there may be small
+// stains and/or noticeable scuffs from use" — asked for a Cosmetic Flaws photo of
+// a headset with no flaws). "May be" counts only before a hedging size word, so
+// "there may be a crack" is still a crack.
+const NOT_A_CLAIM = /\b(no|not any|without|free of|free from|(may|might|could)\s+(include|have|show)|(may|might|could)\s+(also\s+)?be\s+(some\s+)?(small|minor|light|slight|possible|occasional|noticeable)|including\s+(some\s+)?(small|minor|light|slight|possible|occasional)|(such as|like)\s+(some\s+)?(small|minor|light|slight|possible|occasional))\b[^.;]*?(?=,\s*(and|but)\b|[.;]|$)/gi;
 // The SHRINK-WRAP gone is not a flaw on the item (Ethan, 2026-10-15, LEE Payday
 // 2: "It is missing the plastic due to heavy wear" asked for a Cosmetic Flaws
 // photo — "I didn't see any cosmetic flaws"). There is nothing to photograph.
@@ -1036,6 +1042,17 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
         const lab = p.shots.map(s => s.trim()).find(s => !/^extra$/i.test(s) && shotIx(s) >= 0);
         if (lab) return (late(lab) ?? ixOf(lab)) + 0.0005;
       }
+      // ⚠️ SIDE PHOTOS STAY TOGETHER, EXTRAS INCLUDED (Ethan, 2026-12-05, the
+      // Gaming PC reorders: stores shoot the sides in a row, some of them technically
+      // extras, and the suggestion pushed the extras behind Top of PC and scattered
+      // the rest — "all side photos near each other even if some are technically
+      // extra"). A second whole view of a SIDE or CORNER slot sits beside the first;
+      // the Beats Studio Pro rule above (a second FRONT goes after the sheet's
+      // shots) is unchanged for every other view.
+      if (!p.shots.some(cushion)) {
+        const lab = p.shots.map(s => s.trim()).find(s => !/^extra$/i.test(s) && shotIx(s) >= 0 && /\b(side|corner)\b/i.test(s));
+        if (lab) return (late(lab) ?? ixOf(lab)) + 0.0005;
+      }
       return p.shots.some(cushion) ? 1499 : 1000;
     }
     const ixs = p.shots.filter(s => shotIx(s) >= 0 && !/^extra accessor/i.test(s.trim())).map(s => late(s) ?? ixOf(s));
@@ -1112,6 +1129,19 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
     // kept refusing on a box whose labelled end was shot first (OVL Galaxy S26 FE,
     // LEE Apple TV 4K) — right by the guide, not worth a card.
     if (BOX_SHEETS.has(sheet.slug)) keep(p => p.shots.length > 0 && p.shots.every(s => /^(top|bottom)( side)? of (the )?box\b/i.test(s.trim())));
+    // ⚠️ NEW IN BOX: ALL SIX SHOTS, AND THE ITEM'S MAIN PICTURE FIRST — NOTHING ELSE
+    // ABOUT THE ORDER (Ethan, 2026-12-05, BAL DeWalt DCK530P1: the check wanted
+    // photos 5 and 6 first, the store said the order was right). A sealed box's six
+    // faces have no order a buyer cares about. The store's photo 1 stays first when
+    // it shows what the item is; only when it does not does the guide's first shot
+    // lead. The other photos keep the store's order. Missing shots are still caught
+    // by the missing-shot rule — this is only the order.
+    if (sheet.slug === "new-in-box") {
+      const first = r.lead_ok ? 1 : (lead ? lead.n : order[0]);
+      const gone = order.filter(x => repeatSet.has(x));
+      order = [first, ...byN.map(p => p.n).filter(x => x !== first && !repeatSet.has(x)), ...gone.filter(x => x !== first)];
+      leadMoved = first !== 1;
+    }
   }
   // Among the photos that STAY: sending a deleted one to the end is not a
   // reorder of its own.

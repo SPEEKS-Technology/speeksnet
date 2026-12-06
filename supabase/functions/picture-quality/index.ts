@@ -396,8 +396,15 @@ type Shot = { label: string; cond: string | null; repeatable: boolean; note: str
 // the stamp a row was given before somebody edited the sheet.
 type Sheet = { slug: string; name: string; group: string | null; updated: string; versions: string[]; shots: Shot[] };
 
+// ⚠️ CHECK-ONLY SHEETS (Ethan, 2026-12-05, Mac Mini): graded against, but not live
+// in the guide. Every other reader of pg_categories (the guide editor, the Spot
+// Check ticks, the Guide Order strip) wants active = true, and an active sheet
+// shows in the editor with empty slots — Ethan has no Mac mini photos yet. So the
+// sheet stays inactive and THIS loader adds it by slug. Remove the slug from the
+// list when he uploads the photos and activates the sheet.
+const CHECK_ONLY_SHEETS = ["mac-minis"];
 async function loadSheets(): Promise<Sheet[]> {
-  const cats = await rows(`pg_categories?active=eq.true&select=id,slug,name,group_name,updated_at`);
+  const cats = await rows(`pg_categories?or=(active.eq.true,slug.in.(${CHECK_ONLY_SHEETS.join(",")}))&select=id,slug,name,group_name,updated_at`);
   const shots = await rows(`pg_shots?select=category_id,label,cond_label,repeatable,note,image_path,crucial,sort_order,updated_at&order=sort_order`);
   return cats.map((c: any) => {
     const mine = shots.filter((s: any) => s.category_id === c.id);
@@ -463,6 +470,9 @@ Rules:
 - A laptop is "windows-laptops" unless the title says Chromebook or MacBook (or it is a gaming laptop) — budget specs (Celeron, 4GB, 64GB) do not make it a Chromebook (OVL HP Stream 14, 2026-10-13: twice "no confident sheet match"). Answer with confidence "high" when this rule decides it.
 - Trading cards (Pokémon, Magic, Yu-Gi-Oh, sports cards, any TCG card) use "video-games-disk-cartridge-only" — a card is shot like a game with no case.
 - A NEW item still sealed in its retail packaging (the condition says new or sealed, or the title starts "New" and the condition does not say a used grade) uses "new-in-box" — small things on a card or blister pack too (a memory card, a cable) — except video games, which keep "video-games". "New" can be part of a product's NAME: the New Nintendo 2DS XL and New Nintendo 3DS are used consoles when the condition says Good, Fair or the like, and use their own sheet (MPL, 2026-12-01).
+- An Apple Mac mini (any year, M-series or Intel) uses "mac-minis", not "mini-pcs" — its best first photo is the top of the unit (Ethan, 2026-12-05).
+- A video capture card, or any add-in card (sound, network, PCIe, a card that plugs into a PC), is shot like a graphics card: "graphics-cards" (Ethan, 2026-12-05: relate the capture card to the GPU sheet).
+- An item that is new but opened — "open box" in the title or collections, or CONDITION Flawless with its box listed in INCLUDED — uses "new-open-box", not "small-medium-misc-items" (MPL Milwaukee M18 vacuum pump, 2026-12-05: "new open box", Flawless).
 - An item with no sheet of its own uses the CLOSEST similar sheet — a mirrorless or DSLR camera uses "point-and-shoot-cameras", a tablet-like device uses a tablet sheet. Use "small-medium-misc-items" only when nothing on the list is similar.
 - If you cannot tell what the item is, return null with confidence "low".`;
 
