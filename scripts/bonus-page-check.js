@@ -39,9 +39,9 @@ t('Feature Access can hide it, and its default is the same three roles', functio
     return e.def.slice().sort().join(',') === 'ceo,district-manager,manager' ? true : e.def.join(',');
 });
 
-t('the store dropdown opts out of the site\'s dropdown upgrader (its face rendered 0x0 here and hid the switcher)', function () {
+t('the store dropdown is the site own kind (kpi-select, upgraded to the common face), not opted out', function () {
     var sel = document.getElementById('bonus-store');
-    return sel.getAttribute('data-dd') === 'off' ? true : 'no data-dd="off"';
+    return sel.classList.contains('kpi-select') && sel.getAttribute('data-dd') !== 'off' ? true : sel.className;
 });
 t('the reset control is a red button that says Reset', function () {
     var b = document.getElementById('bonus-reset');

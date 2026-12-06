@@ -128,7 +128,7 @@ t('bonusBase: the same rule the Settings example uses', function () {
 // ---- what is drawn ----------------------------------------------------------
 document.body.insertAdjacentHTML('beforeend',
     '<div id="bonusModal"><span id="bonus-sub"></span><div id="bonus-tabs" style="display:none"><button class="tab-btn" data-v="bonus"></button><button class="tab-btn" data-v="settings"></button></div>' +
-    '<select id="bonus-store" data-dd="off" style="display:none"></select><button id="bonus-reset" style="display:none"></button><div id="bonus-body"></div></div>');
+    '<select id="bonus-store" style="display:none"></select><button id="bonus-reset" style="display:none"></button><div id="bonus-body"></div></div>');
 
 function payload(canSettings, stores) {
     var one = function (g) { return { goal: g, np: 45500, sales: 128000, npThrough: '2026-12-04', reviews: 46, reviewsAsOf: '2026-12-04', recycled: 300, recycledPending: 120, recycledPendingLines: 2, inStockValue: 24000, inStockAsOf: '2026-12-04', saved: { rating: 4.8, aged: 44 }, team: team(true) }; };
@@ -165,7 +165,7 @@ t('picking a store loads that store\'s numbers', function () {
 t('the headline, the four gates and the three scorecard rows are drawn', function () {
     load(payload(false, ['LEE']), 'LEE');
     var x = text();
-    var need = ['Team bonus if the month ended today', 'Gates', 'New 5-star reviews', 'Google rating', 'Net profit % of sales', 'Net profit reaches your goal', 'Net Profit Goal', 'Scorecard', 'Unlisted value, last day', 'Stock over 30 days', 'Recycled cost'];
+    var need = ['Team bonus if the month ends at this pace', 'Gates', 'New 5-star reviews', 'Google rating', 'Net profit % of sales', 'Net profit reaches your goal', 'Net Profit Goal', 'Scorecard', 'Unlisted value, last day', 'Stock over 30 days', 'Recycled cost'];
     for (var i = 0; i < need.length; i++) if (x.indexOf(need[i]) < 0) return 'missing: ' + need[i];
     return /4 of 4 passed/.test(x) ? true : 'gates summary: ' + x.slice(0, 200);
 });
@@ -223,7 +223,7 @@ t('editing a number moves the headline; Back To Live undoes it', function () {
     if (/vs\. live/.test(after)) return 'the vs. live line is still there';
     if (document.getElementById('bonus-reset').style.display === 'none') return 'Back To Live hidden';
     bonusBackToLive();
-    return _bnCur.unl === 24000 && /if the month ended today/.test(document.getElementById('bn-hero').textContent) ? true : 'not restored';
+    return _bnCur.unl === 24000 && /if the month ends at this pace/.test(document.getElementById('bn-hero').textContent) ? true : 'not restored';
 });
 t('an edited box is marked changed, and Reset puts one field back', function () {
     load(payload(false, ['LEE']), 'LEE');
@@ -271,7 +271,7 @@ t('no sign of a half-pay setting on the Settings page; the goal gate is there', 
     bonusPickTab('settings');
     var x = text();
     if (/half pay/i.test(x) || /Half-pay/i.test(x)) return 'half-pay still mentioned';
-    return /Net profit reaches/.test(x) && /% of goal/.test(x) && /Part-time staff get/.test(x) && /Lowest the scorecard can go/.test(x) ? true : x.slice(0, 200);
+    return /Net profit reaches/.test(x) && /% of goal/.test(x) && /Part-time staff get/.test(x) && !/Lowest the scorecard can go|Scorecard Limits/.test(x) ? true : x.slice(0, 200);
 });
 t('Settings: changing a box marks it, counts it, and updates the example', function () {
     load(payload(true, ['OVL']), 'OVL');
@@ -334,4 +334,26 @@ t('stock over 30 days always starts blank, even if a number was saved before, an
     bonusInput({ dataset: { bk: 'aged' }, value: '38', type: 'number' });
     var calls = spyFetch(function () { bonusCommit({ dataset: { bk: 'aged' } }); });
     return calls.length === 0 ? true : JSON.stringify(calls);
+});
+
+t('net profit and net sales start at the month-end TRACKING, not month-to-date', function () {
+    var p = payload(false, ['LEE']); var sd = p.byStore.LEE; sd.npTrack = 52000; sd.salesTrack = 147000; sd.daysThru = 4; sd.daysInMonth = 31;
+    load(p, 'LEE');
+    var x = text();
+    return _bnCur.np === 52000 && _bnCur.sales === 147000 && /Net profit tracking/.test(x) && /Net sales tracking/.test(x) && /Month-end pace · Through Dec 4/.test(x) && !/so far/.test(x) ? true : _bnCur.np + ' / ' + _bnCur.sales;
+});
+t('Settings: manager says per person, part-time says what it is a share of, no "no cap", no scorecard limits', function () {
+    load(payload(true, ['OVL']), 'OVL');
+    bonusPickTab('settings');
+    var h = BODY().innerHTML;
+    if (/no cap/i.test(h)) return '"no cap" still there';
+    if (!/Manager earns<\/div><div class="sb">Per person/.test(h)) return 'manager is not per person';
+    return /full-time person in that role earns \(50 = half\)/.test(h) ? true : 'part-time wording';
+});
+t('Settings: every box is built in the same three slots so they line up', function () {
+    load(payload(true, ['OVL']), 'OVL');
+    bonusPickTab('settings');
+    var w = BODY().querySelectorAll('.bn-in');
+    for (var i = 0; i < w.length; i++) if (w[i].querySelectorAll('i').length !== 2 || w[i].querySelectorAll('input').length !== 1) return 'box ' + i + ' is not prefix/box/unit';
+    return w.length > 30 ? true : w.length + ' boxes';
 });

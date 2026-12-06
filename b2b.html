@@ -9,7 +9,7 @@
        styles.css (loaded next) restores their display:flex + off-canvas positioning. */
     .goals-side-panel, .checklist-side-panel { display: none; }
   </style>
-  <link rel="stylesheet" href="styles.css?v=20261206d">
+  <link rel="stylesheet" href="styles.css?v=20261206e">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <!-- Home-screen app + phone alerts (Alerts Hub, 2026-11-20). iOS reads the apple-* tags, Android the manifest. -->
   <link rel="manifest" href="manifest.json">
@@ -20,7 +20,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.0.0"></script>
-  <script src="speeks.js?v=20261206d" defer></script>
+  <script src="speeks.js?v=20261206e" defer></script>
 </head>
 <body class="preload">
 
@@ -1090,7 +1090,7 @@
         <button class="tab-btn active" data-v="bonus" onclick="bonusPickTab('bonus')">Bonus</button>
         <button class="tab-btn" data-v="settings" onclick="bonusPickTab('settings')">Settings</button>
       </div>
-      <select class="bn-sel" id="bonus-store" data-dd="off" style="display:none;" onchange="bonusPickStore(this.value)" aria-label="Store"></select>
+      <select class="kpi-select" id="bonus-store" style="display:none;" onchange="bonusPickStore(this.value)" aria-label="Store"></select>
       <button class="bn-btn bn-reset" id="bonus-reset" style="display:none;" onclick="bonusBackToLive()">Reset</button>
     </div>
     <div class="manage-content"><div id="bonus-body"><div class="status-message">Loading the Bonus Calculator…</div></div></div>

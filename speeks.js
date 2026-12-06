@@ -36242,7 +36242,7 @@ const BONUS_DEFAULTS = {
 };
 const BONUS_KEYS = ['np', 'sales', 'rev', 'rat', 'rec', 'unl', 'aged'];
 const BONUS_TYPED = { rat: 'rating' };   // input key -> POST field (saved on its own when a manager enters it). Stock over 30 days is deliberately NOT here: it starts blank every visit (Ethan 2026-12-05).
-const BONUS_LABEL = { np: 'Net profit so far', sales: 'Net sales so far', rev: 'New 5-star reviews', rat: 'Google rating', rec: 'Recycled cost', unl: 'Unlisted value, last day', aged: 'Stock over 30 days' };
+const BONUS_LABEL = { np: 'Net profit tracking', sales: 'Net sales tracking', rev: 'New 5-star reviews', rat: 'Google rating', rec: 'Recycled cost', unl: 'Unlisted value, last day', aged: 'Stock over 30 days' };
 const BONUS_UNIT = { np: ['$', ''], sales: ['$', ''], rec: ['$', ''], unl: ['$', ''], aged: ['', '%'], rev: ['', ''], rat: ['', ''] };
 const BONUS_STEP = { np: 500, sales: 1000, rev: 1, rat: 0.1, rec: 50, unl: 500, aged: 1 };
 const BONUS_NAMES = { mgr: 'Manager rate', asm: 'ASM rate', buy: 'Buyer rate', ptShare: 'Part-time share', over: 'Over-goal multiplier', goalGate: 'Goal gate', rev: '5-star reviews gate', rat: 'Google rating gate', mar: 'NP % of sales gate', scMin: 'Scorecard minimum', scMax: 'Scorecard maximum' };
@@ -36308,7 +36308,8 @@ function _bnTeam(sd) {
 }
 function _bnLiveFor(store) {
     const sd = _bn.byStore[store], sv = sd.saved || {};
-    return { goal: sd.goal, np: sd.np, sales: sd.sales, rev: sd.reviews, rec: sd.recycled,
+    // Net profit and net sales are the month-END TRACKING (the Net Profit tab's pace), not month-to-date.
+    return { goal: sd.goal, np: sd.npTrack != null ? sd.npTrack : sd.np, sales: sd.salesTrack != null ? sd.salesTrack : sd.sales, rev: sd.reviews, rec: sd.recycled,
         rat: sv.rating == null ? null : Number(sv.rating), aged: null,   // always starts blank; the manager types it from the POS Live Product page
         // Unlisted = Day End's in-stock value, the same number the weekly Sales Summary is keyed from. (Ethan 2026-12-05)
         unl: sd.inStockValue == null ? null : Number(sd.inStockValue) };
@@ -36360,7 +36361,7 @@ function _bnInfo(k, r, S) {
     if (k === 'unl') return [_bnCur.unl == null ? '<span class="bn-pill zero">Enter</span>' : _bnPillP(r.p.unl), _bnCur.unl == null ? 'No Day End report yet this month' : _bnNext(S, 'unl') + (sd.inStockAsOf ? ' · Through ' + _bnShortDate(sd.inStockAsOf) : '')];
     if (k === 'aged') return [_bnCur.aged == null ? '<span class="bn-pill zero">Enter</span>' : _bnPillP(r.p.aged), _bnCur.aged == null ? 'Get this from the POS Live Product page' : _bnNext(S, 'aged')];
     if (k === 'rec') return [_bnPillP(r.p.rec), (r.recPct == null ? '' : r.recPct.toFixed(2) + '% of sales') + (_bn.today ? ' · Through ' + _bnShortDate(_bn.today) : '')];
-    if (k === 'np') return ['', sd.npThrough ? 'Through ' + _bnShortDate(sd.npThrough) : 'No net profit yet this month'];
+    if (k === 'np' || k === 'sales') return ['', sd.npThrough ? 'Month-end pace · Through ' + _bnShortDate(sd.npThrough) : 'No sales yet this month'];
     return ['', ''];
 }
 const _bnPillG = ok => `<span class="bn-pill ${ok ? 'ok' : 'no'}">${ok ? 'Pass' : 'Miss'}</span>`;
@@ -36450,7 +36451,7 @@ function _bnHero(r, rl, S) {
         const first = p.name ? escapeHtml(String(p.name).split(' ')[0]) : '';
         return '<div class="bn-person"><b>' + _bnMoney(p.amt) + '</b><span>' + p.role + (first ? ' · ' + first : '') + '' + '</span></div>';
     }).join('');
-    return '<div class="bn-hero"><div><div class="bn-big">' + _bnMoney(r.total) + '</div><div class="bn-muted">Team bonus ' + (chg ? 'at these numbers' : 'if the month ended today') + '</div>' +
+    return '<div class="bn-hero"><div><div class="bn-big">' + _bnMoney(r.total) + '</div><div class="bn-muted">Team bonus ' + (chg ? 'at these numbers' : 'if the month ends at this pace') + '</div>' +
 '</div><div class="bn-people">' + people + '</div></div><div class="bn-next">' + next + '</div>';
 }
 const _bnHd = r => [Object.values(r.g).filter(Boolean).length + ' of 4 passed', Math.round(r.att * 100) + '% of goal', Math.round(r.card * 100) + '% of the bonus'];
@@ -36462,7 +36463,7 @@ function _bnBonusHTML() {
         '<div class="bn-sec"><div class="bn-sh"><span>1 · Gates</span><span class="r" id="bn-hd0">' + h[0] + '</span></div>' +
         _bnRow('rev', 'New 5-star reviews', r, S) + _bnRow('rat', 'Google rating', r, S) + _bnRow('mar', 'Net profit % of sales', r, S) + _bnRow('att', 'Net profit reaches your goal', r, S) + '</div>' +
         '<div class="bn-sec"><div class="bn-sh"><span>2 · Net Profit Goal</span><span class="r" id="bn-hd1">' + h[1] + '</span></div><div id="bn-prog" class="bn-progwrap">' + _bnProg(r, S) + '</div>' +
-        _bnRow('np', 'Net profit so far', r, S) + _bnRow('sales', 'Net sales so far', r, S) + _bnRow('goal', 'Goal, set by the DM', r, S) + '</div>' +
+        _bnRow('np', 'Net profit tracking', r, S) + _bnRow('sales', 'Net sales tracking', r, S) + _bnRow('goal', 'Goal, set by the DM', r, S) + '</div>' +
         '<div class="bn-sec"><div class="bn-sh"><span>3 · Scorecard</span><span class="r" id="bn-hd2">' + h[2] + '</span></div>' +
         _bnRow('unl', 'Unlisted value, last day', r, S) + _bnRow('aged', 'Stock over 30 days', r, S) + _bnRow('rec', 'Recycled cost', r, S) + '</div>';
 }
@@ -36522,7 +36523,7 @@ async function bonusSaveInput(k) {
 // ---- Settings view (DM / CEO) ----------------------------------------------
 const _bnGet = (o, path) => path.split('.').reduce((a, k) => a[k], o);
 function _bnSetP(o, path, v) { const ks = path.split('.'), last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v; }
-const _bnIn = (path, l, r, step) => '<span class="bn-in" id="bn-w-' + path + '">' + l + '<input type="number" data-sp="' + path + '" value="' + _bnGet(_bnDraft, path) + '" step="' + (step || 1) + '" oninput="bonusSettingsInput(this)" aria-label="' + path + '">' + r + '</span>';
+const _bnIn = (path, l, r, step) => '<span class="bn-in" id="bn-w-' + path + '"><i>' + l + '</i><input type="number" data-sp="' + path + '" value="' + _bnGet(_bnDraft, path) + '" step="' + (step || 1) + '" oninput="bonusSettingsInput(this)" aria-label="' + path + '"><i>' + r + '</i></span>';
 const _bnSRow = (label, sub, inp) => '<div class="bn-srow"><div><div class="lb">' + label + '</div><div class="sb">' + sub + '</div></div>' + inp + '</div>';
 function _bnLadder(k, title, sub, l, r, step) {
     const rows = _bnDraft[k].map((x, i) => '<div class="bn-lad"><span>Up to</span>' + _bnIn(k + '.' + i + '.0', l, r, step) + '<span class="arr">earns</span>' + _bnIn(k + '.' + i + '.1', '', 'points') + '</div>').join('');
@@ -36545,13 +36546,11 @@ function _bnLogHTML() {
 function _bnSettingsHTML() {
     return '<div class="bn-flash" id="bn-flash"></div><div class="bn-grid"><div>' +
         '<div class="bn-sec"><div class="bn-sh"><span>Who Gets Paid</span><span class="r">Share of the store\'s net profit</span></div>' +
-        _bnSRow('Manager earns', 'Of the bonus base net profit', _bnIn('mgr', '', '%', '0.05')) + _bnSRow('ASM earns', 'Per person', _bnIn('asm', '', '%', '0.05')) + _bnSRow('Each buyer earns', 'Per person', _bnIn('buy', '', '%', '0.05')) + _bnSRow('Part-time staff get', 'Of the full amount', _bnIn('ptShare', '', '%')) + '</div>' +
+        _bnSRow('Manager earns', 'Per person', _bnIn('mgr', '', '%', '0.05')) + _bnSRow('ASM earns', 'Per person', _bnIn('asm', '', '%', '0.05')) + _bnSRow('Each buyer earns', 'Per person', _bnIn('buy', '', '%', '0.05')) + _bnSRow('Part-time staff get', 'Of what a full-time person in that role earns (50 = half)', _bnIn('ptShare', '', '%')) + '</div>' +
         '<div class="bn-sec"><div class="bn-sh"><span>Beating The Goal</span><span class="r">How the NP goal pays</span></div>' +
-        _bnSRow('Net profit over the goal counts', 'Every extra dollar, no cap', _bnIn('over', '', 'times')) + '</div>' +
+        _bnSRow('Net profit over the goal counts', '', _bnIn('over', '', 'times')) + '</div>' +
         '<div class="bn-sec"><div class="bn-sh"><span>Gates</span><span class="r">Miss one and there is no bonus</span></div>' +
         _bnSRow('Net profit reaches', 'Of the store\'s goal', _bnIn('goalGate', '', '% of goal')) + _bnSRow('New 5-star Google reviews, at least', 'This month', _bnIn('rev', '', 'reviews')) + _bnSRow('Google rating, at least', 'Store rating on Google', _bnIn('rat', '', 'stars', '0.1')) + _bnSRow('Net profit, at least', 'Of net sales', _bnIn('mar', '', '%')) + '</div>' +
-        '<div class="bn-sec"><div class="bn-sh"><span>Scorecard Limits</span><span class="r">Starts at 100%, points move it</span></div>' +
-        _bnSRow('Lowest the scorecard can go', '0 means points can wipe out the bonus', _bnIn('scMin', '', '%')) + _bnSRow('Highest it can go', 'Caps the bonus', _bnIn('scMax', '', '%')) + '</div>' +
         _bnLadder('unl', 'Unlisted Value, Last Day', 'Lower is better', '$', '', '500') + _bnLadder('aged', 'Stock Over 30 Days', 'Lower is better', '', '%') + _bnLadder('rec', 'Recycled Cost', 'As % of net sales', '', '%', '0.05') +
         '</div><div class="bn-side"><div class="bn-card"><h4>What This Pays</h4><div id="bn-ex">' + _bnExample() + '</div></div><div class="bn-card"><h4>Recent Changes</h4><div id="bn-log">' + _bnLogHTML() + '</div></div></div></div>' +
         '<div class="bn-bar"><span class="msg" id="bn-msg">No changes</span><span class="btns"><button class="bn-btn" id="bn-discard" onclick="bonusSettingsDiscard()">Discard</button><button class="bn-save" onclick="bonusSettingsSave()">Save Settings</button></span></div>';
@@ -36614,7 +36613,9 @@ function bonusRender() {
     const tabs = document.getElementById('bonus-tabs'); if (tabs) { tabs.style.display = canSet ? 'inline-flex' : 'none'; tabs.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.v === _bnView)); }
     const sel = document.getElementById('bonus-store');
     if (sel) {
-        sel.style.display = multi && _bnView === 'bonus' ? 'inline-block' : 'none';
+        const showSel = multi && _bnView === 'bonus';
+        sel.style.display = showSel ? 'inline-block' : 'none';
+        if (typeof _ddMirrorGate === 'function') _ddMirrorGate(sel, showSel);   // the dropdown face is born hidden otherwise
         sel.innerHTML = _bn.stores.map(s => '<option value="' + s + '"' + (s === _bnStore ? ' selected' : '') + '>' + s + '</option>').join('');
     }
     const sub = document.getElementById('bonus-sub');

@@ -19,9 +19,13 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 //
 // WHERE EACH NUMBER COMES FROM
 //   NP goal          monthly_np_goals (Month Setup)
-//   NP, net sales    daily_np summed for the month. np-sync mirrors the NP tab
-//                    every 15 min; shipping cost is still NULL on the last day
-//                    or so, so month-to-date NP runs a little high until final.
+//   NP, net sales    daily_np summed for the month, returned as month-to-date
+//                    (np, sales) AND as month-END TRACKING (npTrack, salesTrack):
+//                    month-to-date over the days that carry sales, times the days
+//                    in the month, the same pace the Net Profit tab shows. The
+//                    tool scores the TRACKING. np-sync mirrors the NP tab every
+//                    15 min; shipping cost is NULL on the last day or so, so NP
+//                    runs a little high until final.
 //   5-star reviews   day_end_facts.five_star_mtd, the latest row AFTER the 1st.
 //                    The row dated the 1st is last month's closing count (the
 //                    report describes the previous evening), so it is skipped.
@@ -253,11 +257,26 @@ Deno.serve(async (req: Request) => {
       })
       .filter(Boolean)
       .sort((a: any, b: any) => ["Manager", "ASM", "Buyer"].indexOf(a.role) - ["Manager", "ASM", "Buyer"].indexOf(b.role));
+    // Month-end TRACKING, the way the Net Profit tab does it: month-to-date over the days that carry
+    // sales, times the days in the month. "Days Thru" is the last day with sales, so a day that has
+    // not rung anything yet never drags the pace down (netprofit-sheet.gs, "npFixTracking").
+    const withSales = np.filter((r: any) => Number(r.sales) > 0).map((r: any) => String(r.date)).sort();
+    const through = withSales.length ? withSales[withSales.length - 1] : null;
+    const upTo = np.filter((r: any) => through && String(r.date) <= through);
+    const npMtd = upTo.reduce((a: number, r: any) => a + (Number(r.np) || 0), 0);
+    const salesMtd = upTo.reduce((a: number, r: any) => a + (Number(r.sales) || 0), 0);
+    const daysThru = through ? Number(through.slice(8, 10)) : 0;
+    const daysInMonth = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+    const track = (v: number) => (daysThru > 0 ? round2((v / daysThru) * daysInMonth) : 0);
     byStore[s] = {
       goal: Number((goalQ.data || []).find((g: any) => g.store === s)?.np_goal) || 0,
-      np: round2(np.reduce((a: number, r: any) => a + (Number(r.np) || 0), 0)),
-      sales: round2(np.reduce((a: number, r: any) => a + (Number(r.sales) || 0), 0)),
-      npThrough: np.length ? np.map((r: any) => r.date).sort().pop() : null,
+      np: round2(npMtd),
+      sales: round2(salesMtd),
+      npTrack: track(npMtd),
+      salesTrack: track(salesMtd),
+      daysThru,
+      daysInMonth,
+      npThrough: through,
       reviews: rev ? Number(rev.five_star_mtd) : 0,
       reviewsAsOf: rev ? rev.date : null,
       recycled: round2(cost),
