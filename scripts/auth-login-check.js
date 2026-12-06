@@ -48,16 +48,15 @@ t('login sends the PIN in a text/plain POST body, never the URL', function () {
     });
 });
 
-t('a wrong PIN is a plain 401, not legacy', function () {
+t('a wrong PIN is a plain 401', function () {
     return _authCall('login', { pin: '2222' }).then(function (r) {
-        return (!r.legacy && r.status === 401) || JSON.stringify(r);
+        return (r.status === 401 && r.legacy === undefined) || JSON.stringify(r);
     });
 });
 
-t('the old function (400 Expected array) is reported as legacy', function () {
-    return _authCall('login', { pin: '9999' }).then(function (r) {
-        return r.legacy === true || JSON.stringify(r);
-    });
+// SN-1056: the legacy fallback is gone, so a 400 "Expected array" is just an error.
+t('no legacy fallback is left in the sign-in code', function () {
+    return (typeof _authLegacyGet === 'undefined') || '_authLegacyGet still exists';
 });
 
 t('_authStripPins removes every pin and drops test_users', function () {
@@ -68,22 +67,16 @@ t('_authStripPins removes every pin and drops test_users', function () {
 });
 
 // One test, run in order, because both halves move the same sessionStorage PIN.
-t('the roster cache never holds a pin — new function and legacy', function () {
+t('the roster cache never holds a pin', function () {
     var before = sessionStorage.getItem('speeksUserPin');
     var restore = function (v) { if (before === null) sessionStorage.removeItem('speeksUserPin'); else sessionStorage.setItem('speeksUserPin', before); return v; };
     sessionStorage.setItem('speeksUserPin', '1111');
     return _authFetchRoster().then(function (full) {
         if (!full || !full.can_manage || full.users[0].pin !== '1111') return 'manager did not get the full roster back: ' + JSON.stringify(full);
         var c = localStorage.getItem('speeksAuthCache') || '';
-        if (c.indexOf('"pin"') !== -1) return 'cache holds a pin (new function): ' + c;
+        if (c.indexOf('"pin"') !== -1) return 'cache holds a pin: ' + c;
         if (c.indexOf('Ethan') === -1) return 'cache not written: ' + c;
-        sessionStorage.setItem('speeksUserPin', '9999');
-        return _authFetchRoster().then(function (legacy) {
-            if (!legacy || legacy.users[0].name !== 'Legacy Person') return 'legacy roster not read: ' + JSON.stringify(legacy);
-            var c2 = localStorage.getItem('speeksAuthCache') || '';
-            if (c2.indexOf('"pin"') !== -1) return 'cache holds a pin (legacy): ' + c2;
-            return true;
-        });
+        return true;
     }).then(restore, function (e) { restore(); return String(e); });
 });
 
