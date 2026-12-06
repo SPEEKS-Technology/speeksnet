@@ -757,9 +757,21 @@ function planBlank(field: string, ans: any, hidden: string, ok: (n: number) => b
   return { field, mode: "manual", note: "Nothing to suggest — type it from the item." };
 }
 
+// ⚠️ A BAD IMEI MAKES A CELLULAR WATCH OR TABLET WI-FI ONLY (Ethan, 2026-12-05, LEE
+// MO01-6366A-E2 Galaxy Watch6 SM-R935U: the caseback reads LTE and prints an IMEI, the
+// store listed it "WiFi Only" because "the device IMEI is not good" — "Yes, Wi-Fi
+// Only"). The photo is right about the hardware; PayMore sells a unit whose cellular
+// side cannot be activated as Wi-Fi Only. So when the LISTING ITSELF says the IMEI is
+// bad (Functionality text, by code), a Wi-Fi-Only -> LTE/Cellular correction is
+// dropped. Stated only: if the listing does not say it, the finding stands and the
+// store adds the line to the Functionality text instead.
+const BAD_IMEI = /\b(?:bad|blacklisted|blocked|unclean|financed)\s+imei\b|\bnot\s+(?:a\s+)?(?:clean|good)\s+imei\b|\bimei\b[^.\n]{0,30}\b(?:bad|blacklisted|blocked|not\s+(?:clean|good))\b/i;
+const wifiToCellular = (says: string, shows: string) => /wi-?\s?fi/i.test(says) && /\b(?:lte|cellular|[345]g)\b/i.test(shows);
+
 function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: boolean[]) {
   const ok = (k: number) => Number.isInteger(k) && k >= 1 && k <= photosOk.length && photosOk[k - 1];
   const fs = facts(l), le = listEntries(l.mfs);
+  const badImei = BAD_IMEI.test(condText(l.html, "Functionality") || "");
   const out: any = { wrong: [], blanks: [], auto: [], cond: [], items: [], self: [], relist: null, dropped: [] };
   // Hand-made listings (no PayMore spec table: the PayMore Certified cables,
   // the bargain bins) are not PayMore's template — nothing here applies.
@@ -778,6 +790,7 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
     const why = !ok(w.photo) ? "photo number not a loaded photo" : !String(w.seen || "").trim() ? "no quoted sighting"
       : squash(w.listing_says) === squash(w.photo_shows) ? "same value written differently"
       : /\(|\b(lighter|darker|ish)\b/i.test(w.photo_shows) ? "a description, not a value"
+      : badImei && wifiToCellular(String(w.listing_says), String(w.photo_shows)) ? "the listing says the IMEI is bad, so Wi-Fi Only is right"
       // Photo test 3, the Nacon: a Title finding that replaces the WHOLE title.
       : isTitle && squash(w.listing_says).length >= squash(l.title).length * 0.6 ? "replaces the whole title"
       : isTitle && !squash(l.title).includes(squash(w.listing_says)) ? "the title does not say that"

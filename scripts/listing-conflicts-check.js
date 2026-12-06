@@ -1,0 +1,120 @@
+// Listing Facts, slice 3 (docs/plans/listing-facts.md): "This Listing Disagrees
+// With Itself" — conflictsFor in listing-review, lifted whole from the source.
+//
+//  1. factsTextHash / BROKEN_WORD are the SAME functions as listing-titles' copies.
+//  2. A stated bad battery / no power against a title with no broken word.
+//  3. A stated good battery against a BATT title; a stated lock the title omits.
+//  4. What it must NOT do: repeat a finding the Title box already carries, fire on
+//     a -CheckOut SKU, trust a photo read for a title that has since changed, or
+//     repeat what an open Details box already lists.
+//  5. The renderer in speeks.js and the card field are wired.
+//
+// Run: node scripts/listing-conflicts-check.js
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const fn = f => fs.readFileSync(path.join(root, 'supabase', 'functions', f, 'index.ts'), 'utf8').replace(/\r\n/g, '\n');
+const review = fn('listing-review'), titles = fn('listing-titles');
+const front = fs.readFileSync(path.join(root, 'speeks.js'), 'utf8').replace(/\r\n/g, '\n');
+
+let fails = 0;
+const ok = (c, l, g) => { console.log('  ' + (c ? 'PASS ' : 'FAIL ') + l + (g === undefined ? '' : '   ' + g)); if (!c) fails++; };
+
+const i = review.indexOf('function factsTextHash'), j = review.indexOf('async function loadFacts');
+if (i < 0 || j < 0) throw new Error('could not slice the conflicts block');
+const block = review.slice(i, j)
+    .replace('function factsTextHash(s: string): string', 'function factsTextHash(s)')
+    .replace(/^type FactRow.*$/m, '').replace(/^type Conflict.*$/m, '')
+    .replace('function conflictsFor(title: string, sku: string, facts: FactRow[] | undefined, lt: any, dt: any): Conflict[]', 'function conflictsFor(title, sku, facts, lt, dt)')
+    .replace('const out: Conflict[] = [];', 'const out = [];')
+    .replace('new Set<string>(', 'new Set(')
+    .replace('(f: any) =>', '(f) =>')
+    .replace('const when = (f: FactRow) =>', 'const when = (f) =>')
+    .replace('const has = (re: RegExp) =>', 'const has = (re) =>')
+    .replace('const sq = (x: string) =>', 'const sq = (x) =>')
+    .replace(/\(lt\?\.findings \|\| \[\]\)\.map\(\(f: any\)/, '(lt?.findings || []).map((f)');
+const X = new Function(block + '\nreturn { conflictsFor, factsTextHash, BROKEN_WORD };')();
+
+console.log('\n== 1. Shared helpers match listing-titles ==');
+const th = titles.slice(titles.indexOf('function factsTextHash'));
+const hashT = new Function(th.slice(0, th.indexOf('\n}\n') + 3).replace('function factsTextHash(s: string): string', 'function factsTextHash(s)') + '\nreturn factsTextHash;')();
+for (const s of ['', 'Apple iPhone 11 64GB', 'AT&T Galaxy S21 (Bad Batt)'])
+    ok(hashT(s) === X.factsTextHash(s), 'same hash for ' + JSON.stringify(s));
+const bw = titles.match(/const BROKEN_WORD = (.*);/)[1], bw2 = review.match(/const BROKEN_WORD = (.*);/)[1];
+ok(bw === bw2, 'BROKEN_WORD source is identical in both', bw === bw2 ? '' : bw + ' vs ' + bw2);
+
+const F = (fact, value, evidence, extra) => Object.assign({ product_id: 'p', fact, value, evidence, source: 'functionality-text', content_hash: 'x', seen_at: '2026-12-05T10:00:00Z' }, extra || {});
+const run = (title, facts, lt, dt, sku) => X.conflictsFor(title, sku === undefined ? 'MO01-1' : sku, facts, lt || null, dt || null);
+
+console.log('\n== 2. Bad battery / no power vs a title with no broken word ==');
+let r = run('Apple iPhone XS Max 64GB A1921', [F('battery', 'bad', 'bad battery')]);
+ok(r.length === 1 && r[0].with === 'Title' && r[0].owner === 'Title' && /bad battery/.test(r[0].says), 'bad battery, no Broken in the title -> one row', JSON.stringify(r[0] && r[0].says));
+ok(r[0] && r[0].when === '2026-12-05', 'the row says when the fact was read');
+r = run('Apple iPhone XS Max 64GB A1921', [F('power', 'bad', 'no power')]);
+ok(r.length === 1, 'no power, nothing in the title -> one row');
+ok(run('Broken Apple iPhone XS Max', [F('battery', 'bad', 'bad battery')]).length === 0, 'title already says Broken -> nothing');
+ok(run('Apple iPhone XS Max For Parts', [F('battery', 'bad', 'bad battery')]).length === 0, 'For Parts -> nothing');
+ok(run('Apple iPhone XS Max No Power', [F('power', 'bad', 'no power')]).length === 0, 'title says No Power -> nothing');
+
+console.log('\n== 3. Good battery vs BATT; a lock the title omits ==');
+r = run('Apple iPhone 11 BATT 64GB', [F('battery', 'ok', 'battery 100%')]);
+ok(r.length === 1 && /battery is bad/.test(r[0].against), 'battery ok vs BATT -> one row');
+ok(run('Apple iPhone 11 64GB', [F('battery', 'ok', 'battery 100%')]).length === 0, 'battery ok, title silent -> nothing');
+r = run('Apple iPhone 11 64GB', [F('locked', 'bad', 'iCloud locked')]);
+ok(r.length === 1 && /lock/.test(r[0].against), 'stated lock, title silent -> one row');
+ok(run('Apple iPhone 11 iCloud Locked', [F('locked', 'bad', 'iCloud locked')]).length === 0, 'title says iCloud -> nothing');
+
+console.log('\n== 4. What it must not do ==');
+ok(run('Apple iPhone XS Max', [F('battery', 'bad', 'bad battery')], { findings: [{ code: 'condition-missing' }] }).length === 0, 'the Title box already carries condition-missing -> not repeated');
+ok(run('Apple iPhone 11 BATT', [F('battery', 'ok', 'battery 100%')], { findings: [{ code: 'condition-conflict' }] }).length === 0, 'the Title box already carries condition-conflict -> not repeated');
+ok(run('Apple iPhone XS Max', [F('battery', 'bad', 'bad battery')], null, null, 'MO01-1-CheckOut').length === 0, 'a -CheckOut SKU is exempt');
+ok(run('', [F('battery', 'bad', 'bad battery')]).length === 0, 'no title -> nothing');
+ok(run('Apple iPhone XS Max', undefined).length === 0 && run('Apple iPhone XS Max', []).length === 0, 'no facts -> nothing');
+
+const title = 'Sony PlayStation 4 500GB CUH-1115A';
+const read = (value, hash, n) => ({ product_id: 'p', fact: 'read:Title', value, evidence: 'label reads ' + value, source: 'photo:' + (n || 2), content_hash: hash, seen_at: '2026-12-05T10:00:00Z' });
+r = run(title, [read('PlayStation 4 Pro', X.factsTextHash(title))]);
+ok(r.length === 1 && r[0].with === 'Photos' && r[0].owner === 'Details' && /Photo 2 shows PlayStation 4 Pro/.test(r[0].says), 'a photo read of the current title that the title lacks -> one row', JSON.stringify(r[0] && r[0].says));
+ok(run(title, [read('PlayStation 4 Pro', 'stale-hash')]).length === 0, 'a read of an OLD title is ignored');
+ok(run(title, [read('CUH-1115A', X.factsTextHash(title))]).length === 0, 'the photo agrees with the title -> nothing');
+ok(run(title, [read('PlayStation 4 Pro', X.factsTextHash(title))], null, { clean: false, recheck: false }).length === 0, 'an open Details box already lists it -> not repeated');
+ok(run(title, [read('PlayStation 4 Pro', X.factsTextHash(title))], null, { clean: true }).length === 1, 'a clean Details row does not hide it');
+ok(run(title, [read('PlayStation 4 Pro', X.factsTextHash(title))], null, { recheck: true }).length === 1, 'a Details row waiting for its recheck does not hide it');
+
+console.log('\n== 5. Wired ==');
+ok(/conflicts: conflictsFor\(/.test(review), 'queueView puts conflicts on each card');
+ok(/loadFacts\(store, ids\)/.test(review), 'queueView loads the facts for the queue\'s ids in one pass per 150');
+ok(!/lines\.push\([^)]*conflict/.test(review) && !/kind: "conflict"/.test(review), 'conflicts are not lines, so they cannot make a card of their own');
+ok(/_fqConflictsHtml\(c\)/.test(front) && /function _fqConflictsHtml/.test(front), 'speeks.js renders the block');
+ok(/This Listing Disagrees With Itself/.test(front), 'heading is Title Case');
+// The renderer, lifted and run with the page's own helpers stubbed.
+{
+    const a = front.indexOf('function _fqConflictsHtml'), b = front.indexOf('\n}\n', a) + 3;
+    const esc = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const R = new Function('_ecEsc', '_lrNote', '_lrNoteList', '_fqDay', front.slice(a, b) + '\nreturn _fqConflictsHtml;')(esc,
+        (k, v) => '<b class="lr-nk">' + k + '</b><span class="lr-nv">' + v + '</span>',
+        (items, extra) => '<ul class="lr-nlist ' + extra + '">' + items.map(x => '<li>' + x + '</li>').join('') + '</ul>',
+        d => d);
+    ok(R({ conflicts: [] }) === '' && R({}) === '' && R(null) === '', 'no conflicts -> no block at all');
+    const h = R({ conflicts: [{ says: 'Functionality: bad <battery>', against: 'The title has no word for broken', owner: 'Title', when: '2026-12-05' }] });
+    ok(/Disagrees With Itself/.test(h) && /Fix It In Title/.test(h) && /Read 2026-12-05/.test(h) && !/<battery>/.test(h) && !/<button/.test(h), 'one row renders, text is escaped, there is no button');
+}
+const pages = ['index', 'operations', 'b2b', 'workspace', 'stats', 'docs'].map(n => fs.readFileSync(path.join(root, n + '.html'), 'utf8').match(/speeks\.js\?v=([0-9a-z]+)/)[1]);
+ok(new Set(pages).size === 1, 'one cache-buster in all six pages', pages[0]);
+
+console.log('\n== 6. A bad IMEI makes a cellular watch Wi-Fi Only (listing-details) ==');
+{
+    const det = fn('listing-details');
+    const m1 = det.match(/const BAD_IMEI = (\/.*\/i);/), m2 = det.match(/const wifiToCellular = (.*);\n/);
+    if (!m1 || !m2) throw new Error('could not find the IMEI guard');
+    const G = new Function('const BAD_IMEI = ' + m1[1] + ';\nconst wifiToCellular = ' + m2[1].replace(/\(says: string, shows: string\)/, '(says, shows)') + ';\nreturn { BAD_IMEI, wifiToCellular };')();
+    const bad = t => G.BAD_IMEI.test(t);
+    ok(bad('The device IMEI is not good.') && bad('Bad IMEI') && bad('blacklisted IMEI') && bad('IMEI: blocked') && bad('This is not a clean IMEI'), 'says a bad IMEI in the ways stores write it');
+    ok(!bad('Clean IMEI, unlocked') && !bad('IMEI is good') && !bad('IMEI verified clean') && !bad('Battery is bad. IMEI checked.'), 'does not fire on a good IMEI, or a bad battery next to an IMEI');
+    ok(G.wifiToCellular('WiFi Only', 'LTE') && G.wifiToCellular('Wi-Fi Only', 'Cellular') && G.wifiToCellular('WiFi', '5G'), 'Wi-Fi Only -> LTE / Cellular / 5G is the shape it drops');
+    ok(!G.wifiToCellular('LTE', 'WiFi Only') && !G.wifiToCellular('WiFi Only', '40mm') && !G.wifiToCellular('64GB', 'LTE'), 'the other way round, or another field, is never dropped');
+    ok(/badImei && wifiToCellular\(String\(w\.listing_says\), String\(w\.photo_shows\)\)/.test(det), 'the guard sits in the wrong-row chain');
+}
+
+console.log('\n' + (fails ? fails + ' FAILED' : 'ALL PASSED'));
+process.exit(fails ? 1 : 0);

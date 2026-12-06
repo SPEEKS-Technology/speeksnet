@@ -128,15 +128,69 @@ Details check already pays to look at every photo, so slice 2 keeps what it saw:
 - Limits: only mismatches are recorded (a photo that agrees writes nothing), and a
   photo change without a title change is not noticed until Details re-checks.
 
+## Slice 3 — one view of everything a listing contradicts (DESIGN ONLY, 2026-12-05, not built)
+
+**What already exists.** The Fix Queue (`listing-review` `?view=queue`, `linesFor`)
+already shows ONE card per listing, with a line per tool: `photos`, `title` /
+`label`, `category`, `details`, `relist`. So "one place per listing" is solved.
+What is not solved is that each line is that tool's own opinion. A contradiction
+BETWEEN sources is only visible if one tool happens to turn it into its own
+finding, and then it reads as that tool's complaint:
+
+| Contradiction | Where it surfaces today |
+|---|---|
+| title vs Functionality text (BATT vs battery ok) | a `condition-conflict` title finding (slice 1), nowhere else |
+| photo read vs title / spec (PS4 Pro photos, MPN CUH-1115A) | read inside `listing-titles` only (slice 2), shown as that tool's finding |
+| Model vs MPN vs Type (Watch A1859 vs Series 11) | `CONFLICTS` in `listing-titles`, report-only |
+| Details says Color Black, title says Silver | two lines on the card, never connected |
+
+**The proposal: a derived `conflict` line, not a new table.** The conflicts are
+computed when the queue is read, from things already stored (`listing_facts`,
+the title and spec values each tool kept on its own row) and nothing new is
+written. One new line on the existing card:
+
+- **Heading:** "This Listing Disagrees With Itself" (Title Case, house rule).
+- **One row per contradiction**, two sources side by side, each quoted:
+  `Title says: Series 11` | `Part number A1859 is a Series 3`. Strength shown
+  (stated vs inferred, Decision 2) so a reviewer weighs it.
+- **Who owns the fix** is named on the row (Title, Details, or "retake photos"),
+  and the row points at that tool's own line on the card. The conflict line has
+  NO button of its own: it is evidence, and fixing still goes through the existing
+  approve paths, which keeps "nothing here writes to Shopify".
+- **No double reporting.** If a tool already raised a finding for the same pair
+  (a `condition-conflict`, a `name-wrong`), the conflict row collapses into that
+  line instead of showing twice. Conflicts nobody has turned into a finding
+  are the new information.
+
+**Sources compared (first cut):** title vs Functionality facts; photo reads vs
+title and spec; spec vs spec (the `CONFLICTS` table, lifted so Details and
+Categories can use it); Details findings vs Title findings about the same field.
+
+**Where it shows first (recommendation): the DM's backfill view only.** Same
+reasoning as every earlier slice: we have not seen these on real listings yet.
+Stores get it from a cutoff date on, the same `goesToBackfill` pattern. The
+conflict line is read-only, so there is nothing to approve or deny until the
+first real list has been looked at.
+
+**Build, when approved:** (1) lift `CONFLICTS` and the fact comparisons into a
+shared block next to the facts extractor, byte-identical across functions, with
+the offline check pattern from `scripts/listing-facts-check.js`; (2) `listing-review`
+reads `listing_facts` for the ids in the queue and adds the line in `linesFor`;
+(3) one renderer in `speeks.js` and a cache-buster bump. No migration expected,
+no spend. Edge function goes live on deploy, so only with Ethan's OK.
+
+**Questions for Ethan:**
+1. DM backfill view first, stores later (recommended), or both at once?
+2. Should a conflict with nobody's finding behind it ever raise a store task by
+   itself, or stay a line the DM can read until we trust it?
+
 ## Later slices (not designed in detail)
 
 2. **Photo facts** — `unit shown` (PS4 vs PS4 Pro), `model label reads`, from the
    Picture Quality / label-check results that already exist. This is the PS4
    Maplewood case: the title tool would see the photos disagree with the MPN
    *without* asking the model again.
-3. **Spec ↔ spec ↔ text conflicts as one view** — a single "this listing
-   contradicts itself" list across all sources (Model vs MPN, Type vs family,
-   title vs Functionality), replacing hand-sorting A/B/C buckets.
+3. **Spec ↔ spec ↔ text conflicts as one view** — DESIGNED above (Slice 3).
 4. **Categories reading facts** — a `battery=bad` phone is never filed in a
    Clean-IMEI / Checkout collection.
 

@@ -71588,6 +71588,23 @@ function _fqFromEthanHtml(back, line, mine) {
       ${said.length ? _lrNoteList(said, 'lr-from-list') : '<span class="lr-say">See the listing.</span>'}
     </div>`;
 }
+// ⚠️ WHERE THE LISTING CONTRADICTS ITSELF (Listing Facts slice 3, 2026-12-05;
+// docs/plans/listing-facts.md). Each tool's box below is its own opinion; this is
+// the other half — two parts of the listing that disagree, joined from the facts
+// the tools wrote. READ-ONLY: no button, nothing here changes the listing, and the
+// fix is the box the row points at. The server leaves out anything a box already
+// says (c.conflicts, listing-review conflictsFor). Blue, not red: it is evidence.
+function _fqConflictsHtml(c) {
+    const cf = (c && c.conflicts) || [];
+    if (!cf.length) return '';
+    const rows = cf.map(x => _lrNote(_ecEsc(x.says),
+        `${_ecEsc(x.against)} · Fix It In ${_ecEsc(x.owner)}${x.when ? ` · Read ${_ecEsc(_fqDay(x.when))}` : ''}`));
+    return `<div class="lr-from lr-from-notes">
+      <div class="lr-from-h"><span class="lr-chip lr-c-notes">Disagrees</span><b>This Listing Disagrees With Itself</b></div>
+      <span class="lr-from-k">Two Parts Of The Listing Say Different Things — Check The Item</span>
+      ${_lrNoteList(rows, 'lr-from-list')}
+    </div>`;
+}
 function _fqDetailHtml(c, store, allClear) {
     // Nothing in the list at all: the panel says all clear rather than asking
     // for a pick there is none to make (Ethan, 2026-11-20).
@@ -71631,6 +71648,7 @@ function _fqDetailHtml(c, store, allClear) {
       ${(c.photos || []).length || photoLine ? _lrPhotos(c.photos, _fqMissingList(photoLine)) : ''}
       ${photoLine && (photoLine.guide || []).length ? `<span class="lr-k">The Guide — Shoot It Like This</span>${_lrGuideStrip(photoLine.guide, null,
           new Set(_fqMissingList(photoLine).map(x => x.toLowerCase())))}` : ''}
+      ${_fqConflictsHtml(c)}
       <div class="lr-fixes">${c.lines.filter(l => !(fromCard && l.kind === 'ethan')).map(l => _fqFixHtml(c, l, store)).join('')}</div>
       ${handFix ? `<div class="lr-done">
           <button type="button" class="lr-btn lr-btn-main" ${busy || (oneClickOpen ? 'disabled' : '')} onclick="fqMarkFixed('${_ecEsc(store)}','${_ecEsc(c.productId)}')">${toEthan ? 'I Fixed It — Send For A Final Check' : 'I Fixed It — Recheck It'}</button>
