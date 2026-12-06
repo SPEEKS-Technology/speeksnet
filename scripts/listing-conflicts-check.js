@@ -116,5 +116,27 @@ console.log('\n== 6. A bad IMEI makes a cellular watch Wi-Fi Only (listing-detai
     ok(/badImei && wifiToCellular\(String\(w\.listing_says\), String\(w\.photo_shows\)\)/.test(det), 'the guard sits in the wrong-row chain');
 }
 
+console.log('\n== 7. Send Back works on an answered Details card ==');
+{
+    const det = fn('listing-details');
+    const g = det.indexOf('b.action !== "send-back" && !["open", "waiting"]'), sb = det.indexOf('if (b.action === "send-back")');
+    ok(g > 0 && sb > g, 'the "already answered" guard skips send-back (it refused every send-back before)');
+    ok(/if \(!\["done", "dismissed"\]\.includes\(r\.status\)\) return json\(\{ error: "this card is not answered/.test(det), 'send-back still refuses a card that is not answered');
+}
+
+console.log('\n== 8. Watch SE 2nd Gen with an A2351/A2352 number is corrected by code ==');
+{
+    const blk = titles.slice(titles.indexOf('A MODEL NUMBER THE TITLE CONTRADICTS'), titles.indexOf('PHOTO READS FROM THE DETAILS CHECK ======'));
+    ok(blk.length > 500, 'the block is in listing-titles');
+    const se = new RegExp(blk.match(/const m = \/(.*)\/i\.exec/)[1], 'i'), id = new RegExp(blk.match(/\|\| !\/(.*)\/i\.test\(c\.title/)[1], 'i');
+    const hit = t => se.test(t) && id.test(t);
+    ok(hit('GPS Only Apple Watch SE 2nd Gen 44MM Gold Aluminum Pink Sport Band A2352'), 'the MPL watch (SE 2nd Gen, A2352) is caught');
+    ok(hit('Apple Watch SE 2nd Generation 40mm A2351'), '... and the spelled-out form with A2351');
+    ok(!hit('Apple Watch SE 2nd Gen 44mm A2723'), 'a real 2nd gen number (A2723) is left alone');
+    ok(!hit('Apple Watch SE 1st Gen 44mm A2352'), 'already 1st gen -> nothing');
+    ok(!hit('Apple Watch Series 9 45mm A2980'), 'another watch is untouched');
+    ok(/never asks, never costs|never asks/.test(blk) && /nameBy\[c\.product_id\] = \{ verdict: "wrong"/.test(blk) && /if \(prev && prev\.verdict !== "ok"\) continue;/.test(blk), 'it only replaces an "ok" or missing verdict, never another real finding');
+}
+
 console.log('\n' + (fails ? fails + ' FAILED' : 'ALL PASSED'));
 process.exit(fails ? 1 : 0);

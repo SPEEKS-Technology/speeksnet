@@ -1233,7 +1233,11 @@ async function handlePost(req: Request, scope: Scope) {
     await patch({ status: "open", decisions: null, note: null, decided_by: null, decided_at: null, triaged_at: null });
     return json({ ok: true });
   }
-  if (!["open", "waiting"].includes(r.status)) return json({ error: r.status === "fixed" ? "this card is being rechecked" : "this card was already answered" }, 409);
+  // ⚠️ SEND BACK IS FOR AN ANSWERED CARD. This guard used to sit above it and answer 409 "already
+  // answered" to every send-back (Ethan, 2026-12-05, the two BAL Blinks: "Not Sent Back — this card
+  // was already answered"): the branch below wants status done or dismissed, and this line refused
+  // exactly those. Send-back has its own status check, so it skips this one.
+  if (b.action !== "send-back" && !["open", "waiting"].includes(r.status)) return json({ error: r.status === "fixed" ? "this card is being rechecked" : "this card was already answered" }, 409);
   if (b.action === "not-wrong") {
     const note = String(b.note || "").trim();
     if (!note) return json({ error: "a note is required — it goes to Listing Health Notes" }, 400);

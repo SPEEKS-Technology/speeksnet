@@ -632,6 +632,19 @@ console.log('\n== 12. Denials 2026-12-05: a part-number family that names its ow
         ok(r.fixable === true && r.title === c.want, c.what + ': one click, title rewritten', r.title);
         ok(/part-number family/.test((r.findings[0] || {}).warn || ''), c.what + ': says what settled it');
     }
+    // THE FAMILY IN THE TITLE ALONE (after the first sweep, 2026-12-05): the real
+    // WSP cartridges, the LEE Meraki and the MPL Watch had no part number in any
+    // spec field, so the field loop found nothing and all five stayed disputed.
+    for (const c of cases) {
+        const bare = { Brand: c.specs.Brand, Model: 'N/A', MPN: 'N/A', Type: c.specs.Type, 'Model Number': 'N/A' };
+        if (c.what === 'Watch SE A2352') bare.Model = 'Watch SE 2nd Gen';
+        const r = run(c.title, c.v, bare);
+        ok(r.fixable === true && r.title === c.want, c.what + ' with the code only in the title: one click', JSON.stringify([r.fixable, r.title, (r.findings[0] || {}).code]));
+        ok(/Title \(/.test(JSON.stringify(r.findings[0] || {})) || /listing's own Title/.test((r.findings[0] || {}).says || (r.findings[0] || {}).warn || ''), c.what + ': says the code was read from the title');
+    }
+    ok((run('Broken Sony PlayStation 4 Pro 500GB Console CUH-1115A',
+        { verdict: 'wrong', wrong_text: 'PlayStation 4 Pro', correct_text: 'PlayStation 4', why: 'x' },
+        { Brand: 'Sony', Model: 'PlayStation 4 Pro PS4', MPN: 'N/A' }).findings[0] || {}).code === 'name-disputed', 'a code in the title that is not in the table stays disputed');
     // The cartridge's Collection says Ink: approving does not move it, so it says so.
     const tn = run(cases[1].title, cases[1].v, Object.assign({ Collection: 'Ink', Color: 'Magenta' }, cases[1].specs));
     ok(/Collection still says "Ink"; it belongs in Toner/.test((tn.findings[0] || {}).warn || '') && /Re-List/.test((tn.findings[0] || {}).warn || ''),

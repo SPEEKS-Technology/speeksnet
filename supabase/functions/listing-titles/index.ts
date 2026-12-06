@@ -1964,8 +1964,16 @@ const KNOWN_FAMILIES: { id: RegExp; says: string; collection?: string }[] = [
   { id: /^MERAKIMX\d{2,3}[A-Z]?$/, says: "securityappliance" }, // Meraki MX = appliance, MS = switch
   { id: /^A235[12]$/, says: "se1stgen" },                        // Apple Watch SE 1st gen, 40/44mm GPS
 ];
+// ⚠️ THE FAMILY CAN LIVE IN THE TITLE ALONE (2026-12-05, after the first sweep): the
+// three Brother TN433 cartridges, the Meraki MX80 and the Watch SE all carry the part
+// number only in the title — their MPN/Model fields are empty or say N/A — so the
+// spec-field loop never found the family and every one stayed "not one click", the
+// exact rows Ethan denied for that reason. The family code is not what is in dispute
+// (the dispute is "Ink" vs "Toner", "Switch" vs "Appliance"), so a code the TITLE
+// itself prints, as a word or two adjacent words ("Meraki MX80"), backs it too. It is
+// reported as the Title, so the finding says where it was read.
 function knownFamilyBacks(wrong: string, right: string, specs: Record<string, string>,
-                          echoField: string): { field: string; value: string; collection?: string } | null {
+                          echoField: string, title = ""): { field: string; value: string; collection?: string } | null {
   const flat = (x: string) => x.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
   const r = flat(right), w = flat(wrong);
   const fields = identityFields(specs);
@@ -1977,6 +1985,22 @@ function knownFamilyBacks(wrong: string, right: string, specs: Record<string, st
         const have = String(specs["Collection"] || "").trim();
         return { field: k, value: fields[k],
           ...(f.collection && have && flat(have) !== flat(f.collection) ? { collection: `The Collection still says "${have}"; it belongs in ${f.collection}. Approving does not move it — use Re-List in the Details Check.` } : {}) };
+      }
+    }
+  }
+  if (title) {
+    const words = title.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    for (let i = 0; i < words.length; i++) {
+      for (const span of [words[i], i + 1 < words.length ? words[i] + " " + words[i + 1] : ""]) {
+        if (!span) continue;
+        const id = flat(span).toUpperCase();
+        for (const f of KNOWN_FAMILIES) {
+          if (f.id.test(id) && r.includes(f.says) && !w.includes(f.says)) {
+            const have = String(specs["Collection"] || "").trim();
+            return { field: "Title", value: span,
+              ...(f.collection && have && flat(have) !== flat(f.collection) ? { collection: `The Collection still says "${have}"; it belongs in ${f.collection}. Approving does not move it — use Re-List in the Details Check.` } : {}) };
+          }
+        }
       }
     }
   }
@@ -3181,7 +3205,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
       : null;
     // See KNOWN_FAMILIES: a certain family in another identity field is a one-click.
     const familyBack = !literalBack && saidBy && right && !placeholder
-      ? knownFamilyBacks(wrong, right, extra?.specs || {}, saidBy.field) : null;
+      ? knownFamilyBacks(wrong, right, extra?.specs || {}, saidBy.field, title) : null;
     const backedBy = literalBack || familyBack;
     // ⚠️ A LABEL READ IS ONE READER AGAINST THE LISTING, NOT A TIEBREAK. BAL and
     // LEE, denied 2026-11-20/21 — four in two days, every one a part code:
@@ -4725,6 +4749,25 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
   // convention learned from a slice, and the thresholds (8 products, 8 with the
   // field) are what stop that slice inventing a house style from three items.
   const convention = learnConvention(cands, extras);
+
+  // ===================== A MODEL NUMBER THE TITLE CONTRADICTS (no model call) =====
+  // MPL's Apple Watch SE (MO03-1819A-E3): "SE 2nd Gen … A2352". Apple's own numbers:
+  // A2351/A2352 are the SE 1st generation (40/44mm GPS); the 2nd generation is
+  // A2722/A2723 (GPS) and A2726/A2727 (cellular). The name check flagged it once,
+  // then answered "fine" on the next run (a model's answer moves; Ethan, 2026-12-05:
+  // "that watch one should be able to be fixed automatically because a picture shows
+  // the correct model number"). A printed model number is not a matter of opinion, so
+  // this is a verdict made by code — it never asks, never costs, never changes its
+  // mind — and it then goes through the same analyse path as any name correction, so
+  // the Model field that repeats "2nd Gen" is corrected with the title.
+  for (const c of cands) {
+    const m = /\b(?:watch\s+)?se\s+(?:2nd|second)\s+gen(?:eration)?\b/i.exec(c.title || "");
+    if (!m || !/\bA235[12]\b/i.test(c.title || "")) continue;
+    const prev = nameBy[c.product_id];
+    if (prev && prev.verdict !== "ok") continue;
+    nameBy[c.product_id] = { verdict: "wrong", wrong_text: m[0], correct_text: m[0].replace(/\b(?:2nd|second)\s+gen(?:eration)?\b/i, "1st Gen"),
+      why: "A2351 and A2352 are the Apple Watch SE 1st generation's model numbers; the 2nd generation is A2722 / A2723 / A2726 / A2727." };
+  }
 
   // ===================== PHOTO READS FROM THE DETAILS CHECK ================
   // See photoAnswerFromFacts. Free (one read of listing_facts), and it runs BEFORE
