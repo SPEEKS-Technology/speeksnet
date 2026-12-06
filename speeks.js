@@ -46,7 +46,7 @@
 // 3.15.0 (2026-12-01): the Development suite (dev.html — the pipeline board,
 // Submit a Ticket intake, GitHub sync, the Claude connector). Public patch note
 // kept to one line (Nick: "nothing big needed to display for public").
-const APP_VERSION = '3.18.0';
+const APP_VERSION = '3.18.1';
 
 // Every .version-tag on the page, not the first: a page is free to grow a second
 // without needing to touch this, and one did — the shop-floor board had one in
@@ -3694,18 +3694,9 @@ async function saveManageUsers() {
 
     try {
         // The server checks that the PIN saving holds User Permissions
-        // (SIGN-IN AND THE ROSTER). The bare-array body is the old function's
-        // form, kept only for the LEGACY FALLBACK window.
+        // (SIGN-IN AND THE ROSTER).
         const myPin = sessionStorage.getItem('speeksUserPin') || '';
-        let r = await _authCall('save', { pin: myPin, users: updatedUsers });
-        if (r.legacy) {
-            const lr = await fetch(AUTH_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify(updatedUsers)
-            });
-            r = { ok: lr.ok, data: {} };
-        }
+        const r = await _authCall('save', { pin: myPin, users: updatedUsers });
         const res = { ok: r.ok };
 
         // Changed your own PIN? Every call after this asks with the session's
@@ -4341,11 +4332,9 @@ let hubDataCache = null;
 // Everything goes as a text/plain POST — no preflight, and the PIN rides in
 // the body rather than a URL that lands in logs.
 //
-// LEGACY FALLBACK — remove once the new auth function is deployed. This file
-// goes live BEFORE the function (the old function's GET is what the live site
-// signs in with until then), so for that window the old function answers our
-// JSON object with 400 "Expected array". _authCall reports that as legacy and
-// the callers fall back to the old GET — still never caching a pin.
+// (2026-12-06: the fallback for the old function's GET is gone — v3.18.0 went
+// live first, then the new auth function, then SN-1056 removed it. A tab still
+// running an older speeks.js gets 410 "reload the page" from the function.)
 async function _authCall(action, extra) {
     const res = await fetch(AUTH_URL, {
         method: 'POST',
@@ -4354,13 +4343,7 @@ async function _authCall(action, extra) {
     });
     let data = null;
     try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
-    if (res.status === 400 && data && data.error === 'Expected array') return { legacy: true };
     return { ok: res.ok, status: res.status, data: data || {} };
-}
-
-async function _authLegacyGet() {
-    const r = await fetch(`${AUTH_URL}?v=${Date.now()}`);
-    return r.ok ? r.json() : null;
 }
 
 function _authStripPins(data) {
@@ -4374,8 +4357,7 @@ async function _authFetchRoster() {
     if (!pin) return null;
     let data = null;
     const r = await _authCall('roster', { pin });
-    if (r.legacy) data = await _authLegacyGet();
-    else if (r.ok) data = r.data;
+    if (r.ok) data = r.data;
     if (!data || !Array.isArray(data.users)) return null;
     localStorage.setItem('speeksAuthCache', JSON.stringify(_authStripPins(data)));
     return data;
@@ -4503,13 +4485,7 @@ async function checkPIN() {
         // with that one person, is_test marking a test account (0160).
         let matched = null;
         const r = await _authCall('login', { pin: String(pin) });
-        if (r.legacy) {
-            // Old function still deployed — see LEGACY FALLBACK above.
-            const p = await _authLegacyGet();
-            if (!p || !p.users) throw new Error("Could not load users.");
-            matched = p.users.find(u => u.pin === String(pin))
-                || (p.test_users || []).find(u => u.pin === String(pin)) || null;
-        } else if (r.ok && r.data.user) {
+        if (r.ok && r.data.user) {
             matched = r.data.user;
         } else if (r.status === 429 || r.status === 410) {
             // Locked out for a while, or this tab predates an update: say so
