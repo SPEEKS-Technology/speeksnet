@@ -74200,7 +74200,20 @@ function _lhNoteEvidence(r, withGuide) {
         ? `<span class="lr-k lh-ev-k">The Guide${r.sheet ? ` — ${_ecEsc(r.sheet)}` : ''}</span>${_lrGuideStrip(r.guide, null, new Set(missing.map(m => String(m).toLowerCase())))}` : '';
     const order = r.order && (r.order.suggested || []).length
         ? `<div class="lh-tool-ttl"><span class="lt-lab">Wanted Order</span><span>Photo ${r.order.suggested.map(Number).join(', ')}${(r.order.why || []).length ? ` — ${_ecEsc(r.order.why.join('; '))}` : ''}</span></div>` : '';
-    return photos || guide || order ? `<div class="lh-ev">${photos}${guide}${order}</div>` : '';
+    // THE LISTING'S OWN FIELDS (Ethan, 2026-12-05: "I would need to be able to
+    // view whole listing in the notes to check items included stuff"). What the
+    // check read: Included, Not Included, Condition and the two notes. A blank
+    // Included says so out loud, because blank is the case the rule gets wrong.
+    const d = r.details;
+    const row = (k, v) => `<div class="lh-tool-ttl"><span class="lt-lab">${k}</span><span>${v}</span></div>`;
+    const dt = d ? [
+        row('Included', (d.included || []).length ? _ecEsc(d.included.join(', ')) : '<i>Blank</i>'),
+        (d.notIncluded || []).length ? row('Not Included', _ecEsc(d.notIncluded.join(', '))) : '',
+        (d.condition || []).length ? row('Condition', _ecEsc(d.condition.join(', '))) : '',
+        d.cosmetic ? row('Cosmetic', _ecEsc(d.cosmetic)) : '',
+        d.functional ? row('Functional', _ecEsc(d.functional)) : '',
+    ].join('') : '';
+    return photos || guide || order || dt ? `<div class="lh-ev">${dt}${photos}${guide}${order}</div>` : '';
 }
 
 function _lhToolTitleHtml() {

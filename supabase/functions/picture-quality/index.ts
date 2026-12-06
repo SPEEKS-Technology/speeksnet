@@ -2477,6 +2477,7 @@ async function feedbackView(scope: Scope, days: number) {
   // DM can judge the note by looking, the same way Claude is asked to.
   const photosFor = new Map<string, string[]>();
   const thumbsFor = new Map<string, { thumb: string; url: string }[]>();
+  const detailsFor = new Map<string, { condition: string[]; included: string[]; notIncluded: string[]; cosmetic: string; functional: string; price: number }>();
   const gone = new Set<string>();
   for (const st of [...new Set(open.map(r => r.store_code))]) {
     const { shop, token } = await shopFor(st);
@@ -2486,6 +2487,11 @@ async function feedbackView(scope: Scope, days: number) {
       for (const l of got) {
         photosFor.set(l.id, l.photos.map(p => p.src));
         thumbsFor.set(l.id, l.photos.map(p => ({ thumb: p.thumb, url: p.url || p.src })));
+        // The listing's own fields, as the check read them. Ethan, 2026-12-05: "I
+        // would need to be able to view whole listing in the notes to check
+        // items included stuff."
+        detailsFor.set(l.id, { condition: l.condition, included: l.included, notIncluded: l.notIncluded,
+          cosmetic: l.cosmetic, functional: l.functional, price: l.price });
       }
       for (const id of ids.slice(i, i + 50)) if (!got.some(l => l.id === id)) gone.add(id);
     }
@@ -2518,6 +2524,14 @@ async function feedbackView(scope: Scope, days: number) {
       lines.push(`   NOTE:      "${r.note}"`);
       lines.push(`   LISTING:   ${r.title}`);
       lines.push(`   GUIDE:     ${r.sheet_name || "—"}`);
+      const dt = detailsFor.get(r.product_id);
+      if (dt) {
+        lines.push(`   INCLUDED:  ${dt.included.join(", ") || "(blank)"}`);
+        if (dt.notIncluded.length) lines.push(`   NOT INCLUDED: ${dt.notIncluded.join(", ")}`);
+        if (dt.condition.length) lines.push(`   CONDITION: ${dt.condition.join(", ")}`);
+        if (dt.cosmetic) lines.push(`   COSMETIC:  ${dt.cosmetic}`);
+        if (dt.functional) lines.push(`   FUNCTIONAL: ${dt.functional}`);
+      }
       for (const f of r.findings || []) lines.push(`   TOOL SAID: ${f.text}`);
       if (r.as === "reorder" && r.reorder?.suggested) lines.push(`   ORDER:     ${r.reorder.current.join(",")} -> ${r.reorder.suggested.join(",")} (${(r.reorder.why || []).join("; ")})`);
       (photosFor.get(r.product_id) || []).forEach((u, k) => lines.push(`   PHOTO ${k + 1}:   ${u}`));
@@ -2531,6 +2545,7 @@ async function feedbackView(scope: Scope, days: number) {
                              findings: (r.findings || []).map((f: any) => f.text), productId: r.product_id,
                              as: r.as || "fine", verdict: r.verdict, sheet: r.sheet_name || null,
                              photos: thumbsFor.get(r.product_id) || [], gone: gone.has(r.product_id),
+                             details: detailsFor.get(r.product_id) || null,
                              guide: guideOf(r.sheet_slug, r.sheet_name),
                              missing: [...new Set((r.findings || []).filter((f: any) => f?.code === "missing_shot")
                                .map((f: any) => String(f.shot || String(f.text || "").replace(/^Missing:\s*/i, "").split(/\s+—\s+/)[0]).replace(/\.$/, "").trim()).filter(Boolean))],
