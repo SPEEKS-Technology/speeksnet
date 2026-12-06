@@ -2341,6 +2341,27 @@ const LABEL_MAX = 16;          // per store per run — see the deferral note at
 // one switch launches the one and retires the other two. The name check
 // (text, no photos) keeps running.
 const DETAILS_TAKES_OVER = () => Deno.env.get("DETAILS_ON") === "1";
+// ⚠️ A DISPUTE'S "RECOMMENDED TITLE" IS THE TITLE AFTER EVERY OTHER FIX (Ethan,
+// 2026-12-06, WSP MO02-1451A-R6R4, a Bose Companion 3 listed as "Boss Audio").
+// It was built from the raw title inside the name block, which runs before the
+// repeated-phrase rule, so the same card offered "Boss Audio Companion 3
+// Multimedia Speaker System Silver" as the one-click and "Bose Companion 3
+// Multimedia Speaker Multimedia Speaker System Silver" as the recommendation —
+// two titles for one listing, the second still carrying the duplicate. Rebuilt
+// at the end of analyse from the final title; read off the finding's own words.
+function composeDisputeRecommendations(findings: any[], finalTitle: string) {
+  const t = String(finalTitle || "").replace(/\s+/g, " ").trim();
+  for (const f of findings) {
+    if (f?.code !== "name-disputed" || typeof f.says !== "string") continue;
+    const m = /We recommend "([^"]+)" in place of "([^"]+)"/.exec(f.says);
+    if (!m) continue;
+    const at = t.indexOf(m[2]);
+    if (at < 0) continue;
+    const rec = (t.slice(0, at) + m[1] + t.slice(at + m[2].length)).replace(/\s+/g, " ").trim();
+    const line = rec.length <= EBAY_TITLE_MAX ? ` Recommended title: "${rec}".` : "";
+    f.says = f.says.replace(/\s*Recommended title: "[^"]*"\./, () => line);
+  }
+}
 const LABEL_CONCURRENCY = 8;
 
 const LabelAnswerSchema = z.object({
@@ -4262,6 +4283,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
   // so an over-length result withdraws the suggestion instead and leaves the
   // findings to be read. capTitle stays for the genuinely-too-long original,
   // where cutting is the only option there has ever been.
+  composeDisputeRecommendations(findings, title);
   const tidy = title.replace(/\s+/g, " ").trim();
   const suggested = fixable && tidy.length <= EBAY_TITLE_MAX && tidy !== original
     ? tidy : null;
@@ -7555,50 +7577,109 @@ Deno.serve(async (req: Request) => {
     //
     // ⚠️ DRY BY DEFAULT, like every other sweep in this function. `apply=1` is
     // the only thing here that writes, and it never touches the title.
-    if (url.searchParams.get("respec")) {
+    // ⚠️ ALIGN NAMED BROKEN LISTINGS (Ethan, 2026-12-06, after the audit: "fix all of those
+    // listings and align all of them … our system should cover this going forward"). A one-off
+    // for the SKUs passed in ?skus=, toward Broken only: the Condition row, the eBay settings,
+    // the tag "no" and the Online Store channel off, and Broken at the front of the title when
+    // it fits in 80 characters (else the title is left and reported). DRY unless apply=1, and
+    // each listing is re-read live first, so a listing that is already aligned is untouched
+    // and the whole run can be repeated.
+    if (url.searchParams.get("fixbroken") === "1") {
       if (url.searchParams.get("secret") !== SECRET) return json({ error: "forbidden" }, 403);
       const st = (url.searchParams.get("store") || "").toUpperCase();
-      const sku = url.searchParams.get("sku") || "";
-      const was = (url.searchParams.get("was") || "").trim();
-      const now = (url.searchParams.get("now") || "").trim();
-      if (!STORES.includes(st) || !sku || !was) {
-        return json({ error: "store, sku and was are required" }, 400);
-      }
-      const cat: any[] = await rows(
-        `ebay_catalog?store_code=eq.${st}&sku=eq.${encodeURIComponent(sku)}`
-        + `&select=product_id,title&limit=1`);
-      if (!cat[0]) return json({ error: `no catalog row for ${st} ${sku}` }, 404);
+      const skus = (url.searchParams.get("skus") || "").split(",").map(x => x.trim()).filter(Boolean);
+      const apply = url.searchParams.get("apply") === "1";
+      if (!STORES.includes(st) || !skus.length) return json({ error: "store and skus are required" }, 400);
       const { shop, token } = await shopFor(st);
-      const productId = String(cat[0].product_id);
-      const d = await shopifyGql(shop, token,
-        `query($id: ID!) { product(id: $id) { title descriptionHtml
-           metafields(first: 60) { edges { node { id namespace key type value } } } } }`,
-        { id: productId });
-      const html = String(d?.product?.descriptionHtml || "");
-      const mfs = (d?.product?.metafields?.edges || []).map((e: any) => ({
-        id: String(e?.node?.id || ""), key: String(e?.node?.key || ""),
-        namespace: String(e?.node?.namespace || ""), type: String(e?.node?.type || ""),
-        value: String(e?.node?.value ?? ""),
-      }));
-      const byId = new Map(mfs.map((f: any) => [f.id, f]));
-      const plan = planEchoes(html, mfs, was, now, String(d?.product?.title || ""),
-                              url.searchParams.get("correcting") === "1");
-      const writes = plan.mfUpdates.map(u => {
-        const f: any = byId.get(u.id);
-        return f ? { namespace: f.namespace, key: f.key, type: f.type, value: u.value } : null;
-      }).filter(Boolean) as any[];
-      const out: Record<string, unknown> = {
-        store: st, sku, title: d?.product?.title,
-        was, now, specRows: plan.cellHits, metafields: writes.length,
-        alsoUpdated: plan.echoes, stillSays: plan.stillSays,
-        applied: false,
-      };
-      if (url.searchParams.get("apply") === "1") {
-        if (plan.cellHits) {
-          const r1 = await shopifyGql(shop, token, `
-            mutation($input: ProductInput!) {
-              productUpdate(input: $input) { userErrors { field message } }
-            }`, { input: { id: productId, descriptionHtml: plan.html } });
+      const results: any[] = [];
+      for (const sku of skus) {
+        const r: any = { sku, did: [], skipped: [], errors: [] };
+        results.push(r);
+        try {
+          const cat: any[] = await rows(`ebay_catalog?store_code=eq.${st}&sku=eq.${encodeURIComponent(sku)}&select=product_id`);
+          const pid = cat[0]?.product_id;
+          if (!pid) { r.errors.push("not in the catalogue"); continue; }
+          const d = await shopifyGql(shop, token, `
+            query($id: ID!) { product(id: $id) {
+              title descriptionHtml tags
+              metafields(first: 60) { edges { node { id namespace key type value } } }
+              resourcePublicationsV2(first: 20) { nodes { isPublished publication { id name } } }
+            } }`, { id: pid });
+          const pr = d?.product;
+          if (!pr) { r.errors.push("not found in Shopify"); continue; }
+          r.title = pr.title;
+          const mfs = (pr.metafields?.edges || []).map((e: any) => ({ id: String(e.node.id), namespace: String(e.node.namespace), key: String(e.node.key),
+            type: String(e.node.type), value: String(e.node.value ?? "") }));
+          // 1. channel and tag
+          const online = (pr.resourcePublicationsV2?.nodes || []).find((x: any) => x?.isPublished && /^online store$/i.test(String(x?.publication?.name || "").trim()));
+          if (online) {
+            r.did.push("take off the Online Store channel");
+            if (apply) {
+              const un = await shopifyGql(shop, token, `mutation($id: ID!, $input: [PublicationInput!]!) { publishableUnpublish(id: $id, input: $input) { userErrors { message } } }`,
+                { id: pid, input: [{ publicationId: online.publication.id }] });
+              const ue = un?.publishableUnpublish?.userErrors || [];
+              if (ue.length) { r.errors.push("channel: " + ue.map((e: any) => e.message).join("; ")); continue; }
+            }
+          }
+          if (!(pr.tags || []).some((t: string) => String(t).toLowerCase() === "no")) {
+            r.did.push('add the tag "no"');
+            if (apply) {
+              const tg = await shopifyGql(shop, token, `mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { message } } }`, { id: pid, tags: ["no"] });
+              const ue = tg?.tagsAdd?.userErrors || [];
+              if (ue.length) { r.errors.push("tag: " + ue.map((e: any) => e.message).join("; ")); continue; }
+            }
+          }
+          // 2. the Condition row, the eBay settings, and the title
+          let html = String(pr.descriptionHtml || "");
+          const mfNew = new Map<string, string>();
+          const cond = String(parseSpecs(html)["Condition"] || "").trim();
+          if (!/broken|for\s+parts/i.test(cond)) {
+            const ff = planFieldFixes(html, mfs, [{ field: "Condition", value: "Broken" }]);
+            if (ff.cellHits) { html = ff.html; r.did.push(`set the Condition row to Broken (was "${cond || "empty"}")`); }
+            for (const [id, v] of ff.mfUpdates) mfNew.set(id, v);
+          }
+          for (const f of mfs) {
+            if (f.key === "ebay_condition" && f.value.trim() !== "7000") mfNew.set(f.id, "7000");
+            else if (f.namespace === "speeks" && f.key === "condition" && !/broken|for\s+parts/i.test(f.value)) mfNew.set(f.id, "Broken");
+          }
+          let newTitle = "";
+          if (!BROKEN_WORD.test(pr.title)) {
+            const next = `Broken ${pr.title}`.replace(/\s+/g, " ").trim();
+            if (next.length <= EBAY_TITLE_MAX) {
+              newTitle = next;
+              const sw = swapTitleInHtml(html, pr.title, next);
+              if (sw.hits) html = sw.html;
+              r.did.push(`title -> "${next}"`);
+            } else r.skipped.push(`title not changed: Broken in front is ${next.length} characters, over ${EBAY_TITLE_MAX}`);
+          }
+          const htmlChanged = html !== String(pr.descriptionHtml || "");
+          if (apply && (newTitle || htmlChanged)) {
+            const up = await shopifyGql(shop, token, `mutation($input: ProductInput!) { productUpdate(input: $input) { userErrors { field message } } }`,
+              { input: { id: pid, ...(newTitle ? { title: newTitle } : {}), ...(htmlChanged ? { descriptionHtml: html } : {}) } });
+            const ue = up?.productUpdate?.userErrors || [];
+            if (ue.length) { r.errors.push("product: " + ue.map((e: any) => e.message).join("; ")); continue; }
+          }
+          for (const [id, value] of mfNew) {
+            const f = mfs.find(m => m.id === id)!;
+            const v = /^json$|^list\./.test(f.type) ? (() => { try { JSON.parse(value); return value; } catch { return JSON.stringify(/^list\./.test(f.type) || /^\[/.test(f.value.trim()) ? [value] : value); } })() : value;
+            r.did.push(`metafield ${f.namespace}.${f.key}: ${f.value} -> ${v}`);
+            if (apply) {
+              const m1 = await shopifyGql(shop, token, `mutation($mf: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $mf) { userErrors { message } } }`,
+                { mf: [{ ownerId: pid, namespace: f.namespace, key: f.key, type: f.type, value: v }] });
+              const ue = m1?.metafieldsSet?.userErrors || [];
+              if (ue.length) r.errors.push(`metafield ${f.key}: ` + ue.map((e: any) => e.message).join("; "));
+            }
+          }
+          if (apply && newTitle) {
+            await sb(`ebay_catalog?store_code=eq.${st}&product_id=eq.${encodeURIComponent(pid)}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+              body: JSON.stringify({ title: newTitle, updated_at: new Date().toISOString() }) }).catch(() => {});
+          }
+          if (!r.did.length && !r.skipped.length) r.did.push("already aligned");
+        } catch (e) { r.errors.push(String((e as Error)?.message || e).slice(0, 300)); }
+      }
+      return json({ ok: true, store: st, applied: apply, results });
+    }
+
     // ⚠️ BROKEN-LISTING AUDIT — READ ONLY (Ethan, 2026-12-06: "are there any other listings with
     // the wrong conditions, tags or channels activated based on conditions set?"). A Broken
     // listing must say Broken in the title or the Condition row, carry eBay condition 7000,
@@ -7656,6 +7737,51 @@ Deno.serve(async (req: Request) => {
       }
       return json({ ok: true, audit: "broken", note: "read only; -CheckOut SKUs are only held to the channel and tag rules", ...out });
     }
+
+    if (url.searchParams.get("respec")) {
+      if (url.searchParams.get("secret") !== SECRET) return json({ error: "forbidden" }, 403);
+      const st = (url.searchParams.get("store") || "").toUpperCase();
+      const sku = url.searchParams.get("sku") || "";
+      const was = (url.searchParams.get("was") || "").trim();
+      const now = (url.searchParams.get("now") || "").trim();
+      if (!STORES.includes(st) || !sku || !was) {
+        return json({ error: "store, sku and was are required" }, 400);
+      }
+      const cat: any[] = await rows(
+        `ebay_catalog?store_code=eq.${st}&sku=eq.${encodeURIComponent(sku)}`
+        + `&select=product_id,title&limit=1`);
+      if (!cat[0]) return json({ error: `no catalog row for ${st} ${sku}` }, 404);
+      const { shop, token } = await shopFor(st);
+      const productId = String(cat[0].product_id);
+      const d = await shopifyGql(shop, token,
+        `query($id: ID!) { product(id: $id) { title descriptionHtml
+           metafields(first: 60) { edges { node { id namespace key type value } } } } }`,
+        { id: productId });
+      const html = String(d?.product?.descriptionHtml || "");
+      const mfs = (d?.product?.metafields?.edges || []).map((e: any) => ({
+        id: String(e?.node?.id || ""), key: String(e?.node?.key || ""),
+        namespace: String(e?.node?.namespace || ""), type: String(e?.node?.type || ""),
+        value: String(e?.node?.value ?? ""),
+      }));
+      const byId = new Map(mfs.map((f: any) => [f.id, f]));
+      const plan = planEchoes(html, mfs, was, now, String(d?.product?.title || ""),
+                              url.searchParams.get("correcting") === "1");
+      const writes = plan.mfUpdates.map(u => {
+        const f: any = byId.get(u.id);
+        return f ? { namespace: f.namespace, key: f.key, type: f.type, value: u.value } : null;
+      }).filter(Boolean) as any[];
+      const out: Record<string, unknown> = {
+        store: st, sku, title: d?.product?.title,
+        was, now, specRows: plan.cellHits, metafields: writes.length,
+        alsoUpdated: plan.echoes, stillSays: plan.stillSays,
+        applied: false,
+      };
+      if (url.searchParams.get("apply") === "1") {
+        if (plan.cellHits) {
+          const r1 = await shopifyGql(shop, token, `
+            mutation($input: ProductInput!) {
+              productUpdate(input: $input) { userErrors { field message } }
+            }`, { input: { id: productId, descriptionHtml: plan.html } });
 
           out.descriptionErrors = r1?.productUpdate?.userErrors || [];
         }
