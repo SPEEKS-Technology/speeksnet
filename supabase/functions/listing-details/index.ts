@@ -685,6 +685,14 @@ const COLLECTIONS: string[] = ["Apple AirPods/Beats - CheckOut Program",
   "Windows Desktop/Mini PC",
   "Windows Laptops",
   "Wireless Access Points"];
+// ⚠️ NEVER SAY "RE-LIST IT UNDER A CHECKOUT PROGRAM COLLECTION" (Ethan, 2026-12-05,
+// LEE Meta Quest 3: "This does not need to be relisted. Checkout should not be an
+// option to switch to"). Those collections are POS stock with no photos and no
+// description (see the skip in the check below) — a store lists a headset under
+// the product's own collection, never a program one. They stay in COLLECTIONS so
+// a listing already in one still matches itself; they are not offered as a place
+// to move TO.
+const TARGET_COLLECTIONS: string[] = COLLECTIONS.filter(c => !/check ?out/i.test(c));
 // ⚠️ AN OLD OR SHORT NAME IS THE SAME COLLECTION (Ethan, 2026-11-30: "Yes, they
 // match"). Listings carry "Apple iPhone" where the list has "Apple iPhone -
 // eBay" / "- Retail", "Hard Drive" for "Hard Drive (HDD, SSD)", "Switches" for
@@ -742,7 +750,7 @@ Never report:
 Most listings have nothing wrong. Empty lists are the normal answer and are never penalised.
 
 COLLECTIONS (PayMore's list):
-${COLLECTIONS.join("\n")}`;
+${TARGET_COLLECTIONS.join("\n")}`;
 
 function listingText(l: Listing) {
   const f = facts(l), blanks = blankRows(l), { coll, sub } = collOf(l);
@@ -920,6 +928,16 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
     out.claimHash = factsTextHash(String(fun || ""));
   }
 
+  // ⚠️ A QUANTITY LISTING SELLS ONE AT A TIME, so its details match the TITLE (Ethan, 2026-12-05,
+  // OVL Logitech controller: SKU …QTY3, title one controller, INCLUDED said "Lot of 3x …" and the
+  // photos showed one — "saying lot somewhere when it is not a lot is confusing"). Free, by code:
+  // the SKU's QTYn is the signal; lot wording in INCLUDED (or the title-less fields) against a
+  // title that is not a lot rides the same POS row as a missing section and clears on re-check.
+  if (/(?:^|-)QTY\d*(?:-|$)/i.test(String(l.sku || "")) && !/\blot\b|\b\d+\s*x\b|\bx\s*\d+\b|\bset of\b|\bpair\b/i.test(l.title)) {
+    const lotty = included(l).find(i => /\blot\s+of\b|\b\d+\s*x\b|\bx\s*\d+\b/i.test(i));
+    if (lotty) out.cond.push(`Included says "${lotty.slice(0, 80)}" but this is a quantity listing — it sells one at a time. Change Included to match the title`);
+  }
+
   // ITEMS — a removal must name something listed; an addition must not be.
   const inc = included(l), inList = (x: string) => inc.some(i => squash(i).includes(squash(x)) || squash(x).includes(squash(i)));
   for (const it of a?.included || []) {
@@ -929,7 +947,7 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
   }
 
   // RELIST — a name on his list, and a genuinely different kind of collection.
-  const belongs = a?.collection?.belongs ? COLLECTIONS.find(c => fid(c) === fid(a.collection.belongs)) : null;
+  const belongs = a?.collection?.belongs ? TARGET_COLLECTIONS.find(c => fid(c) === fid(a.collection.belongs)) : null;
   if (belongs && coll && !collMatch(belongs, coll) && !collMatch(belongs, sub)
       && !(fid(belongs) === "generalother")) {
     out.relist = { from: [coll, sub], to: [belongs], why: a!.collection.why };
@@ -1215,6 +1233,8 @@ async function recheck() {
       const l = await readListing(shop, token, r.product_id);
       if (!l) continue;   // gone: settle closes it
       const still = (r.findings?.cond || []).filter((c: string) => {
+        // The quantity-listing lot wording is settled when INCLUDED no longer carries it.
+        if (/^Included says/.test(c)) return included(l).some(i => /\blot\s+of\b|\b\d+\s*x\b|\bx\s*\d+\b/i.test(i));
         const t = condText(l.html, /cosmetic/i.test(c) ? "Cosmetic" : "Functionality");
         return !t || t.length <= 15 || (/contradicts itself/i.test(c) && !!functionalityContradicts(t))
           || (/contradicts the photos/i.test(c) && !!r.findings?.claimHash && factsTextHash(t) === r.findings.claimHash);

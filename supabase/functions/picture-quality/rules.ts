@@ -751,6 +751,14 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
     // not asked to lift it out to shoot its underside.
     .filter(s => !(sheet.slug === "new-open-box" && /^bottom of device$/i.test(s.label.trim())
       && r.photos.some(p => p.shots.some(x => /^(top of device|everything included)$/i.test(x.trim())))))
+    // ⚠️ NEW OPEN BOX OWES THREE SHOTS AND SIX PHOTOS (Ethan, 2026-12-05, MPL
+    // Milwaukee M18 vacuum pump: "new open box is weird and will be different for a
+    // lot of items, but I want to hit at least 6 photos with it"). What an open box
+    // shows varies too much to ask for every face, so only the shots that identify
+    // the item and prove what comes with it are required — Front of Box, Everything
+    // Included, Top of Device. The box's other faces and the device's underside
+    // are welcome, never required; the six-photo floor is checked below.
+    .filter(s => !(sheet.slug === "new-open-box" && !/^(front of box|everything included|top of device)$/i.test(s.label.trim())))
     .filter(s => !(bigBoxPc && /opened case/i.test(s.label)))
     // A SEALED game cannot show its disc either (LEE PSVR Demo Disc 2.0, factory
     // sealed: "no possible way to get a picture of the disc").
@@ -788,7 +796,12 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
   const sidesCovered = r.all_sides_shown === true && !BOX_SHEETS.has(sheet.slug);
   const missingRequired = [...new Set(r.missing_shots.map(m => m.trim()))]
     .filter(m => requiredShots.some(s => s.label.toLowerCase() === m.toLowerCase()))
-    .filter(m => !(sidesCovered && /\b(side|corner)\b/i.test(m)));
+    .filter(m => !(sidesCovered && /\b(side|corner)\b/i.test(m)))
+    // ⚠️ A RECEIVER'S FRONT ON / OFF PAIR (Ethan, 2026-12-05, WSP Pioneer CT-F9191 cassette deck
+    // MO02-5287C: "the system got it wrong on both pictures"). A vintage deck lights nothing, so
+    // its one front photo is both; an Off front already shown answers "Front of Receiver (On)".
+    .filter(m => !(/^front of receiver \(on\)$/i.test(m)
+      && r.photos.some(p => p.shots.some(s => /^front of receiver \(off\)$/i.test(s.trim())))));
   // 40%, and at least three: Ethan is testing this line (blue on the card).
   const retake = requiredShots.length > 0 && missingRequired.length >= 3
     && missingRequired.length / requiredShots.length >= RETAKE_SHARE;
@@ -848,9 +861,21 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
   // serial picture" — WSP PowerSpec and LEE CyberPower; the sheet never asked for
   // one). Nor through a static bag (bagged, above).
   const serialWanted = sheet.slug !== "gaming-pcs" && !bagged;
-  if (serialWanted && (r.serial !== "shown" || closeupOnlyWhole)) {
+  // ⚠️ A PHOTO LABELLED THE SERIAL CLOSEUP, with nothing wrong with it, IS the serial (Ethan,
+  // 2026-12-05, WSP Pioneer CT-F9191 photo 3 and MPL HP 15-dw1083wm photo 15: both closeups
+  // were there and readable, but the model's separate "serial: not_shown" answer called the
+  // listing short). The label the grader gave the photo wins over that second answer.
+  const labelledCloseup = !!serialShot && r.photos.some(p => !p.whole_item && (p.issues || []).length === 0
+    && p.shots.some(s => s.trim().toLowerCase() === serialShot.label.toLowerCase()));
+  if (serialWanted && ((r.serial !== "shown" && !labelledCloseup) || closeupOnlyWhole)) {
     if (screen) core.push(serialShot ? serialShot.label : "Serial Number (in settings or a closeup)");
     else if (serialShot) missing.push({ code: "missing_shot", tier: "serial", shot: serialShot.label, text: `Missing: ${serialShot.label}.` });
+  }
+  // …and the six-photo floor (see the New Open Box filter above).
+  if (sheet.slug === "new-open-box" && r.photos.length < 6) {
+    const more = 6 - r.photos.length;
+    missing.push({ code: "missing_shot", tier: "view", shot: "More Photos",
+      text: `Add ${more} more photo${more === 1 ? "" : "s"} — a New Open Box listing needs at least 6 (the box's other sides, or the item).` });
   }
   // An item with its own screen, on a sheet that never asks for it on (Ethan,
   // 2026-10-15, WSP XP-PEN Artist 12 on Misc). A view, not a settings page.
@@ -1136,7 +1161,7 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
     // it shows what the item is; only when it does not does the guide's first shot
     // lead. The other photos keep the store's order. Missing shots are still caught
     // by the missing-shot rule — this is only the order.
-    if (sheet.slug === "new-in-box") {
+    if (sheet.slug === "new-in-box" || sheet.slug === "new-open-box") {
       const first = r.lead_ok ? 1 : (lead ? lead.n : order[0]);
       const gone = order.filter(x => repeatSet.has(x));
       order = [first, ...byN.map(p => p.n).filter(x => x !== first && !repeatSet.has(x)), ...gone.filter(x => x !== first)];

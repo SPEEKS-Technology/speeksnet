@@ -559,7 +559,7 @@ For each photo (numbered from 1, in listing order), report:
 missing_shots: the sheet's ALWAYS shots with no photo covering them (never an "only if" shot — those go in needed_missing). Info shots (serial, model, CPU, RAM, storage) count as covered if ANY photo or screen shows the information legibly, including a BIOS or settings screen. A round item turned 90° looks the same — do not list its near-identical rotations as missing. LENSES sheet: Front, Back, Side and Opposite Side are the four views round the BARREL, each a quarter turn apart — a lens is round, so they look alike; tell them apart by the markings, the focus window, the switches. Count the distinct barrel views across all the photos: a view shot with the lens LYING on its barrel still counts as that view (it is also "turned" — see framing), and a second photo of the same face (two fronts) counts once. Fewer than four distinct views means the rest are missing — the Opposite Side is the usual one (MPL Pentax 50 50mm and Pentax 22630: three views, Opposite Side missing; MPL Tamron 90mm: four views, two of them lying, so nothing missing). Top of Lens looks down at the front glass, Bottom at the mount; a cap beside it is fine.
 A shot of a feature THIS item does not have is never missing: an "(On)" shot for an item with no screen, display, lights or LED that would show it is on (BAL Audiosource AD1002 amplifier — "this isn't something that shows that it is on"; its plain front covers the On shot); internals "(Glass Off and On)" on a PC with no glass side panel (OVL Steam Machine); a keyboard on a tablet or 2-in-1 sold without one (OVL Surface Pro 11). BEFORE listing any shot as missing, look again at every photo you labelled Extra, and at every closeup — a serial label closeup is often there (OVL Surface Pro 11's was called missing): it is often a shot you did not name (a top edge, a side of a box). For a box, deduce each side from what is printed on it — and for a PLAIN box (an Apple box is plain on most faces), from its shape and orientation: the long thin faces are the top and bottom, the short ends are the sides. A shot is covered only when the photo shows the item set up as in the example: a watch sold WITH a band must be photographed with the band attached, as the guide's examples are — a bare watch face (band shown separately) does not cover those shots. A serial/model closeup is not missing when the serial is hidden behind something that must be removed (a battery cover) — only when it is printed on the outside.
 
-needed_missing: the sheet's "only if" shots that THIS listing calls for and no photo covers. A listing calls for one when it says the thing the shot is for: Everything Included when the INCLUDED field lists ANYTHING beyond the item's own name — the listing program copies the title into INCLUDED when nothing else comes with the item, and only that (the INCLUDED field is just the title, or the same product named another way) does not call for the shot; any other entry does, however ordinary it looks (a charger, a cable, "Box", a second item), because the shot is the proof it comes with it (Ethan, 2026-12-05); Extra Accessories when the listing names extras beyond the standard contents; Cosmetic Flaws when a cosmetic note marked [unit] describes a flaw on this unit (never for [standard] sentences); LCD Flaws when the functional notes describe a screen problem; any other "only if" shot when the listing states its condition (e.g. lamp hours, an active warranty). Use the sheet's exact shot names. Empty if none.
+needed_missing: the sheet's "only if" shots that THIS listing calls for and no photo covers. A listing calls for one when it says the thing the shot is for: Everything Included when the INCLUDED field lists ANYTHING beyond the item's own name — the listing program copies the title into INCLUDED when nothing else comes with the item, and only that (the INCLUDED field is just the title, or the same product named another way — a quantity in front of it, "Lot of 3x …", is still only the product) does not call for the shot; any other entry does, however ordinary it looks (a charger, a cable, "Box", a second item), because the shot is the proof it comes with it (Ethan, 2026-12-05); Extra Accessories when the listing names extras beyond the standard contents; Cosmetic Flaws when a cosmetic note marked [unit] describes a flaw on this unit (never for [standard] sentences); LCD Flaws when the functional notes describe a screen problem; any other "only if" shot when the listing states its condition (e.g. lamp hours, an active warranty). Use the sheet's exact shot names. Empty if none.
 
 flaw_views: the sheet's view shots (sides, back, top, bottom, corners) that a [unit] cosmetic note or the title puts a flaw ON — "dent on the back" makes the back view one. Exact shot names; empty if none.
 
@@ -1731,10 +1731,16 @@ async function pollBatches() {
 // so the queue Ethan reviewed did not show calls that no longer count. A
 // listing edited since its grade is left alone — its stamp no longer matches
 // and the next sweep re-grades it. The looks are kept as they were.
-async function redecide(store: string) {
+// &dry=1 (2026-12-05): the same re-decide, SAVING NOTHING — what each open row
+// would become under today's rules, so a rule change can be sorted (leave /
+// reorder / send back) before anything on the queue moves. Free: Shopify reads only.
+// &ids=a,b (2026-12-05): only these listings, not the store's whole open queue —
+// reopening a few denied reorders and refreshing just those.
+async function redecide(store: string, dry = false, only: string[] = []) {
   const { shop, token } = await shopFor(store);
   const saved: any[] = await rows(`picture_quality_reviews?store_code=eq.${store}&status=eq.open&stamp=like.${RECIPE}:*`
-    + `&select=product_id,sku,title,photo_count,model,verdict,reorder,report,sheet_slug,stamp&limit=2000`);
+    + (only.length ? `&product_id=in.(${quoteIds(only)})` : "")
+    + `&select=product_id,sku,title,photo_count,model,verdict,findings,reorder,report,sheet_slug,stamp&limit=2000`);
   const sheets = await loadSheets();
   const standard = new Map<string, number>();
   const live = new Map<string, Listing>();
@@ -1758,6 +1764,17 @@ async function redecide(store: string) {
     out.push({ store_code: store, product_id: l.id, sku: l.sku, title: l.title, photo_count: l.photos.length, model: r.model,
                ...row, report: { ...row.report, looks: r.report.looks, firstLook: r.report.firstLook,
                                  secondLook: r.report.secondLook, batch: r.report.batch, sample: r.report.sample, redecided: new Date().toISOString() } });
+  }
+  if (dry) {
+    const txt = (fs: any[]) => (fs || []).map((f: any) => String(f.text || f.code));
+    return { store, dry: true, open: saved.length, skipped, rows: out.map(o => {
+      const was = saved.find(s => s.product_id === o.product_id);
+      return { sku: o.sku, title: String(o.title || "").slice(0, 60), productId: o.product_id,
+        photos: (live.get(o.product_id)?.photos || []).map(p => p.thumb),
+        was: { verdict: was?.verdict, findings: txt(was?.findings), order: was?.reorder?.suggested || null },
+        now: { verdict: o.verdict, findings: txt(o.findings), order: o.reorder?.suggested || null, why: o.reorder?.why || [] },
+        stampSame: was?.stamp === o.stamp };
+    }) };
   }
   // Only rows whose stamp still matches the live listing are written.
   const fresh = out.filter(o => saved.find(s => s.product_id === o.product_id)?.stamp === o.stamp);
@@ -2965,7 +2982,8 @@ Deno.serve(async (req: Request) => {
     if (url.searchParams.get("redecide") === "1") {
       const st = (url.searchParams.get("store") || "").toUpperCase();
       if (!STORES.includes(st)) return json({ error: "pass ?store=" }, 400);
-      return streamed(() => redecide(st));
+      const only = (url.searchParams.get("ids") || "").split(",").map(x => x.trim()).filter(Boolean).slice(0, 200);
+      return streamed(() => redecide(st, url.searchParams.get("dry") === "1", only));
     }
     // ?poll=1 — collect ended batches (every store at once). See pollBatches.
     if (url.searchParams.get("poll") === "1") return streamed(() => pollBatches());
