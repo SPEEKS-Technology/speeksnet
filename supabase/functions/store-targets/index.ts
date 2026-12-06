@@ -88,7 +88,15 @@ function factorFor(store: string, cfg: Cfg): number {
 // shift, and if the two were typed independently they would eventually disagree
 // — which is precisely the failure 0091 retired. weekly / days is the only
 // source either of them reads.
+//
+// THE PUBLISHED SCHEDULE COMES FIRST (2026-12-03). When a store has posted its week
+// (Operations > Schedule, migration 0217) and this person has shifts on it, the
+// hours, days and day length are what the schedule says; rosterFor() attaches them
+// as u.sched. Everyone else, and every week without a posted schedule, falls
+// through to the 0091 guess below, untouched. The day length is still DERIVED
+// (hours / days), never a third typed number, so daily and weekly cannot drift.
 function weeklyHoursFor(u: any, cfg: Cfg): number {
+  if (u.sched && u.sched.hours > 0) return u.sched.hours;
   const own = Number(u.weekly_hours);
   if (Number.isFinite(own) && own > 0) return own;
   // A floater is neither full- nor part-time: he is guaranteed a minimum and
@@ -100,6 +108,7 @@ function weeklyHoursFor(u: any, cfg: Cfg): number {
 }
 
 function daysPerWeekFor(u: any, cfg: Cfg): number {
+  if (u.sched && u.sched.days > 0) return Math.min(u.sched.days, cfg.open_days);
   const own = Number(u.days_per_week);
   if (Number.isFinite(own) && own > 0) return Math.min(own, cfg.open_days);
   if (u.can_float) return cfg.days_floater;
@@ -117,6 +126,10 @@ function daysPerWeekFor(u: any, cfg: Cfg): number {
 // store's efficiency reading too. Falls back to hours_per_day only when neither
 // figure resolves, which no seeded row should hit.
 function shiftHoursFor(u: any, cfg: Cfg): number {
+  // The schedule's own day length: the average paid shift Monday to Friday. A short
+  // Saturday is left out because Saturday is already discounted (saturday_factor),
+  // and counting it here too would take it off twice.
+  if (u.sched && u.sched.shift > 0) return Math.min(u.sched.shift, cfg.max_shift_hours || 12);
   const hours = weeklyHoursFor(u, cfg);
   const days = daysPerWeekFor(u, cfg);
   if (!(hours > 0) || !(days > 0)) return cfg.hours_per_day;
@@ -281,15 +294,44 @@ Deno.serve(async (req: Request) => {
   // A floater is counted at
   // his HOME store here: Monday's goal has to be frozen before anyone knows where
   // he will actually be, and the end-of-week adjusted goal corrects for it.
-  async function rosterFor(store: string) {
+  async function rosterFor(store: string, weekStart: string) {
     const { data } = await supabase
       .from("users")
-      .select("name, role, store, employment_type, can_float, hire_date, weekly_hours, days_per_week");
+      .select("id, name, role, store, employment_type, can_float, hire_date, weekly_hours, days_per_week");
+    const sched = await postedSchedule(store, weekStart);
     return (data || []).filter((u: any) => {
       const role = String(u.role || "").toLowerCase().trim();
       if (NON_STAFF_ROLES.has(role)) return false;
       return String(u.store || "").toUpperCase() === store;
+    }).map((u: any) => (sched[String(u.id)] ? { ...u, sched: sched[String(u.id)] } : u));
+  }
+
+  // What the store's POSTED schedule says about each person that week, by users.id:
+  // { hours (paid, all days), days (days with a shift), shift (average paid weekday
+  // shift, else the average of all) }. Draft weeks are ignored; only a published
+  // week is the team's real plan. PTO and days off carry no shift, so a person with
+  // none of those shifts is simply absent and keeps the 0091 guess.
+  async function postedSchedule(store: string, weekStart: string): Promise<Record<string, { hours: number; days: number; shift: number }>> {
+    const out: Record<string, { hours: number; days: number; shift: number }> = {};
+    const { data: wk } = await supabase.from("schedule_weeks").select("id")
+      .eq("store", store).eq("week_start", weekStart).eq("status", "published").maybeSingle();
+    if (!wk) return out;
+    const { data: rows } = await supabase.from("schedule_shifts")
+      .select("user_id, day, start_min, end_min, break_min").eq("week_id", (wk as any).id).eq("kind", "shift");
+    const by: Record<string, { all: number[]; wk: number[] }> = {};
+    (rows || []).forEach((r: any) => {
+      const paid = (Number(r.end_min) - Number(r.start_min) - Number(r.break_min || 0)) / 60;
+      if (!(paid > 0)) return;
+      const dow = new Date(String(r.day) + "T00:00:00Z").getUTCDay();   // 6 = Saturday
+      const e = (by[String(r.user_id)] = by[String(r.user_id)] || { all: [], wk: [] });
+      e.all.push(paid);
+      if (dow !== 6) e.wk.push(paid);
     });
+    for (const [uid, e] of Object.entries(by)) {
+      const avg = (a: number[]) => a.reduce((s, n) => s + n, 0) / a.length;
+      out[uid] = { hours: round1(e.all.reduce((s, n) => s + n, 0)), days: e.all.length, shift: round1(avg(e.wk.length ? e.wk : e.all)) };
+    }
+    return out;
   }
 
   // A store-week's capacity, frozen once the week is over.
@@ -341,12 +383,12 @@ Deno.serve(async (req: Request) => {
       // reconstruction stored in the snapshot table is indistinguishable from a
       // real one the moment it is read back.
       return {
-        ...capacityFrom(await rosterFor(store), weekStart, cfg, factorFor(store, cfg)),
+        ...capacityFrom(await rosterFor(store, weekStart), weekStart, cfg, factorFor(store, cfg)),
         estimated: true,
       };
     }
 
-    const cap = capacityFrom(await rosterFor(store), weekStart, cfg, factorFor(store, cfg));
+    const cap = capacityFrom(await rosterFor(store, weekStart), weekStart, cfg, factorFor(store, cfg));
 
     // Capture the CURRENT week on every read, so a Tuesday hire lands in this
     // week's ceiling. A future week writes nothing: its roster is a guess, and
@@ -985,7 +1027,7 @@ Deno.serve(async (req: Request) => {
         : STORES.filter((s) => !Number.isFinite(cfg["goal_factor_" + s]));
       const applied: Record<string, number> = {};
       for (const s of touched) {
-        const cap = capacityFrom(await rosterFor(s), thisMonday, cfg, factorFor(s, cfg));
+        const cap = capacityFrom(await rosterFor(s, thisMonday), thisMonday, cfg, factorFor(s, cfg));
         applied[s] = cap.goal;
         await supabase.from("listing_goal_weeks").upsert({
           store: s, week_start: thisMonday, target: cap.goal,

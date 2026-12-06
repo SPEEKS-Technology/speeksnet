@@ -1,0 +1,14 @@
+# Response headers for every page on Cloudflare Pages (copied to dist/ by
+# build.sh). GitHub Pages can't set headers at all, so these are new.
+#
+# No Content-Security-Policy yet, deliberately: every handler in the site is an
+# inline onclick="..." attribute, so a CSP would need 'unsafe-inline' and buy
+# little. Revisit if handlers ever move into speeks.js.
+#
+# camera=(self): the B2B capture and photo tools call getUserMedia.
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(self), geolocation=(), payment=(), usb=()

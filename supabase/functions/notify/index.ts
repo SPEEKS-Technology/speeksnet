@@ -86,7 +86,7 @@ const CATEGORY_META: Record<Category, { label: string; blurb: string }> = {
   store_messages: { label: "Store Messages",             blurb: "A message sent to your store by a manager, the DM or the CEO." },
   // B2B moved out to its own category on 2026-10-16 (see `b2b` below and
   // migration 0148), so this is purchase, recycle and delete requests again.
-  requests:       { label: "Requests Waiting On Me" ,     blurb: "Purchase and recycle requests, and delete requests, waiting on you." },
+  requests:       { label: "Requests Waiting On Me" ,     blurb: "Purchase and shrinkage requests, and delete requests, waiting on you." },
   // Its own category since 2026-10-16, when it grew from one stage ping to
   // three notifications (Nick's rework): the stage events b2b-deals queues, a
   // daily reminder for every deal in pricing (due a week after it entered), and
@@ -124,11 +124,11 @@ const CATEGORY_META: Record<Category, { label: string; blurb: string }> = {
 // the override has to exist: a label naming somebody else's half of the tool is
 // worse than a generic one, because it promises things that can never arrive and
 // the silence then reads as a bug.
-// "My Requests", not "My Recycle Requests", since purchase verdicts started
+// "My Requests", not "My Shrinkage Requests", since purchase verdicts started
 // coming back too (2026-11-03): managers and ASMs both file purchase requests.
 const STORE_REQUESTS = {
   label: "My Requests",
-  blurb: "The answer on purchase and recycle requests you sent up, and the DM's notes.",
+  blurb: "The answer on purchase and shrinkage requests you sent up, and the DM's notes.",
 };
 
 const STORE_SCORES = {
@@ -138,12 +138,12 @@ const STORE_SCORES = {
 
 // The Owner (Manager) sits on BOTH sides of this category, which no other role
 // does: preferred-purchases queues its requests to whoever holds the approve
-// tool — them — while recycle verdicts still come back down to them like any
+// tool — them — while shrinkage verdicts still come back down to them like any
 // other store role. STORE_REQUESTS alone would promise only the second half and
 // leave every purchase request arriving under a label that denies it exists.
 const OWNER_REQUESTS = {
-  label: "Purchase & Recycle Requests",
-  blurb: "Purchase requests waiting on your verdict, plus the DM's answer on recycle requests you sent up.",
+  label: "Purchase & Shrinkage Requests",
+  blurb: "Purchase requests waiting on your verdict, plus the DM's answer on shrinkage requests you sent up.",
 };
 
 const META_OVERRIDES: { roles: Set<string>; meta: Partial<Record<Category, { label: string; blurb: string }>> }[] = [
@@ -249,14 +249,14 @@ const SUBS: Record<Category, Sub[]> = {
     // requests still go up to the DM. Sharing one switch is right anyway: the
     // sub answers "do I want the requests that wait on me", and which kinds
     // those are is a fact about the role, not a thing to configure.
-    { key: "req_in",  label: "Requests Coming In", blurb: "Purchase, recycle and delete requests waiting on a verdict.",
+    { key: "req_in",  label: "Requests Coming In", blurb: "Purchase, shrinkage and delete requests waiting on a verdict.",
       kinds: ["purchase_request", "recycle_request", "claim_delete_request", "recycle_delete_request",
               "recycle_edit_request"],
       roles: new Set(["district manager", "ceo", "owner (manager)", "owner manager"]) },
     // Neutral wording: this sub reaches BOTH ends -- the store hears the DM's
     // verdict, the DM hears the store's reply -- so "the DM's answer" was wrong
     // for the one person most likely to read it.
-    { key: "req_out", label: "Verdicts And Replies", blurb: "Verdicts, notes and replies on purchase and recycle requests already sent.",
+    { key: "req_out", label: "Verdicts And Replies", blurb: "Verdicts, notes and replies on purchase and shrinkage requests already sent.",
       kinds: ["recycle_verdict", "recycle_dm_note", "recycle_reply", "purchase_verdict",
               "recycle_edit_verdict", "recycle_edited"] },
     // PROJECTS GET THEIR OWN SWITCH (Ethan, 2026-11-21: "a toggle … so people can
@@ -376,10 +376,10 @@ for (const c of CATEGORIES) for (const x of SUBS[c] || []) ALL_SUB_KEYS.add(x.ke
 const KIND_LABEL: Record<string, string> = {
   announcement: "Announcement", announcement_priority: "Priority Announcement",
   patch_notes: "Patch Notes", store_comment: "Store Message",
-  purchase_request: "Purchase Request", recycle_request: "Recycle Request",
+  purchase_request: "Purchase Request", recycle_request: "Shrinkage Request",
   claim_delete_request: "Delete Request", recycle_delete_request: "Delete Request",
-  recycle_verdict: "Recycle Verdict", recycle_dm_note: "Recycle Note", recycle_reply: "Recycle Reply",
-  recycle_edit_request: "Edit Request", recycle_edit_verdict: "Recycle Edit", recycle_edited: "Recycle Edit",
+  recycle_verdict: "Shrinkage Verdict", recycle_dm_note: "Shrinkage Note", recycle_reply: "Shrinkage Reply",
+  recycle_edit_request: "Edit Request", recycle_edit_verdict: "Shrinkage Edit", recycle_edited: "Shrinkage Edit",
   variance_upload: "Variance", variance_upload_clear: "Variance", variance_dm_note: "Variance",
   variance_mgr_reply: "Variance",
   varianceDmReview: "Variance", varianceMgrReview: "Variance",
@@ -904,7 +904,7 @@ type Outbox = {
 //
 // Done HERE, at the delivery layer, rather than at each of the fifteen
 // queueNotification call sites. A batch write is normal across this whole app — 20
-// aging items added at once, a DM ruling on a stack of recycle lines — and fixing
+// aging items added at once, a DM ruling on a stack of shrinkage lines — and fixing
 // it per caller would mean finding every one, getting each right, and remembering
 // the rule the next time a tool is built. One collapse covers all of them, present
 // and future.

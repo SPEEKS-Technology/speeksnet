@@ -420,19 +420,47 @@ Deno.serve(async (req: Request) => {
   // which also powers the pulsing dots and reminder popups client-side.
   const storesParam = url.searchParams.get("stores") || "";
   const stores = storesParam.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
-  let pq = supabase.from("variance_reply_periods").select("*")
-    .order("uploaded_at", { ascending: false }).limit(40);
-  if (stores.length) pq = pq.in("store", stores);
-  const { data: periods, error: pErr } = await pq;
-  if (pErr) return jsonResponse({ success: false, error: pErr.message }, 500);
+  //
+  // EVERY PERIOD, NOT THE NEWEST 40 (2026-12-05). This read used to stop at
+  // .limit(40) — 40 ROWS, and the DM's list is one row per store per report, so
+  // five stores meant only the last eight months ever came back and the oldest
+  // quietly fell out of the page's Year/Report pickers. And both reads here hit
+  // PostgREST's silent 1,000-row cap regardless of any limit: the item counts
+  // below were already short (1,405 lines on file that day), which under-counted
+  // replies on whichever periods happened to land past row 1,000. Both are paged
+  // now, in a stable order so a page boundary can't skip or repeat a row.
+  const PAGE = 1000;
+  const periods: any[] = [];
+  for (let from = 0; ; from += PAGE) {
+    let pq = supabase.from("variance_reply_periods").select("*")
+      .order("uploaded_at", { ascending: false }).order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (stores.length) pq = pq.in("store", stores);
+    const { data, error: pErr } = await pq;
+    if (pErr) return jsonResponse({ success: false, error: pErr.message }, 500);
+    periods.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
 
-  const ids = (periods || []).map((p: any) => p.id);
+  const ids = periods.map((p: any) => p.id);
   const counts: Record<string, { items: number; answered: number; awaiting_reply: number; mgr_replied: number }> = {};
-  if (ids.length) {
-    const { data: items, error: iErr } = await supabase.from("variance_reply_items")
-      .select("period_id, gm_note, dm_note, mgr_reply, dm_reply_requested, needs_reply").in("period_id", ids);
-    if (iErr) return jsonResponse({ success: false, error: iErr.message }, 500);
-    (items || []).forEach((it: any) => {
+  // Ids go in the query string, so they are sent 100 at a time to keep the URL
+  // short however many periods pile up; each batch is then paged past the cap.
+  const items: any[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    for (let from = 0; ; from += PAGE) {
+      const { data, error: iErr } = await supabase.from("variance_reply_items")
+        .select("id, period_id, gm_note, dm_note, mgr_reply, dm_reply_requested, needs_reply")
+        .in("period_id", batch).order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (iErr) return jsonResponse({ success: false, error: iErr.message }, 500);
+      items.push(...(data || []));
+      if (!data || data.length < PAGE) break;
+    }
+  }
+  {
+    items.forEach((it: any) => {
       const c = (counts[it.period_id] = counts[it.period_id] || { items: 0, answered: 0, awaiting_reply: 0, mgr_replied: 0 });
       // Context lines are visible in the whole-store view but are nobody's
       // homework — counting them would leave a period permanently "unanswered"

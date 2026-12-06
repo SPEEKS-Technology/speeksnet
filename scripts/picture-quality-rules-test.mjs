@@ -712,11 +712,34 @@ t("a closeup of a shot the lead only also covers takes that slot (LEE Happrun pr
     const d = decide(listing({ title: "New Garmin Fenix 9 Pro 51mm Smartwatch AA5171", condition: "New Open Box", n: 4 }), NOB,
       report({ n: 4, photos: ps, missing_shots: ["Bottom of Device"] }));
     return !d.findings.some(f => /bottom of device/i.test(f.shot || "")) || say(d); });
-  t("…but with no photo of the device at all it is still owed", () => {
+  t("…but with no photo of the device at all, Top of Device is still owed", () => {
     const ps = shotsAre(["Front of Box", "Back of Box"]);
     const d = decide(listing({ title: "New Garmin Fenix 9 Pro", condition: "New Open Box", n: 2 }), NOB,
       report({ n: 2, photos: ps, missing_shots: ["Everything Included", "Top of Device", "Bottom of Device"] }));
-    return d.findings.some(f => /bottom of device/i.test(f.shot || "") || f.code === "retake") || say(d); });
+    return d.findings.some(f => /top of device/i.test(f.shot || "") || f.code === "retake") || say(d); });
+  // 2026-12-05 (Ethan): three required shots and a six-photo floor (MPL Milwaukee vacuum pump).
+  const NOB8 = { slug: "new-open-box", shots: ["Front of Box", "Back of Box", "Everything Included", "Top of Device", "Bottom of Device",
+    "Side of Box", "Opposite Side of Box", "Top Side of Box", "Bottom Side of Box"].map(label => ({ label, cond: null })) };
+  t("New Open Box: the vacuum pump (7 photos, front of box, EI, top of device) is not asked for the box's other faces", () => {
+    const ps = shotsAre(["Top of Device", "Everything Included", "Front of Box", "Extra Accessories", "Extra Accessories", "Extra Accessories", "Extra Accessories"]);
+    const d = decide(listing({ title: "Milwaukee 2941-21 M18 18V Vacuum Pump", condition: "Flawless", n: 7 }), NOB8,
+      report({ n: 7, photos: ps, missing_shots: ["Back of Box", "Side of Box", "Opposite Side of Box", "Bottom Side of Box", "Bottom of Device"] }));
+    return d.verdict !== "retake" && !d.findings.some(f => f.code === "missing_shot") || say(d); });
+  t("New Open Box: fewer than 6 photos is asked for more, by count", () => {
+    const ps = shotsAre(["Top of Device", "Everything Included", "Front of Box", "Back of Box"]);
+    const d = decide(listing({ title: "Milwaukee 2941-21 M18 18V Vacuum Pump", condition: "Flawless", n: 4 }), NOB8, report({ n: 4, photos: ps }));
+    const f = d.findings.find(x => x.shot === "More Photos");
+    return (f && /Add 2 more photos/.test(f.text) && d.verdict === "fix") || say(d); });
+  t("New Open Box: a missing Front of Box is still owed", () => {
+    const ps = shotsAre(["Top of Device", "Everything Included", "Extra Accessories", "Extra Accessories", "Extra Accessories", "Extra Accessories"]);
+    const d = decide(listing({ title: "Milwaukee 2941-21 M18 18V Vacuum Pump", condition: "Flawless", n: 6 }), NOB8,
+      report({ n: 6, photos: ps, missing_shots: ["Front of Box"] }));
+    return d.findings.some(f => /front of box/i.test(f.shot || "")) || say(d); });
+  t("…and the other sheets keep their box-face requirements (New In Box unchanged)", () => {
+    const NIBX2 = { slug: "new-in-box", shots: ["Front of Box", "Back of Box", "Side of Box", "Opposite Side of Box", "Top Side of Box", "Bottom Side of Box"].map(label => ({ label, cond: null })) };
+    const ps = shotsAre(["Front of Box", "Back of Box"]);
+    const d = decide(listing({ title: "New DeWalt DCK530P1", n: 2 }), NIBX2, report({ n: 2, photos: ps, missing_shots: ["Side of Box", "Opposite Side of Box", "Top Side of Box", "Bottom Side of Box"] }));
+    return d.verdict === "retake" || say(d); });
 
   // Gaming PCs: no serial photo (WSP PowerSpec, LEE CyberPower).
   const GPC = { slug: "gaming-pcs", shots: [{ label: "Front of PC (On)", cond: null }, { label: "Settings About Page", cond: null },
@@ -736,6 +759,65 @@ t("a closeup of a shot the lead only also covers takes that slot (LEE Happrun pr
       { 5: { whole_item: false }, 6: { whole_item: false }, 7: { whole_item: false } });
     const d = decide(listing({ title: "LG 27\" 27GX790A-B QHD OLED Gaming Monitor", n: 7 }), MON, report({ n: 7, photos: ps }));
     return !d.reorder || say(d) + " " + d.reorder.suggested; });
+
+  // --- 2026-12-05: the picture notes, bucket A (Ethan) -------------------------------
+  // Gaming PC: side photos stay together, extras included (LEE CyberPower x6).
+  const GP = { slug: "gaming-pcs", shots: [
+    ["Front of PC (On)", null], ["Everything Included", "Everything Included"], ["Internals or Side of PC", null], ["Settings About Page", null],
+    ["CPU Information", null], ["RAM Information", null], ["Storage Information", null], ["GPU Information", null], ["Back of PC", null],
+    ["Opposite Side of PC", null], ["Top of PC", null], ["Cosmetic Flaws", "Cosmetic flaws"], ["Extra Accessories", "Extra accessories"],
+  ].map(([label, cond]) => ({ label, cond, repeatable: /Cosmetic|Extra/.test(label) })) };
+  const SIDE = "Internals or Side of PC";
+  const gpOrder = (labels, o) => { const ps = shotsAre(labels, o); const n = ps.length;
+    return decide(listing({ title: "CyberPower Custom PC Core Ultra 5 16GB RAM", n }), GP, report({ n, photos: ps })).reorder?.suggested.join(); };
+  t("Gaming PC: extra side photos move WITH the first side photo, not behind Top of PC", () => {
+    const got = gpOrder(["Front of PC (On)", "Everything Included", "Settings About Page", "CPU Information", "RAM Information", "Storage Information",
+      "GPU Information", SIDE, "Back of PC", SIDE, "Opposite Side of PC", SIDE, "Top of PC"]);
+    return got === "1,2,8,10,11,3,4,5,6,7,9,12,13" || got; });
+  t("Gaming PC: a side photo labelled Extra + side stays beside its side too", () => {
+    const got = gpOrder(["Front of PC (On)", "Everything Included", "Settings About Page", "CPU Information", "RAM Information", "Storage Information",
+      "GPU Information", SIDE, "Back of PC", SIDE, "Opposite Side of PC", SIDE, "Top of PC"],
+      { 10: { shots: ["Extra", SIDE] }, 12: { shots: ["Extra", SIDE] } });
+    return got === "1,2,8,10,12,3,4,5,6,7,9,11,13" || got; });
+  t("…and a second FRONT still goes after the sheet's shots (Beats Studio Pro rule untouched)", () => {
+    const got = gpOrder(["Front of PC (On)", "Everything Included", "Front of PC (On)", "Settings About Page", "Back of PC"]);
+    return !got || !/^1,2,3/.test(got) || got; });
+
+  // New In Box (BAL DeWalt DCK530P1): six faces, the item's main picture first, nothing else.
+  const NIBD = { slug: "new-in-box", shots: ["Front of Box", "Back of Box", "Side of Box", "Opposite Side of Box", "Top Side of Box", "Bottom Side of Box"]
+    .map(label => ({ label, cond: null })) };
+  t("New In Box: a lead that shows the item stays first and the rest keep the store's order", () => {
+    const ps = shotsAre(["Back of Box", "Side of Box", "Opposite Side of Box", "Bottom Side of Box", "Front of Box", "Top Side of Box"]);
+    const d = decide(listing({ title: "New DeWalt DCK530P1 20V 5 Tool Combo Kit", n: 6 }), NIBD, report({ n: 6, photos: ps, lead_ok: true }));
+    return !d.reorder || say(d) + " " + d.reorder.suggested; });
+  t("New In Box: when photo 1 does NOT show the item, the guide's first photo leads and the rest stay", () => {
+    const ps = shotsAre(["Back of Box", "Side of Box", "Opposite Side of Box", "Bottom Side of Box", "Front of Box", "Top Side of Box"]);
+    const d = decide(listing({ title: "New DeWalt DCK530P1 20V 5 Tool Combo Kit", n: 6 }), NIBD, report({ n: 6, photos: ps, lead_ok: false }));
+    return d.reorder?.suggested.join() === "5,1,2,3,4,6" || say(d) + " " + d.reorder?.suggested; });
+  t("…but a sheet that is not a New Box sheet still gets the full guide order", () => {
+    const ps = shotsAre(["Back of Box", "Front of Box", "Side of Box", "Opposite Side of Box", "Top Side of Box", "Bottom Side of Box"]);
+    const OB = { slug: "small-medium-misc-items", shots: NIBD.shots };
+    const d = decide(listing({ title: "New DeWalt DCK530P1", n: 6 }), OB, report({ n: 6, photos: ps, lead_ok: true }));
+    return !!d.reorder || say(d); });
+
+  // 2026-12-05 (Ethan): a photo labelled the serial closeup is the serial, whatever the second answer says;
+  // an Off front answers a receiver's "(On)" front.
+  const RCV = { slug: "receivers-amplifiers", shots: ["Front of Receiver (On)", "Front of Receiver (Off)", "Back of Receiver", "Closeup of Serial/Model Info", "Side of Receiver", "Opposite Side of Receiver", "Top of Receiver", "Bottom of Receiver"].map(label => ({ label, cond: null })) };
+  t("Receiver: Off front + labelled serial closeup (serial said not_shown) is not flagged (WSP Pioneer deck)", () => {
+    const ps = shotsAre(["Front of Receiver (Off)", "Back of Receiver", "Closeup of Serial/Model Info", "Side of Receiver", "Opposite Side of Receiver", "Top of Receiver", "Bottom of Receiver"], { 3: { whole_item: false } });
+    const d = decide(listing({ title: "Pioneer CT-F9191 Stereo Cassette Deck", n: 7 }), RCV,
+      report({ n: 7, photos: ps, serial: "not_shown", missing_shots: ["Front of Receiver (On)", "Closeup of Serial/Model Info"] }));
+    return !d.findings.some(f => f.code === "missing_shot") && d.verdict !== "fix" || say(d); });
+  t("…but with no serial closeup photo at all, the serial is still owed", () => {
+    const ps = shotsAre(["Front of Receiver (Off)", "Back of Receiver", "Side of Receiver", "Opposite Side of Receiver", "Top of Receiver", "Bottom of Receiver"]);
+    const d = decide(listing({ title: "Pioneer CT-F9191 Stereo Cassette Deck", n: 6 }), RCV, report({ n: 6, photos: ps, serial: "not_shown" }));
+    return d.findings.some(f => /serial/i.test(f.shot || f.text)) || say(d); });
+
+  // Meta Quest 3 (LEE): PayMore's Good line for a headset is not a flaw.
+  t("\"…and there may be small stains and/or noticeable scuffs from use\" is standard wording, not a flaw", () =>
+    isStandardSentence("The headband remains in good condition with light to moderate wear, and there may be small stains and/or noticeable scuffs from use.") || "read as a flaw");
+  t("…but \"there may be a crack\" and a real stain still are", () =>
+    !isStandardSentence("There may be a crack across the lens.") && !isStandardSentence("The headband has a large stain on the left side.") || "waved through");
 }
 
 console.log(`

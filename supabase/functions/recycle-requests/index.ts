@@ -200,7 +200,7 @@ Deno.serve(async (req: Request) => {
       const body = JSON.parse(await req.text());
       const action = body.action;
 
-      // ---- Log a new recycle request ----
+      // ---- Log a new shrinkage request ----
       if (action === "submit_request") {
         const store = String(body.store || "").toUpperCase();
         const sku = String(body.sku || "").trim();
@@ -237,7 +237,7 @@ Deno.serve(async (req: Request) => {
         await queueNotification({
           category: "requests",
           kind: "recycle_request",
-          title: `Recycle request — ${store}`,
+          title: `Shrinkage request — ${store}`,
           body: `${quantity} × ${sku}${record.description ? ` (${record.description})` : ""} submitted by ${record.created_by || "a store"} and waiting on a verdict.`,
           link: "operations.html",
           store,
@@ -282,8 +282,8 @@ Deno.serve(async (req: Request) => {
             category: "requests",
             kind: "recycle_verdict",
             title: verdict === "denied"
-              ? `Recycle request denied — ${st}`
-              : `Recycle request approved — ${st}`,
+              ? `Shrinkage request denied — ${st}`
+              : `Shrinkage request approved — ${st}`,
             body: verdict === "denied"
               ? `${line} was not approved. Do not recycle the item.`
               : `${line} was approved${verdict === "for" ? " as a tool for store use" : ""}.`,
@@ -347,7 +347,7 @@ Deno.serve(async (req: Request) => {
           await queueNotification({
             category: "requests",
             kind: "recycle_dm_note",
-            title: `Recycle note from the DM — ${st}`,
+            title: `Shrinkage note from the DM — ${st}`,
             body: note.slice(0, 300),
             link: "operations.html",
             store: st,
@@ -394,8 +394,8 @@ Deno.serve(async (req: Request) => {
             category: "requests",
             kind: role === "dm" ? "recycle_dm_note" : "recycle_reply",
             title: role === "dm"
-              ? `Recycle note from the DM${st ? ` — ${st}` : ""}`
-              : `Recycle reply from ${by || "a manager"}${st ? ` — ${st}` : ""}`,
+              ? `Shrinkage note from the DM${st ? ` — ${st}` : ""}`
+              : `Shrinkage reply from ${by || "a manager"}${st ? ` — ${st}` : ""}`,
             body: [line, text].filter(Boolean).join(" — ").slice(0, 300),
             link: "operations.html",
             store: st,
@@ -433,7 +433,7 @@ Deno.serve(async (req: Request) => {
           await queueNotification({
             category: "requests",
             kind: "recycle_reply",
-            title: "Recycle reply from a manager",
+            title: "Shrinkage reply from a manager",
             body: reply.slice(0, 300),
             link: "operations.html",
             audienceRoles: ["district manager", "ceo"],
@@ -486,7 +486,7 @@ Deno.serve(async (req: Request) => {
           await queueNotification({
             category: "requests",
             kind: "recycle_delete_request",
-            title: `Delete request — recycle line${store ? ` — ${store}` : ""}`,
+            title: `Delete request — shrinkage line${store ? ` — ${store}` : ""}`,
             body: `${who || "A manager"} asked to delete ${sku || "a line"}${desc ? ` (${desc})` : ""}. Nothing is removed until you approve it.`,
             link: "operations.html",
             store: store || null,
@@ -566,7 +566,7 @@ Deno.serve(async (req: Request) => {
             await queueNotification({
               category: "requests",
               kind: "recycle_edit_request",
-              title: `Edit request — recycle line — ${st}`,
+              title: `Edit request — shrinkage line — ${st}`,
               body: `${asker.name || "A manager"} asked to change ${lineName} from a closed month: ${describeChanges(d.changes)}. Nothing changes until you approve it.`,
               link: "operations.html",
               store: st,
@@ -590,7 +590,7 @@ Deno.serve(async (req: Request) => {
           if (isDM(asker)) {
             await queueNotification({
               category: "requests", kind: "recycle_edited",
-              title: `Recycle line changed by the DM — ${st}`,
+              title: `Shrinkage line changed by the DM — ${st}`,
               body: `${lineName}: ${describeChanges(d.changes)}.`,
               link: "operations.html", store: st, audienceStores: [st], audienceRoles: MGR_ROLES,
               audienceFeature: "tool-recycle-inventory", excludeUser: asker.name,
@@ -598,7 +598,7 @@ Deno.serve(async (req: Request) => {
           } else if (row.review_verdict) {
             await queueNotification({
               category: "requests", kind: "recycle_edited",
-              title: `Reviewed recycle line changed — ${st}`,
+              title: `Reviewed shrinkage line changed — ${st}`,
               body: `${asker.name || "A manager"} changed ${lineName} after you reviewed it: ${describeChanges(d.changes)}.`,
               link: "operations.html", store: st, audienceRoles: ["district manager"],
               audienceFeature: "tool-recycle-inventory", excludeUser: asker.name,
@@ -631,7 +631,7 @@ Deno.serve(async (req: Request) => {
           await broadcastChange("recycle", st);
           await queueNotification({
             category: "requests", kind: "recycle_edit_verdict",
-            title: `Recycle edit denied — ${st}`,
+            title: `Shrinkage edit denied — ${st}`,
             body: `Your change to ${lineName} was not approved. The line stays as it was.`,
             link: "operations.html", store: st, audienceStores: [st], audienceRoles: MGR_ROLES,
             audienceFeature: "tool-recycle-inventory", excludeUser: asker.name,
@@ -654,7 +654,7 @@ Deno.serve(async (req: Request) => {
         await broadcastChange("recycle", st);
         await queueNotification({
           category: "requests", kind: "recycle_edit_verdict",
-          title: `Recycle edit approved — ${st}`,
+          title: `Shrinkage edit approved — ${st}`,
           body: `Your change to ${lineName} was approved${Object.keys(d.changes).length ? `: ${describeChanges(d.changes)}` : ""}.`,
           link: "operations.html", store: st, audienceStores: [st], audienceRoles: MGR_ROLES,
           audienceFeature: "tool-recycle-inventory", excludeUser: asker.name,

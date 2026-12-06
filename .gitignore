@@ -16,3 +16,14 @@ node_modules/
 # Home-screen app icons (2026-11-21): *.png above silently dropped them from
 # the Alerts Hub phase 1 commit, so the iPhone drew its gray "S" fallback.
 !icons/*.png
+
+# Business data exports (2026-12-05 security review). Profit workbooks, refund
+# write-off lists and product exports were committed at the repo root and so
+# were public. Keep them on disk next to the repo, never in it — root level
+# only, so fixtures under scripts/ are unaffected.
+/*.xlsx
+/*.xls
+/*.csv
+
+# Cloudflare Pages build output (tools/cloudflare/build.sh).
+/dist/

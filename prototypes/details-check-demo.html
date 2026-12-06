@@ -255,7 +255,7 @@ function detailsBox(c) {
     + '<p class="lr-say">Check each one and save — we make the change everywhere the listing says it, the same way Use This Title does. Nothing to edit in Shopify.</p>'
     + secs + (S.err && S.err.sku === c.sku ? '<p class="dtk-err">' + esc(S.err.msg) + '</p>' : '')
     + '<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" onclick="pvSave(\'' + c.sku + '\')">Save These Changes</button>'
-    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="pvNotWrong(\'' + c.sku + '\')">Not Wrong…</button></div></div>';
+    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="pvNotWrong(\'' + c.sku + '\')">System Is Wrong…</button></div></div>';
 }
 function relistBox(c) {
   var r = c.relist, w = S.waiting[c.sku];
@@ -269,7 +269,7 @@ function relistBox(c) {
     + '<div class="dtk-coll dtk-coll-to"><small>Belongs Under</small>' + name(r.to) + '</div></div>'
     + '<p class="lr-say" style="margin-top:8px">' + esc(r.why) + '</p>'
     + '<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" onclick="pvRelisted(\'' + c.sku + '\')">I Re-Listed It</button>'
-    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="pvNotWrong(\'' + c.sku + '\', true)">Not Wrong…</button></div></div>';
+    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="pvNotWrong(\'' + c.sku + '\', true)">System Is Wrong…</button></div></div>';
 }
 
 function storeQueue(st, back) {
@@ -348,10 +348,10 @@ function ask(title, body, placeholder) {
   return new Promise(function (resolve) {
     var el = document.createElement('div'); el.className = 'lt-ask-ov open';
     el.innerHTML = '<div class="lt-ask-card" role="dialog" aria-modal="true"><div class="lt-ask-head"><span class="lt-ask-ico lta-warn"><svg viewBox="0 0 24 24">' + ASK_X + '</svg></span>'
-      + '<div class="lt-ask-titles"><span class="lt-ask-eyebrow">Not Wrong</span><span class="lt-ask-title">' + esc(title) + '</span></div><button type="button" class="lt-ask-close" aria-label="Close">&times;</button></div>'
+      + '<div class="lt-ask-titles"><span class="lt-ask-eyebrow">System Is Wrong</span><span class="lt-ask-title">' + esc(title) + '</span></div><button type="button" class="lt-ask-close" aria-label="Close">&times;</button></div>'
       + '<div class="lt-ask-body">' + body + '<div class="lt-ask-note"><label for="pvAskNote">Why Is It Right?</label><input id="pvAskNote" class="lt-ask-input" type="text" maxlength="300" autocomplete="off" placeholder="' + esc(placeholder) + '">'
       + '<span class="lt-ask-hint">Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.</span></div></div>'
-      + '<div class="lt-ask-acts"><button type="button" class="lt-ask-cancel">Cancel</button><button type="button" class="lt-ask-go lta-warn" disabled>Not Wrong</button></div></div>';
+      + '<div class="lt-ask-acts"><button type="button" class="lt-ask-cancel">Cancel</button><button type="button" class="lt-ask-go lta-warn" disabled>System Is Wrong</button></div></div>';
     document.body.appendChild(el);
     var box = el.querySelector('#pvAskNote'), go = el.querySelector('.lt-ask-go');
     function done(v) { el.remove(); resolve(v); }
@@ -391,7 +391,7 @@ async function pvSave(sku) {
   for (var a = 0; a < asks.length; a++) {
     var note = await ask(asks[a][0], asks[a][1], 'e.g. the photo shows a different unit');
     if (note === null) return;
-    notes.push('<li><b>Not Wrong</b> — “' + esc(note) + '” → Listing Health Notes. ' + esc(asks[a][2]) + '</li>');
+    notes.push('<li><b>System Is Wrong</b> — “' + esc(note) + '” → Listing Health Notes. ' + esc(asks[a][2]) + '</li>');
   }
   c.wrong.forEach(function (w, i) { if (!S.off[sku + 'w' + i]) lines.push('<li><b>' + esc(w.field) + '</b> = “' + esc(val(sku + 'w' + i, w.now)) + '” in ' + w.where.map(function (x) { return WHERE[x]; }).filter(function (v, j, s) { return s.indexOf(v) === j; }).join(', ') + '</li>'); });
   var nt = titleNow(c); if (nt !== c.title) lines.push('<li><b>Title</b> = “' + esc(nt) + '” (Shopify, and eBay on its next sync)</li>');
@@ -400,7 +400,7 @@ async function pvSave(sku) {
   c.cond.forEach(function (f, i) { lines.push('<li><b>' + esc(f) + '</b> written into the description: “' + esc(val(sku + 'c' + i, '')) + '”</li>'); });
   c.items.forEach(function (it, i) { if (!S.off[sku + 'i' + i]) lines.push('<li>' + (it.move === 'add' ? '<b>' + esc(it.item) + '</b> added to Items Included' : '<b>' + esc(it.item) + '</b> moved to Not Included') + ' (the description’s list and its fields)</li>'); });
   if (c.auto.length) lines.push('<li>Already filled earlier, no change: ' + c.auto.map(function (x) { return esc(x[0]) + ' → ' + esc(x[1]); }).join(', ') + '</li>');
-  finish(c, notes.length && !lines.length ? 'Marked Not Wrong' : 'Saved To The Listing', lines.concat(notes), false);
+  finish(c, notes.length && !lines.length ? 'Marked System Is Wrong' : 'Saved To The Listing', lines.concat(notes), false);
 }
 async function pvNotWrong(sku, relist) {
   var c = S.cards.filter(function (x) { return x.sku === sku; })[0];
@@ -408,7 +408,7 @@ async function pvNotWrong(sku, relist) {
     relist ? pair('Listed Under', c.relist.from.filter(Boolean).join(' › '), 'The Check Said', c.relist.to.filter(Boolean).join(' › ')) : pair('Listing', c.title),
     relist ? 'e.g. it is a kit, not just a dock' : 'e.g. the photos are of a different unit');
   if (note === null) return;
-  finish(c, 'Marked Not Wrong', ['<li>“' + esc(note) + '” → Listing Health Notes. Nothing on the listing changes, and it comes off this list.</li>'], true);
+  finish(c, 'Marked System Is Wrong', ['<li>“' + esc(note) + '” → Listing Health Notes. Nothing on the listing changes, and it comes off this list.</li>'], true);
 }
 function pvRelisted(sku) { S.waiting[sku] = true; S.err = null; S.lastDone = null; draw(); }
 draw();

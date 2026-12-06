@@ -103,6 +103,20 @@ makes a stale map wrong in a new way; it needs regenerating from the banners.
   around `speeks.js:33979`). A parked feature is hidden by commenting out its
   catalog entry, which makes `_featureEffectiveVisible` false.
 
+## Security rules (2026-12-05 review)
+
+- **The anon key is public** (it's in `speeks.js`). Anything `anon` can do,
+  anyone can. New tables: RLS on, no policy. New views: `security_invoker`.
+  No storage policy for `anon`/`public` — uploads go through `file-upload`.
+- **PINs never leave the server.** `auth` checks a PIN (`login`) and returns
+  the roster without pins (`roster`); only User Permissions holders get pins,
+  for that modal, in memory. `speeksAuthCache` must never hold a pin.
+- **Hosting moves to Cloudflare Pages** (`tools/cloudflare/README.md`). Its
+  build is an allow-list (`tools/cloudflare/build.sh`): a new page, folder or
+  download the browser loads must be added there or it 404s live.
+- Business data exports (`.xlsx`/`.csv`) stay out of the repo — the root
+  is git-ignored for them.
+
 ## Identity — important limitation
 
 There is **no FK to `users` anywhere** in the app schema, and almost everything

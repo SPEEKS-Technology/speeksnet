@@ -478,7 +478,7 @@ type Mode = "store" | "backfill";
 const bfFilter = (mode: Mode) => `&backfill=is.${mode === "backfill"}`;
 async function titleLines(store: string, mode: Mode = "store"): Promise<Map<string, any>> {
   const lt = await rows(`listing_title_queue?store_code=eq.${store}${bfFilter(mode)}`
-    + `&select=product_id,sku,current_title,suggested_title,findings,severity,ebay_title,lister_tag,basis,price&limit=1000`);
+    + `&select=product_id,sku,current_title,suggested_title,findings,severity,ebay_title,lister_tag,basis,price,returned_note,returned_by,returned_at&limit=1000`);
   return new Map(lt.map((r: any) => [r.product_id, r]));
 }
 async function categoryLines(store: string): Promise<Map<string, any>> {
@@ -561,7 +561,10 @@ function linesFor(pid: string, pq: any, lt: any, cat: any, card: any, dt: any = 
                      // manager's "Also sent to …" line. Null: the manager's alone.
                      sentTo: pq.lister_name || null });
   if (lt) out.push({ kind: isLabel(lt) ? "label" : "title", severity: lt.severity, current: lt.current_title,
-                     suggested: lt.suggested_title, findings: lt.findings || [], ebayTitle: lt.ebay_title || null });
+                     suggested: lt.suggested_title, findings: lt.findings || [], ebayTitle: lt.ebay_title || null,
+                     // The DM's Send Back note (listing-titles send-back, incl. a backfill row handed to the store):
+                     // it was on the row and never on the card, so the store read the finding without it.
+                     returned: lt.returned_note || null, returnedBy: lt.returned_by || null, returnedAt: lt.returned_at || null });
   if (cat) out.push({ kind: "category", ...cat });
   if (card?.ticks && card.status !== "done") out.push({ kind: "ethan", ticks: card.ticks });
   // A Details card being rechecked (0219: a manual fix waiting for its re-grade)
@@ -572,6 +575,78 @@ function linesFor(pid: string, pq: any, lt: any, cat: any, card: any, dt: any = 
     : { kind: "details", findings: dt.findings || {}, test: !!dt.test, recheck: dt.status === "fixed", clean: dt.status === "clean",
         returned: dt.decisions?.returned || null, returnedBy: dt.decisions?.returnedBy || null, fixedBy: dt.decided_by || null, fixedAt: dt.decided_at || null });
   return out;
+}
+
+// ======================= LISTING FACTS: WHAT THE LISTING CONTRADICTS =================
+// Slice 3 of docs/plans/listing-facts.md (Ethan, 2026-12-05: "get the functionality
+// between tools setup and working"). Each tool's line on a card is that tool's own
+// opinion; this is the other half — where two parts of the listing disagree, read
+// from the facts the tools wrote (listing_facts), joined at READ time. Nothing is
+// stored and nothing is fixable from here: it is evidence on a card that already
+// exists. It never makes a card of its own (a listing with no other line gets none),
+// and it never shows what a tool already says on the card (see conflictsFor).
+//
+// ⚠️ factsTextHash and BROKEN_WORD are copies of listing-titles' (the title hash
+// that stamps a photo read, the word that says "broken"). scripts/listing-conflicts-check.js
+// asserts the hash is the same function, so a change in one fails the check.
+function factsTextHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + "-" + s.length.toString(36);
+}
+const BROKEN_WORD = /(?<![A-Za-z0-9])(?:broken|for\s+parts|parts|damaged)(?![A-Za-z0-9])/i;
+type FactRow = { product_id: string; fact: string; value: string; evidence: string; source: string; content_hash: string; seen_at?: string };
+type Conflict = { with: "Title" | "Details" | "Photos"; says: string; against: string; evidence: string; strength: "stated" | "inferred"; owner: string; when?: string };
+
+// What the card's own lines already say, so a conflict is not shown twice.
+function conflictsFor(title: string, sku: string, facts: FactRow[] | undefined, lt: any, dt: any): Conflict[] {
+  const out: Conflict[] = [];
+  if (!facts?.length || !title) return out;
+  const titleCodes = new Set<string>((lt?.findings || []).map((f: any) => String(f?.code || "")));
+  const checkout = /[-_ ]check-?out$/i.test(String(sku || "").trim());
+  const when = (f: FactRow) => (f.seen_at ? String(f.seen_at).slice(0, 10) : undefined);
+  const has = (re: RegExp) => re.test(title);
+  if (!checkout) {
+    for (const f of facts) {
+      if (f.fact === "battery" && f.value === "bad" && !BROKEN_WORD.test(title) && !has(/(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i) && !titleCodes.has("condition-missing"))
+        out.push({ with: "Title", says: "Functionality: " + f.evidence, against: "The title has no word for broken",
+          evidence: f.evidence, strength: "stated", owner: "Title", when: when(f) });
+      if (f.fact === "power" && f.value === "bad" && !BROKEN_WORD.test(title) && !has(/(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i) && !titleCodes.has("condition-missing"))
+        out.push({ with: "Title", says: "Functionality: " + f.evidence, against: "The title has no word for broken",
+          evidence: f.evidence, strength: "stated", owner: "Title", when: when(f) });
+      if (f.fact === "battery" && f.value === "ok" && has(/(?<![A-Za-z0-9])(?:batt|bad\s+batt(?:ery)?)(?![A-Za-z0-9])/i) && !titleCodes.has("condition-conflict"))
+        out.push({ with: "Title", says: "Functionality: " + f.evidence, against: "The title says the battery is bad",
+          evidence: f.evidence, strength: "stated", owner: "Title", when: when(f) });
+      if (f.fact === "locked" && f.value === "bad" && !has(/(?<![A-Za-z0-9])(?:icloud|activation|frp|locked|lock)(?![A-Za-z0-9])/i) && !titleCodes.has("condition-conflict"))
+        out.push({ with: "Title", says: "Functionality: " + f.evidence, against: "The title never mentions the lock",
+          evidence: f.evidence, strength: "stated", owner: "Title", when: when(f) });
+    }
+  }
+  // A photo read counts only against the title it was read from, and only when the
+  // Details line is not already carrying it (an open Details card lists its wrong rows).
+  const th = factsTextHash(title);
+  const detailsOpen = !!dt && !dt.clean && !dt.recheck;
+  const sq = (x: string) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const tsq = sq(title);
+  if (!detailsOpen) {
+    for (const f of facts) {
+      if (!f.fact.startsWith("read:") || f.content_hash !== th) continue;
+      const v = sq(f.value);
+      if (v.length < 3 || tsq.includes(v)) continue;
+      out.push({ with: "Photos", says: "Photo " + (String(f.source).replace(/\D/g, "") || "?") + " shows " + f.value, against: "The title says something else",
+        evidence: f.evidence, strength: "stated", owner: "Details", when: when(f) });
+    }
+  }
+  return out;
+}
+async function loadFacts(store: string, ids: string[]): Promise<Map<string, FactRow[]>> {
+  const by = new Map<string, FactRow[]>();
+  for (let i = 0; i < ids.length; i += 150) {
+    const part = ids.slice(i, i + 150);
+    const got = await rows(`listing_facts?store_code=eq.${store}&product_id=in.${inList(part)}&select=product_id,fact,value,evidence,source,content_hash,seen_at&limit=1000`).catch(() => []);
+    for (const r of got as FactRow[]) { if (!by.has(r.product_id)) by.set(r.product_id, []); by.get(r.product_id)!.push(r); }
+  }
+  return by;
 }
 
 // --- views ---------------------------------------------------------------------------------
@@ -616,6 +691,7 @@ async function queueView(scope: Scope, asked: string, backfill = false) {
   const ids = [...new Set([...pq.keys(), ...lt.keys(), ...cat.keys(), ...cards.keys(), ...dt.keys(), ...titleRe.map((r: any) => r.product_id)])];
   const shop = await minis(store, ids).catch(() => new Map<string, Mini>());
   const ix = await loadListerIx();
+  const factsBy = await loadFacts(store, ids).catch(() => new Map<string, FactRow[]>());
   const open: any[] = [], waiting: any[] = [];
   for (const pid of ids) {
     const card = cards.get(pid) || null;
@@ -637,6 +713,8 @@ async function queueView(scope: Scope, asked: string, backfill = false) {
       lister: lister?.name || (m ? rawListerTag(m.tags) : null) || lt.get(pid)?.lister_tag || card?.lister_tag || null,
       photos: m?.photos || [],
       lines,
+      // Slice 3: where two parts of the listing disagree (read-only, see conflictsFor).
+      conflicts: conflictsFor(m?.title || pq.get(pid)?.title || lt.get(pid)?.current_title || '', pq.get(pid)?.sku || lt.get(pid)?.sku || dt.get(pid)?.sku || m?.sku || '', factsBy.get(pid), lt.get(pid), dt.get(pid)),
       card: !card && dtOnlyRecheck ? { status: "fixed", round: 1, returnedKind: null, returnedNote: null, returnedBy: null, returnedAt: null,
                      fixedBy: dt.get(pid)?.decided_by || null, fixedAt: dt.get(pid)?.decided_at || null, regrade: null, assignedTo: null, assigneeSeenAt: null }
           : card ? { status: card.status, round: card.round, returnedKind: card.returned_kind, returnedNote: card.returned_note,
@@ -685,7 +763,8 @@ async function queueView(scope: Scope, asked: string, backfill = false) {
     shelves: open.some((c: any) => c.lines.some((l: any) => l.kind === "category"))
       ? (await rows(`shopify_collections?matchable=is.true&select=handle,title&order=title`)).map((c: any) => ({ handle: c.handle, title: c.title }))
       : [],
-    noPhotos: noPhotos.map((r: any) => ({ productId: r.product_id, sku: r.sku, title: r.title, price: r.price, handle: r.product_handle })),
+    // createdAt so the store's Most Recent / Oldest sort can place them (2026-12-05).
+    noPhotos: noPhotos.map((r: any) => ({ productId: r.product_id, sku: r.sku, title: r.title, price: r.price, handle: r.product_handle, createdAt: r.product_created_at || null })),
     shop: SHOP_BY_STORE[store],
     // The 5-minute picture check (0206) re-grades a re-shot listing by itself, so
     // with it on, a card marked fixed is rechecked without the overnight batch.
