@@ -69,7 +69,7 @@ DOC_CATS.forEach(([cat, n]) => {
     }
 });
 
-// Three recycle requests, one carrying a DM note — the paragraph plus a note
+// Three shrinkage requests, one carrying a DM note — the paragraph plus a note
 // thread in a 360px column is what made the old My Requests table unreadable.
 const RECYCLE_ROWS = [
     { id: 'r1', store: 'WSP', sku: 'MO02-4395A-E6', quantity: 1, cost: 120,

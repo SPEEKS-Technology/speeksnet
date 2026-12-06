@@ -102,12 +102,26 @@ async function shopFor(store: string): Promise<{ shop: string; token: string }> 
 }
 
 async function shopifyGql(shop: string, token: string, query: string, variables: unknown) {
-  const res = await fetch(`https://${shop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
-    body: JSON.stringify({ query, variables }),
-  });
-  const body = await res.json();
+  // Shopify (or the edge in front of it) now and then answers with an HTML error
+  // page instead of JSON. 2026-12-03 that surfaced as `Unexpected token '<'` in the
+  // alert mail, with no status and a sweep marked broken over one blip. Read as
+  // text, retry once on a non-JSON or 5xx reply, and name the status if it persists.
+  let body: any = null;
+  let lastProblem = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise(r => setTimeout(r, 2000));
+    const res = await fetch(`https://${shop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
+      body: JSON.stringify({ query, variables }),
+    });
+    const text = await res.text();
+    try { body = JSON.parse(text); } catch { body = null; }
+    if (body && res.status < 500) break;
+    lastProblem = `shopify returned HTTP ${res.status} ${body ? "JSON" : "non-JSON (" + text.replace(/\s+/g, " ").slice(0, 80) + ")"}`;
+    body = null;
+  }
+  if (!body) throw new Error(lastProblem);
   // Shopify answers 200 with an errors array for throttling and cost failures
   // alike. Treating that as success is how a sweep silently stores nothing.
   if (body.errors) throw new Error(`shopify: ${JSON.stringify(body.errors).slice(0, 400)}`);

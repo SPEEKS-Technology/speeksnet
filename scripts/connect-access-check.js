@@ -31,6 +31,9 @@ const REPO = require('path').resolve(__dirname, '..').replace(/\\/g, '/');
 
 let fails = 0;
 const ok = (c, l, g) => { console.log('  ' + (c ? 'PASS ' : 'FAIL ') + l + (g === undefined ? '' : '   ' + g)); if (!c) fails++; };
+// Every key the SPEEKS Connect tab button is gated on, read off the real page.
+const ALL_KEYS = /data-feature-any="([^"]*ec-upload[^"]*)"/.exec(
+    require('fs').readFileSync(REPO + '/operations.html', 'utf8'))[1].split(',');
 const IGNORE = /calendar\.google\.com|toDataURL|[Tt]ainted canvas|Failed to fetch|net::ERR|401/;
 
 async function withGrants(browser, upload, cats, photos, titles) {
@@ -48,19 +51,26 @@ async function withGrants(browser, upload, cats, photos, titles) {
     const errs = [];
     page.on('pageerror', e => { const m = String(e.message || e); if (!IGNORE.test(m)) errs.push(m); });
     await page.setViewport({ width: 1500, height: 1000 });
-    await page.evaluateOnNewDocument(([u, c, ph, t]) => {
+    await page.evaluateOnNewDocument(([u, c, ph, t, ALL_KEYS]) => {
         sessionStorage.setItem('speeksUnlocked', 'true');
         sessionStorage.setItem('speeksUserName', 'Test Manager');
         sessionStorage.setItem('speeksUserRole', 'manager');
         sessionStorage.setItem('speeksUserStore', 'OVL');
         // The resolved lookup maps the page keeps overrides in, keyed the way
         // _featureOverrideFor reads them: role slug, not role class.
-        window.__FA_SEED = {
-            role: { 'ec-upload': { manager: u }, 'ec-view-categories': { manager: c },
-                    'ec-view-photos': { manager: ph }, 'ec-view-titles': { manager: t } },
-            user: {},
-        };
-    }, [upload, cats, photos, titles]);
+        // ⚠️ EVERY KEY THE TAB IS GATED ON, NOT JUST THE FOUR NAMED HERE. The
+        // 2026-12-06 run found the tab and the Listing Health pill showing in
+        // "neither" and "Upload only": operations.html had grown to nine keys
+        // (picture-quality, fix-queue, spot-check, full-review, my-fixes) and
+        // the five unseeded ones resolved to their role default, ON for a
+        // manager. The list is read from the page itself (ALL_KEYS) so a key
+        // added to the tab can never be left out of the seed again; the extra
+        // keys follow `c` - they are halves of the Listing Health pill.
+        const named = { 'ec-upload': u, 'ec-view-categories': c, 'ec-view-photos': ph, 'ec-view-titles': t };
+        const role = {};
+        for (const k of ALL_KEYS) role[k] = { manager: k in named ? named[k] : c };
+        window.__FA_SEED = { role, user: {} };
+    }, [upload, cats, photos, titles, ALL_KEYS]);
     await page.goto('file:///' + REPO + '/operations.html', { waitUntil: 'domcontentloaded' }).catch(() => {});
     await new Promise(r => setTimeout(r, 2300));
     // Seed and re-run the pass the page runs at login.
@@ -225,8 +235,13 @@ const read = page => page.evaluate(() => {
         await pg.close();
         return view;
     };
-    ok(await landsOn('district manager', 'CORP') === 'health', 'a DM opens on All Stores');
-    ok(await landsOn('ceo', 'CORP') === 'health', 'so does the CEO');
+    // ⚠️ THE DM AND THE CEO OPEN ON TODAY, NOT ALL STORES (Ethan, 2026-11-18:
+    // "I don't see the new view on the DM page?"). ecLoad lands anyone for whom
+    // _lrDmPage() is true on Listing Health's Today, whose store tiles do the job
+    // All Stores did; All Stores stays one click away on its pill. This asserted
+    // 'health' until the 2026-12-06 run found it stale, not the page wrong.
+    ok(await landsOn('district manager', 'CORP') === 'cats', 'a DM opens on Today, inside Listing Health');
+    ok(await landsOn('ceo', 'CORP') === 'cats', 'so does the CEO');
     // Unchanged: a store role has no All Stores view to open on.
     ok(await landsOn('manager', 'OVL') === 'cats', 'a manager still opens on Listing Health');
 

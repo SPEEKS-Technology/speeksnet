@@ -473,6 +473,17 @@ async function notePhotos(store: string, ids: string[]): Promise<Map<string, { t
 // the reader's stores, grouped by what the check had said. Same shape as the
 // other three note sources (titles, photos, details), so the notes tool draws it
 // the same way, and the ask is written for Claude here, next to the data.
+// HOW MANY CATEGORY NOTES ARE WAITING (2026-12-05) — the rows feedbackView lists
+// in the Categories tab of Listing Health Notes, counted without its catalogue
+// and photo reads. For ?view=counts, so the SPEEKS Connect feed card can add
+// every tab's notes together.
+async function notedCount(scope: Scope, days: number) {
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const all = await rows(`collection_skips?store_code=in.(${scope.stores.join(",")})&reason=not.is.null`
+    + `&created_at=gte.${since}&triaged_at=is.null&select=reason&limit=300`);
+  return all.filter((r: any) => String(r.reason || "").trim()).length;
+}
+
 async function feedbackView(scope: Scope, days: number) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const all = await rows(`collection_skips?store_code=in.(${scope.stores.join(",")})&reason=not.is.null`
@@ -504,7 +515,7 @@ async function feedbackView(scope: Scope, days: number) {
   for (const it of items) (g[groupOf(it)] ||= []).push(it);
   const groups = Object.entries(g).map(([label, rows]) => ({ label, n: rows.length, rows }));
   const ask = !items.length ? "" : [
-    "SPEEKS Categories — rule feedback (Not Wrong) from the stores",
+    "SPEEKS Categories — rule feedback (System Is Wrong) from the stores",
     `${scope.stores.join(", ")} · last ${days} days · ${items.length} note${items.length === 1 ? "" : "s"}`,
     "",
     "A store looked at these listings, decided the category check was wrong about where they belong, and wrote why.",
@@ -679,7 +690,7 @@ Deno.serve(async (req) => {
         // missing key means "not your tool", and the nag that reads this must
         // be able to tell those apart or it will report an all-clear on a
         // queue it was never allowed to look at.
-        const [other, misfiled, unmatched, photos, titles, titlesWrong] = await Promise.all([
+        const [other, misfiled, unmatched, photos, titles, titlesWrong, noted] = await Promise.all([
           scope.mayCats ? queueTotals(scope.stores, "other") : null,
           scope.mayCats ? queueTotals(scope.stores, "misfiled") : null,
           scope.mayCats ? queueTotals(scope.stores, "unmatched") : null,
@@ -689,11 +700,12 @@ Deno.serve(async (req) => {
           // whole queue is mostly severity 1 — several hundred games that would
           // like the letters CIB — and nagging a manager daily about those would
           // spend the credibility the eight genuinely WRONG listings need.
-          scope.mayTitles ? titleTotals(scope.stores, 3) : null]);
+          scope.mayTitles ? titleTotals(scope.stores, 3) : null,
+          scope.mayCats ? notedCount(scope, 30) : null]);
         return json({ scope: { name: scope.name, role: scope.role, stores: scope.stores,
                                corp: scope.corp, mayCats: scope.mayCats, mayPhotos: scope.mayPhotos,
                                mayTitles: scope.mayTitles },
-                      ...(scope.mayCats ? { other, misfiled, unmatched } : {}),
+                      ...(scope.mayCats ? { other, misfiled, unmatched, noted } : {}),
                       ...(scope.mayPhotos ? { photos } : {}),
                       ...(scope.mayTitles ? { titles, titlesWrong } : {}) });
       }

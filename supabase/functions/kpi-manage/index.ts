@@ -91,6 +91,21 @@ function isEditablePeriod(type: string, date: string): boolean {
   return date === getEditableMonthEnd();
 }
 
+// A real, already-reached period end: a Sunday no later than the active one
+// (weekly), or a month-end no later than the editable one (monthly). Guards the
+// backfill below from writing rows under a date the grid would never show.
+function isPastPeriodEnd(type: string, date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const d = new Date(date + 'T00:00:00Z');
+  if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== date) return false;
+  if (type === 'weekly') return d.getUTCDay() === 0 && date <= getActiveSunday();
+  if (type === 'monthly') {
+    const end = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+    return date === end && date <= getEditableMonthEnd();
+  }
+  return false;
+}
+
 // Roles allowed to enter KPIs. Must stay in sync with the canEditRole gate in speeks.js
 // (the frontend that shows the Edit/Save button). 'assistant manager' is included
 // here; store-level scoping for it is enforced separately below.
@@ -393,8 +408,13 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (!isEditablePeriod(period_type, period_end_date))
-      return json({ error: 'Period is locked — only the current period is editable' }, 403);
+    // Closed periods are no longer locked (Ethan, 2026-12-05): anyone who may
+    // enter KPIs for this store — the role gate and store scoping above — may
+    // backfill or correct a past week or month. The one check left is that the
+    // date is a real, already-reached period end, so a stray request can't
+    // write rows under a date the grid would never show.
+    if (!isEditablePeriod(period_type, period_end_date) && !isPastPeriodEnd(period_type, period_end_date))
+      return json({ error: 'Not a valid period end date' }, 400);
 
     // ── An emptied row is a delete ───────────────────────────────────────────
     // Same rule as the coaching note above, and for the same reason: the grid
@@ -404,9 +424,9 @@ Deno.serve(async (req) => {
     // entered — a ✓ in the status column, a row in saved_count, and the "KPIs
     // due" reminder silenced — for a week nobody worked.
     //
-    // Deliberately AFTER the period lock, unlike the note: this is the numbers,
-    // and a closed week's numbers have already gone out in a report. Deleting
-    // one is exactly the edit the lock exists to stop.
+    // After the period check above, so a delete obeys the same date rule as a
+    // save. (It used to sit behind a lock on closed periods; that lock was
+    // lifted 2026-12-05, so emptying a past week's row now deletes it too.)
     if (action === 'delete_entry') {
       const { error: delErr } = await supabase.from('kpi_entries').delete()
         .eq('store', storeUpper).eq('period_type', period_type)

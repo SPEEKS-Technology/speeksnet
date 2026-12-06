@@ -236,9 +236,15 @@ const EBAY_LIST_RE =
   /^https:\/\/api(?:\.sandbox)?\.ebay\.com\/sell\/fulfillment\/v1\/order\?[^#]*$/;
 const EBAY_ONE_RE =
   /^https:\/\/api(?:\.sandbox)?\.ebay\.com\/sell\/fulfillment\/v1\/order\/[^/?#]+$/;
+// eBay's payout ledger, searched by date (2026-12-03, see LATE REVERSALS in
+// collect). Same anchor claims-disputes uses: a query string and nothing else
+// on the apiz gateway, which answers Bearer only — and Bearer is all this
+// function sends. The Finances API has no writes on this path.
+const EBAY_FIN_RE =
+  /^https:\/\/apiz(?:\.sandbox)?\.ebay\.com\/sell\/finances\/v1\/transaction\?[^#/]*$/;
 
 async function ebayGet(url: string, token: string): Promise<any> {
-  if (!EBAY_LIST_RE.test(url) && !EBAY_ONE_RE.test(url)) {
+  if (!EBAY_LIST_RE.test(url) && !EBAY_ONE_RE.test(url) && !EBAY_FIN_RE.test(url)) {
     throw new Error(`refused: not a read-only eBay order URL -> ${url.slice(0, 120)}`);
   }
   const res = await fetch(url, {
@@ -281,7 +287,19 @@ async function mintToken(row: any): Promise<string> {
 // nothing — the DOCUMENT is what is checked. refundCreate, orderCancel and
 // every other write require the `mutation` keyword, which this refuses.
 // ===========================================================================
+// Throttled is "ask again shortly", not an answer. Five tries, backing off;
+// past that it throws and the order stays unjudged, as before. (2026-12-03: the
+// first late-reversal deploy was throttled into dozens of unjudged orders.)
 async function shopifyQuery(shop: string, token: string, query: string, variables: any) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await shopifyQueryOnce(shop, token, query, variables); }
+    catch (e) {
+      if (attempt >= 4 || !/rate limited|throttled/i.test(String(e))) throw e;
+      await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));   // 2, 4, 8, 16s
+    }
+  }
+}
+async function shopifyQueryOnce(shop: string, token: string, query: string, variables: any) {
   if (/\bmutation\b/i.test(query)) {
     throw new Error("refused: this function issues Shopify reads only");
   }
@@ -453,15 +471,18 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
   const openRows = await sbGet(
     `refund_mismatch_state?select=issue_key,store_code,ebay_order_id,direction,shopify_order_name,shopify_order_id,reversed_at&resolved_at=is.null`);
 
-  for (const store of wantStores) {
+  // STORES RUN SIDE BY SIDE (2026-12-03). Each store reads its own shop and its
+  // own eBay account, so nothing is shared but the result arrays. One after
+  // another, the late-reversal reads put store=ALL past the 150s request limit.
+  await Promise.all(wantStores.map(async (store) => {
     const shopRow = shopRows.find((s: any) =>
       (s.store_code || STORE_BY_SHOP[s.shop]) === store);
     const ebayRow = ebayRows.find((e: any) => e.store_code === store);
     if (!shopRow?.access_token) {
-      problems.push(`${store}: no Shopify token`); brokeStores.add(store); continue;
+      problems.push(`${store}: no Shopify token`); brokeStores.add(store); return;
     }
     if (!ebayRow?.refresh_token) {
-      problems.push(`${store}: no eBay credentials`); brokeStores.add(store); continue;
+      problems.push(`${store}: no eBay credentials`); brokeStores.add(store); return;
     }
     const shop = shopRow.shop;
 
@@ -469,7 +490,7 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
     try { token = await mintToken(ebayRow); }
     catch (e) {
       problems.push(`${store}: eBay token — ${String(e).slice(0, 160)}`);
-      brokeStores.add(store); continue;
+      brokeStores.add(store); return;
     }
     const host = EBAY_HOSTS[ebayRow.environment] || EBAY_HOSTS.production;
 
@@ -489,7 +510,7 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
     } catch (e) {
       problems.push(`${store}: eBay order sweep — ${String(e).slice(0, 160)}`);
       brokeStores.add(store);
-      continue;   // without eBay state nothing here can be judged
+      return;    // without eBay state nothing here can be judged
     }
 
     // --- 2. Shopify orders in the window that are REVERSED ------------------
@@ -529,8 +550,99 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
       }
     }
 
+    // --- 2b. LATE REVERSALS: reversed in the window, order older than it ----
+    // See the LATE REVERSALS note above shopifyRefundsSince. Everything found
+    // here joins the candidates below and is judged exactly like the rest; the
+    // only extra is how an old Shopify order is named (lateShop / pairShopify).
+    // A failed read here is a problem line and NOT a broken store: the normal
+    // sweeps above still judged everything they could see.
+    const lateShop = new Map<string, { name: string; id: string; refundDay: string; returned: number }>(); // eBay id -> old Shopify order
+    const lateStats = { shopify_late_refunds: 0, shopify_late_paired: 0, shopify_late_unpaired: [] as string[],
+      ebay_late_refunds: 0 };
+    const ebayDayCache = new Map<string, any[]>();
+    const ebayOrdersAround = async (day: string) => {
+      if (!ebayDayCache.has(day)) {
+        const f = encodeURIComponent(`creationdate:[${dayShift(day, -1)}T00:00:00.000Z..${dayShift(day, 2)}T00:00:00.000Z]`);
+        const list: any[] = [];
+        let offset = 0;
+        for (let page = 0; page < 10; page++) {
+          const b = await ebayGet(`${host}/sell/fulfillment/v1/order?filter=${f}&limit=200&offset=${offset}`, token);
+          const os = b?.orders || [];
+          list.push(...os);
+          if (os.length < 200) break;
+          offset += 200;
+        }
+        ebayDayCache.set(day, list);
+      }
+      return ebayDayCache.get(day)!;
+    };
+    try {
+      const shopLate = await shopifyRefundsSince(shop, shopRow.access_token, sinceDay);
+      // Only orders the created_at sweep could not have seen: anything sold
+      // inside the window is already answered (or not) by step 2.
+      const knownNames = new Set([...shopReversed.values()].map((o: any) => String(o.name || "")));
+      const late = [...shopLate.values()].filter((r) => !knownNames.has(r.name) && !isPhantom(r));
+      if (late.length) {
+        const sale = await shopifySaleLines(shop, shopRow.access_token, late.map((r) => r.name));
+        // Warm the eBay day cache four days at a time; one by one, ~40 old sale
+        // days a store was most of the run (dry run 2026-12-03).
+        const days = [...new Set(late.map((r) => sale.get(r.name)?.saleDay)
+          .filter((d): d is string => !!d && d < dayShift(sinceDay, 2)))];
+        for (let i = 0; i < days.length; i += 4) await Promise.all(days.slice(i, i + 4).map(ebayOrdersAround));
+        for (const r of late) {
+          const s = sale.get(r.name);
+          if (!s || s.saleDay >= dayShift(sinceDay, 2)) continue;   // inside the window after all
+          lateStats.shopify_late_refunds++;
+          const ebay = await ebayOrdersAround(s.saleDay);
+          const hits = ebay.filter((o: any) =>
+            ebayLines(o).some((el) => s.lines.some((sl) => sameLine(el, sl))));
+          if (hits.length === 1) {
+            const eid = String(hits[0].orderId);
+            if (!EBAY_ORDER_ID_RE.test(eid)) continue;
+            ebayById.set(eid, hits[0]);
+            lateShop.set(eid, { name: r.name, id: r.id, refundDay: r.refundDay, returned: r2(r.returned) });
+            lateStats.shopify_late_paired++;
+          } else if (hits.length > 1) {
+            lateStats.shopify_late_unpaired.push(`${r.name} (${hits.length} eBay orders fit)`);
+          }
+          // zero hits: not an eBay sale (web order, Facebook, …) — nothing to pair
+        }
+      }
+    } catch (e) {
+      problems.push(`${store}: late Shopify refunds — ${String(e).slice(0, 160)}`);
+    }
+    const ebayLate = new Set<string>();
+    let ledger = new Map<string, LedgerRefund>();
+    try {
+      ledger = await ebayRefundIdsSince(host, token, sinceIso);
+      for (const eid of ledger.keys()) {
+        if (!ebayById.has(eid)) { ebayLate.add(eid); lateStats.ebay_late_refunds++; }
+      }
+    } catch (e) {
+      problems.push(`${store}: eBay refund ledger — ${String(e).slice(0, 160)}`);
+    }
+    // eBay order -> its old Shopify twin, by sale day + stem + amount (see note).
+    const shopDayCache = new Map<string, any[]>();
+    const pairShopify = async (o: any): Promise<{ name: string; id: string } | null> => {
+      const day = chicagoDay(o?.creationDate || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+      if (!shopDayCache.has(day)) {
+        shopDayCache.set(day, await shopifySalesOnDays(shop, shopRow.access_token, dayShift(day, -1), dayShift(day, 1)));
+      }
+      const lines = ebayLines(o);
+      const names = new Map<string, { name: string; id: string }>();
+      for (const s of shopDayCache.get(day)!) {
+        if (lines.some((el) => sameLine(el, s)) && !phantoms.has(s.name.replace(/^#/, "").toUpperCase())) {
+          names.set(s.name, { name: s.name, id: s.id });
+        }
+      }
+      return names.size === 1 ? [...names.values()][0] : null;
+    };
+
     // --- 3. candidates ------------------------------------------------------
     const candidates = new Set<string>();
+    for (const eid of lateShop.keys()) candidates.add(eid);
+    for (const eid of ebayLate) candidates.add(eid);
     for (const [eid, o] of ebayById) if (ebayReversal(o).reversed) candidates.add(eid);
     if (shopSweepOk) for (const eid of shopReversed.keys()) candidates.add(eid);
     for (const r of openRows) if (r.store_code === store) candidates.add(String(r.ebay_order_id));
@@ -545,6 +657,7 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
       ebay_reversed: [...ebayById.values()].filter((o) => ebayReversal(o).reversed).length,
       shopify_reversed_with_ebay_twin: shopReversed.size,
       candidates: candidates.size,
+      ...lateStats,
     };
 
     // --- 4. judge each candidate on both sides ------------------------------
@@ -558,7 +671,13 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
           unjudged.add(`${store}:${eid}`); continue;
         }
       }
-      const eRev = ebayReversal(eOrder);
+      let eRev = ebayReversal(eOrder);
+      // A ledger refund the order record doesn't show (case settlements, see
+      // ebayRefundIdsSince) still reverses the eBay side.
+      if (!eRev.reversed && ledger.has(eid)) {
+        const l = ledger.get(eid)!;
+        eRev = { reversed: true, at: l.at || null, kind: "refund", amount: l.amount };
+      }
 
       // Shopify side. THE SWEEP IS EVIDENCE ONLY WHEN IT HITS. It holds reversed
       // orders, so finding one proves Shopify is reversed; NOT finding one
@@ -570,8 +689,21 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
       // real risk of hitting the wall clock.
       let copies: any[];
       const sweepHit = shopReversed.get(eid);
+      const lateHit = lateShop.get(eid);
       if (sweepHit) {
         copies = [sweepHit];
+      } else if (lateHit) {
+        // Paired in step 2b from ShopifyQL, which already said how much went back
+        // and when. The order is past what the Admin API shows, so a lookup would
+        // come back empty, and asking ShopifyQL again per order is what got the
+        // first deploy rate-limited into dozens of unjudged orders (2026-12-03).
+        copies = [{
+          id: lateHit.id, name: lateHit.name,
+          totalRefundedSet: { shopMoney: { amount: String(lateHit.returned) } },
+          refunds: [{ createdAt: lateHit.refundDay + "T12:00:00Z" }],
+          cancelledAt: null, createdAt: null,
+        }];
+        qlJudged.push(store + ":" + eid);
       } else {
         try {
           const data: any = await shopifyQuery(shop, shopRow.access_token, LOOKUP_Q, { q: eid });
@@ -595,17 +727,31 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
       // so a row that needs one stays unjudged rather than being called fixed.
       if (!copies.length) {
         const known = openRows.find((r: any) => r.store_code === store && String(r.ebay_order_id) === eid);
+        // Which Shopify order to ask ShopifyQL about: the one stored on an open
+        // row, else (an old eBay refund, step 2b) pair it now by sale day, SKU
+        // stem and amount.
+        let named: { name: string; id: string | null; at: string | null } | null = null;
         if (known?.shopify_order_name) {
+          named = { name: known.shopify_order_name, id: known.shopify_order_id, at: known.reversed_at };
+        } else if (ebayLate.has(eid) && eRev.reversed) {
           try {
-            const back = await refundedByQl(shop, shopRow.access_token, known.shopify_order_name);
+            const p = await pairShopify(eOrder);
+            if (p) named = { name: p.name, id: p.id, at: null };
+          } catch (e) {
+            problems.push(`${store} ${eid}: Shopify pairing — ${String(e).slice(0, 120)}`);
+          }
+        }
+        if (named) {
+          try {
+            const back = await refundedByQl(shop, shopRow.access_token, named.name);
             if (back !== null) {
               copies = [{
-                id: known.shopify_order_id, name: known.shopify_order_name,
+                id: named.id, name: named.name,
                 totalRefundedSet: { shopMoney: { amount: String(back) } },
                 // ShopifyQL gives no refund date. Carry the one recorded when the
                 // row was first seen, or the age resets to 0 every morning and the
                 // row drops under the 3-day bar (found in the 11-04 dry run).
-                refunds: known.reversed_at ? [{ createdAt: known.reversed_at }] : [],
+                refunds: named.at ? [{ createdAt: named.at }] : [],
                 cancelledAt: null, createdAt: null,
               }];
               qlJudged.push(`${store}:${eid}`);
@@ -636,6 +782,21 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
       const liveIdx = reversals.findIndex((r) => !r.reversed);
       const subject = copies[liveIdx >= 0 ? liveIdx : 0];
 
+      // About to say "Shopify only"? Read this ONE order's whole eBay ledger
+      // first. The window ledger above only reaches back 60 days, and a case
+      // settlement eBay booked before that never shows on the order record —
+      // BAL 17-14832-58782 (#MO04-1949) was a false "Shopify only" in the
+      // 2026-12-03 dry run because eBay had taken the $25.79 on Aug 29.
+      if (!eRev.reversed && sRev.reversed) {
+        try {
+          const l = await ebayLedgerRefund(host, token, eid, eOrder?.creationDate);
+          if (l) eRev = { reversed: true, at: l.at || null, kind: "refund", amount: l.amount };
+        } catch (e) {
+          problems.push(`${store} ${eid}: eBay ledger read — ${String(e).slice(0, 120)}`);
+          unjudged.add(`${store}:${eid}`); continue;
+        }
+      }
+
       if (eRev.reversed === sRev.reversed) continue;      // agreed, nothing to say
 
       const direction = eRev.reversed ? "ebay_only" : "shopify_only";
@@ -651,7 +812,7 @@ async function collect(sb: any, wantStores: string[], windowDays: number) {
         amount: side.amount,
       });
     }
-  }
+  }));
 
   return { found, problems, stats, brokeStores, unjudged, qlJudged };
 }
@@ -671,6 +832,161 @@ async function refundedByQl(shop: string, token: string, name: string): Promise<
   const row = (t?.tableData?.rows || []).find((r: any) => String(r.order_name || "") === safe);
   if (!row) return null;
   return r2(Math.abs(num(row.returns)));
+}
+
+// ---------------------------------------------------------------------------
+// LATE REVERSALS — refunds on orders older than the discovery window.
+// (2026-12-03, BAL eBay 15-15177-87550 / #MO04-3361, $2,849.99.)
+//
+// Both discovery sweeps in collect() select by when the ORDER WAS CREATED, not
+// by when it was reversed. A refund issued 60+ days after the sale therefore
+// never became a candidate on either side: the eBay sweep's creationdate filter
+// had moved past it, the Shopify sweep's created_at filter had too, and our
+// Shopify tokens can't see an order that old anyway (no read_all_orders). The
+// open-row recheck only chases rows that already exist, so nothing ever
+// created one. BAL refunded the projector on Shopify on day 62 (Nov 20);
+// eBay wasn't refunded until Dec 3, and no one was told in between.
+//
+// The fix asks both sites "what was refunded in the window" by REFUND date:
+//   eBay    -> Finances transactions, type REFUND, any order age.
+//   Shopify -> ShopifyQL's sales table, which has no 60-day limit and dates a
+//              return on the day it happened.
+// What neither gives us is the link between the two orders, because the link
+// lives on the Shopify order (ebayIdOf) and that order is invisible. So an old
+// order is paired by what both sites still show: the store, the sale day (±1,
+// eBay's UTC against Shopify's shop day), the SKU STEM and the line amount.
+// The stem, not the full SKU: ShopifyQL reports the variant's CURRENT SKU, and
+// BAL had re-suffixed this one (eBay MO04-2086C-R5R3, Shopify now
+// MO04-2086C-E10). Only a UNIQUE match is believed — BAL reuses SKUs across
+// products, so two plausible twins means "can't tell",
+// which is reported, never mailed.
+// ---------------------------------------------------------------------------
+const skuStem = (s: unknown) => String(s ?? "").trim().toUpperCase().replace(/-[^-]*$/, "");
+const dayShift = (day: string, n: number) =>
+  new Date(Date.parse(day + "T00:00:00Z") + n * 86400_000).toISOString().slice(0, 10);
+
+async function qlRows(shop: string, token: string, ql: string): Promise<any[]> {
+  const d: any = await shopifyQuery(shop, token,
+    `query($q: String!) { shopifyqlQuery(query: $q) { parseErrors tableData { rows } } }`, { q: ql });
+  const t = d?.shopifyqlQuery;
+  if (t?.parseErrors?.length) throw new Error(`parse: ${JSON.stringify(t.parseErrors).slice(0, 120)}`);
+  if (!t?.tableData) throw new Error("ShopifyQL returned no table (throttled?)");
+  const rows = t.tableData.rows || [];
+  // ShopifyQL's own row cap is 1,000. A full page
+  // means rows are missing, which must not read as "nothing there".
+  if (rows.length >= 1000) throw new Error("ShopifyQL hit its 1,000-row cap");
+  return rows;
+}
+
+// Shopify orders (not in-store) with a return dated inside the window, any age.
+async function shopifyRefundsSince(shop: string, token: string, sinceDay: string) {
+  const until = new Date().toISOString().slice(0, 10);
+  const rows = await qlRows(shop, token,
+    `FROM sales SHOW returns WHERE sales_channel != 'Point of Sale' ` +
+    `GROUP BY order_name, order_id, day HAVING returns < 0 SINCE ${sinceDay} UNTIL ${until} LIMIT 1000`);
+  const byName = new Map<string, { name: string; id: string; refundDay: string; returned: number }>();
+  for (const r of rows) {
+    const name = String(r.order_name || "");
+    if (!name) continue;
+    const prev = byName.get(name);
+    const day = String(r.day || "").slice(0, 10);
+    if (!prev) byName.set(name, { name, id: String(r.order_id || ""), refundDay: day, returned: Math.abs(num(r.returns)) });
+    else { prev.returned += Math.abs(num(r.returns)); if (day < prev.refundDay) prev.refundDay = day; }
+  }
+  return byName;
+}
+
+// Sale day + line SKU stems/amounts for named orders, any age.
+async function shopifySaleLines(shop: string, token: string, names: string[]) {
+  const out = new Map<string, { saleDay: string; lines: Array<{ stem: string; gross: number }> }>();
+  const since = new Date(Date.now() - 730 * 86400_000).toISOString().slice(0, 10);
+  const until = new Date().toISOString().slice(0, 10);
+  for (let i = 0; i < names.length; i += 60) {
+    const list = names.slice(i, i + 60).map((n) => `'${n.replace(/[^#A-Za-z0-9-]/g, "")}'`).join(", ");
+    const rows = await qlRows(shop, token,
+      `FROM sales SHOW gross_sales WHERE order_name IN (${list}) ` +
+      `GROUP BY order_name, product_variant_sku, day HAVING gross_sales > 0 SINCE ${since} UNTIL ${until} LIMIT 1000`);
+    for (const r of rows) {
+      const name = String(r.order_name || "");
+      const day = String(r.day || "").slice(0, 10);
+      const cur = out.get(name) || { saleDay: day, lines: [] };
+      if (day < cur.saleDay) cur.saleDay = day;
+      if (r.product_variant_sku) cur.lines.push({ stem: skuStem(r.product_variant_sku), gross: num(r.gross_sales) });
+      out.set(name, cur);
+    }
+  }
+  return out;
+}
+
+// Shopify sale lines (not in-store) on a span of days, for pairing an eBay order.
+async function shopifySalesOnDays(shop: string, token: string, from: string, to: string) {
+  const rows = await qlRows(shop, token,
+    `FROM sales SHOW gross_sales WHERE sales_channel != 'Point of Sale' ` +
+    `GROUP BY order_name, order_id, product_variant_sku HAVING gross_sales > 0 SINCE ${from} UNTIL ${to} LIMIT 1000`);
+  return rows.filter((r: any) => r.product_variant_sku).map((r: any) => ({
+    name: String(r.order_name || ""), id: String(r.order_id || ""),
+    stem: skuStem(r.product_variant_sku), gross: num(r.gross_sales),
+  }));
+}
+
+// An eBay order's lines as stem + amount, the same shape as the Shopify side.
+function ebayLines(o: any): Array<{ stem: string; gross: number }> {
+  return (o?.lineItems || []).filter((li: any) => li?.sku).map((li: any) => ({
+    stem: skuStem(li.sku), gross: num(li?.lineItemCost?.value),
+  }));
+}
+const sameLine = (a: { stem: string; gross: number }, b: { stem: string; gross: number }) =>
+  !!a.stem && a.stem === b.stem && Math.abs(a.gross - b.gross) < 0.02;
+
+// eBay order ids with a REFUND DEBIT booked in the window, whatever the order's
+// age, with the money and the earliest date. The LEDGER, not the order: a refund
+// eBay takes to settle a buyer case can be a REFUND debit here while the
+// order's own paymentSummary.refunds stays empty (OVL 22-14693-60794, $114.99,
+// 2026-10-23; WSP 01-14748-86603; BAL 17-14832-58782 — found 2026-12-03). The
+// money still left the account, so collect() counts the ledger as a reversal.
+type LedgerRefund = { amount: number; at: string };
+async function ebayRefundIdsSince(host: string, token: string, sinceIso: string): Promise<Map<string, LedgerRefund>> {
+  const ids = new Map<string, LedgerRefund>();
+  const filter = encodeURIComponent(
+    `transactionType:{REFUND},transactionDate:[${sinceIso.slice(0, 23)}Z..${new Date().toISOString().slice(0, 23)}Z]`);
+  const z = host.replace("//api.", "//apiz.");
+  let offset = 0;
+  for (let page = 0; page < 20; page++) {
+    const d = await ebayGet(`${z}/sell/finances/v1/transaction?limit=200&offset=${offset}&filter=${filter}`, token);
+    const txs = d?.transactions || [];
+    for (const t of txs) {
+      const id = String(t?.orderId || "");
+      if (!EBAY_ORDER_ID_RE.test(id)) continue;
+      if (String(t?.bookingEntry || "").toUpperCase() !== "DEBIT") continue;   // a credit back is not a refund
+      const at = String(t?.transactionDate || "");
+      const prev = ids.get(id);
+      if (!prev) ids.set(id, { amount: r2(num(t?.amount?.value)), at });
+      else { prev.amount = r2(prev.amount + num(t?.amount?.value)); if (at && at < prev.at) prev.at = at; }
+    }
+    if (txs.length < 200) return ids;
+    offset += 200;
+  }
+  throw new Error("eBay refund ledger has more than 4,000 rows in the window");
+}
+
+// One order's REFUND debits in eBay's ledger, from its sale to now (any age).
+async function ebayLedgerRefund(host: string, token: string, eid: string, created?: string): Promise<LedgerRefund | null> {
+  const from = new Date(Date.parse(created || "") - 2 * 86400_000);
+  const fromIso = (isNaN(from.getTime()) ? new Date(Date.now() - 730 * 86400_000) : from).toISOString();
+  const filter = encodeURIComponent(
+    `orderId:{${eid}},transactionDate:[${fromIso.slice(0, 23)}Z..${new Date().toISOString().slice(0, 23)}Z]`);
+  const z = host.replace("//api.", "//apiz.");
+  const d = await ebayGet(`${z}/sell/finances/v1/transaction?limit=200&filter=${filter}`, token);
+  let amount = 0, at = "";
+  for (const t of (d?.transactions || [])) {
+    if (String(t?.orderId || "") !== eid) continue;
+    if (String(t?.transactionType || "").toUpperCase() !== "REFUND") continue;
+    if (String(t?.bookingEntry || "").toUpperCase() !== "DEBIT") continue;
+    amount += num(t?.amount?.value);
+    const when = String(t?.transactionDate || "");
+    if (when && (!at || when < at)) at = when;
+  }
+  return amount > 0 ? { amount: r2(amount), at } : null;
 }
 
 // ---------------------------------------------------------------------------

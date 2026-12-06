@@ -293,6 +293,153 @@ function condText(html: string, name: "Cosmetic" | "Functionality"): string | nu
   const rest = after.slice(close + 5), end = rest.search(/<h2|<\/div>\s*$/i);
   return strip(end >= 0 ? rest.slice(0, end) : rest);
 }
+// ======================= LISTING FACTS (Functionality text) =================
+// docs/plans/listing-facts.md, slice 1 (Ethan, 2026-12-05). A fact is what the
+// listing's OWN Functionality condition text says in so many words — read by
+// code, no model, no cost. "Stated" only: anything ambiguous writes NOTHING
+// (null is always safe), and a percentage is never a fact — "battery health 82%"
+// is something a buyer wants in a title, not what makes a phone broken.
+//
+// ⚠️ THIS BLOCK IS IDENTICAL IN listing-details AND listing-titles (the two
+// functions that write facts); scripts/listing-facts-check.js fails if the copies
+// drift. Edit both together.
+type FuncFact = { fact: "battery" | "power" | "locked"; value: "bad" | "ok"; evidence: string };
+const FACT_RULES: { fact: FuncFact["fact"]; value: FuncFact["value"]; re: RegExp }[] = [
+  { fact: "battery", value: "bad", re: /\b(?:bad|dead|weak|failing|swollen|bloated)\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "bad", re: /\bbatt(?:ery)?\s+(?:is\s+|has\s+|was\s+)?(?:bad|dead|weak|failing|swollen|bloated)\b/gi },
+  { fact: "battery", value: "bad", re: /\bbatt(?:ery)?\s+(?:needs?|requires?)\s+(?:to be\s+)?replac\w*/gi },
+  { fact: "battery", value: "bad", re: /\b(?:needs?|requires?)\s+(?:a\s+)?(?:new\s+)?batt(?:ery)?\s+replac\w*/gi },
+  { fact: "battery", value: "bad", re: /\bneeds?\s+a\s+new\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "bad", re: /\b(?:won'?t|will not|does(?:n'?t| not)|cannot|can'?t)\s+hold\s+(?:a\s+)?charge\b/gi },
+  { fact: "power", value: "bad", re: /\bno\s+power\b(?!\s+(?:button|issue|problem|loss))/gi },
+  { fact: "power", value: "bad", re: /\b(?:won'?t|will not|does(?:n'?t| not)|cannot|can'?t)\s+(?:power|turn)\s+on\b/gi },
+  { fact: "locked", value: "bad", re: /\b(?:icloud|activation|google|frp|passcode|mdm|knox)\s+lock(?:ed)?\b/gi },
+  { fact: "battery", value: "ok", re: /\b(?:good|great|excellent|healthy|strong)\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "ok", re: /\bbatt(?:ery)?\s+(?:is\s+)?(?:good|fine|great|excellent|healthy)\b/gi },
+];
+const FACT_NEG = /(?:\bno|\bnot|\bwithout|\bnever|n't)\s+(?:a\s+|any\s+|\w+\s+)?$/i;
+function functionalityFacts(text: string | null | undefined): FuncFact[] {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return [];
+  const out: FuncFact[] = [];
+  for (const r of FACT_RULES) {
+    if (out.some(o => o.fact === r.fact && (o.value === r.value || (r.value === "ok" && o.value === "bad")))) continue;
+    r.re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = r.re.exec(t))) {
+      const before = t.slice(Math.max(0, m.index - 24), m.index);
+      const after = t.slice(m.index + m[0].length, m.index + m[0].length + 24);
+      if (FACT_NEG.test(before)) continue;
+      if (r.fact === "locked" && /^\s*(?:removed|off|cleared|free|disabled)/i.test(after)) continue;
+      out.push({ fact: r.fact, value: r.value, evidence: t.slice(Math.max(0, m.index - 30), Math.min(t.length, m.index + m[0].length + 30)).trim() });
+      break;
+    }
+  }
+  return out;
+}
+// A changed text must drop what was read from it: compared on read, never trusted stale.
+function factsTextHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + "-" + s.length.toString(36);
+}
+
+// ⚠️ A FUNCTIONALITY TEXT THAT CONTRADICTS ITSELF IS NOT A FACT (Ethan, 2026-12-05, LEE Peavey
+// DM 112 PA speaker MO01-6404A-E10: "does not power on, so I'm unable to fully test" followed by
+// "the audio is fully functional"; then "anything that says something and then says something
+// else that immediately contradicts it should be a flag"). One of the two statements is wrong
+// and nothing here can tell which, so a Broken title built on either would be a guess.
+// Stated only, two shapes:
+//   1. the unit "does not power on / has no power" AND the text says something is fully
+//      functional / works fine anywhere else (a dead unit cannot have a working part);
+//   2. ONE part (battery, screen, camera, speaker …) called both working and not working,
+//      clause by clause ("The camera works." … "The camera does not work.").
+// A bad BATTERY beside a working DISPLAY is two parts and is not a contradiction. Used by the
+// title rule (no Broken suggestion built from a text that contradicts itself) and the Details
+// check (the store settles the text; the title follows on the re-check). Identical in
+// listing-titles and listing-details.
+const CONTRA_WORKS = /\b(?:fully\s+functional|(?:works?|working|functions?)\s+(?:great|fine|perfectly|well|properly|correctly)|(?:is|are)\s+(?:fully\s+)?(?:functional|working))\b/i;
+const CONTRA_PARTS = /\b(batter(?:y|ies)|screen|display|touch(?:\s*screen)?|camera|speakers?|audio|sound|microphone|mic|charging\s+port|charger\s+port|port|wi-?fi|bluetooth|buttons?|keyboard|trackpad|fingerprint|face\s*id|cellular|signal|hinge)\b/i;
+const CONTRA_BAD = /\b(?:not\s+work(?:ing)?|(?:does(?:n'?t| not)|do(?:n'?t| not)|did(?:n'?t| not))\s+(?:work|function|turn\s+on|power\s+on|charge)|(?:won'?t|will\s+not|cannot|can'?t)\s+(?:work|function|turn\s+on|power\s+on|charge)|stopped\s+working|dead|broken|fails?|failed|failing|no\s+(?:sound|display|signal|power|picture)|bad|defective|inoperable)\b/i;
+const CONTRA_OK = /\b(?:works?|working|functions?|functional|functioning|good|fine|great|excellent|perfect(?:ly)?|no\s+(?:issues?|problems?))\b/i;
+function functionalityContradicts(text: string | null | undefined): string | null {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  const off = functionalityFacts(t).find(f => f.fact === "power" && f.value === "bad");
+  if (off) {
+    const w = CONTRA_WORKS.exec(t);
+    if (w) return off.evidence + " … " + t.slice(Math.max(0, w.index - 20), Math.min(t.length, w.index + w[0].length + 20)).trim();
+  }
+  const seen: Record<string, { bad?: string; ok?: string }> = {};
+  for (const raw of t.split(/[.;!?]|\bbut\b|\bhowever\b/i)) {
+    const c = raw.trim();
+    const part = CONTRA_PARTS.exec(c);
+    if (!c || !part) continue;
+    const key = part[1].toLowerCase().replace(/ies$/, "y").replace(/s$/, "").replace(/^(display|screen|touch.*)$/, "screen").replace(/^(audio|sound|speaker|microphone|mic)$/, "audio");
+    const noNotBad = c.replace(/\b(?:not|never|isn'?t|no)\s+(?:a\s+)?bad\b/gi, "good");
+    const slot = seen[key] || (seen[key] = {});
+    if (CONTRA_BAD.test(noNotBad)) slot.bad = slot.bad || c;
+    else if (CONTRA_OK.test(noNotBad) && !/\b(?:not|never|isn'?t|aren'?t|no)\s+\w*\s*(?:work|function|good|fine)/i.test(noNotBad)) slot.ok = slot.ok || c;
+    if (slot.bad && slot.ok) return slot.ok + " … " + slot.bad;
+  }
+  return null;
+}
+
+// Functionality facts for one listing: replace what this source wrote before (a
+// changed text must not leave a stale fact behind), then write what the text
+// says now. Best-effort — a failure here never fails the check.
+async function saveFunctionalityFacts(store: string, pid: string, text: string | null) {
+  try {
+    const q = `store_code=eq.${encodeURIComponent(store)}&product_id=eq.${encodeURIComponent(pid)}&source=eq.functionality-text`;
+    await sb(`listing_facts?${q}`, { method: "DELETE" });
+    const facts = functionalityFacts(text);
+    if (!facts.length) return;
+    const hash = factsTextHash(String(text || ""));
+    await sb("listing_facts", { method: "POST", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify(facts.map(f => ({ store_code: store, product_id: pid, fact: f.fact, source: "functionality-text",
+        value: f.value, evidence: f.evidence, confidence: "stated", content_hash: hash }))) });
+  } catch (e) { console.error("listing_facts write failed (the check itself is fine):", String(e)); }
+}
+// ⚠️ PHOTO READS (Listing Facts slice 2): where the Details check's photo look
+// found a value that DIFFERS from the listing's, that read is kept so the title
+// tool can use it instead of paying for its own look. Only rows the guards already
+// accepted (a loaded photo, a quoted reading) — never a bare model claim. The hash
+// is the title as it was read; the title tool drops a read once the title moves.
+function photoReadFacts(wrong: { field: string; listing_says: string; photo_shows: string; photo: number; seen: string }[] | undefined,
+                        photosOk: boolean[], titleHash: string) {
+  const out: { fact: string; source: string; value: string; evidence: string; content_hash: string }[] = [];
+  for (const w of wrong || []) {
+    const n = Number(w?.photo), value = String(w?.photo_shows || "").trim(), seen = String(w?.seen || "").trim();
+    if (!Number.isInteger(n) || n < 1 || n > photosOk.length || !photosOk[n - 1]) continue;
+    if (!value || !seen || !String(w?.field || "").trim()) continue;
+    if (out.some(o => o.fact === "read:" + w.field.trim() && o.source === "photo:" + n)) continue;
+    out.push({ fact: "read:" + w.field.trim(), source: "photo:" + n, value: value.slice(0, 200), evidence: seen.slice(0, 300), content_hash: titleHash });
+  }
+  return out;
+}
+async function savePhotoReads(store: string, pid: string, rows: ReturnType<typeof photoReadFacts>) {
+  try {
+    await sb(`listing_facts?store_code=eq.${encodeURIComponent(store)}&product_id=eq.${encodeURIComponent(pid)}&source=like.photo%3A*`, { method: "DELETE" });
+    if (!rows.length) return;
+    await sb("listing_facts", { method: "POST", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify(rows.map(r => ({ store_code: store, product_id: pid, confidence: "stated", ...r }))) });
+    await reaskOpenDispute(store, pid);
+  } catch (e) { console.error("listing_facts photo write failed (the check itself is fine):", String(e)); }
+}
+// ⚠️ A NEW PHOTO READ RE-OPENS THE TITLE TOOL'S DISPUTE ON THE SAME LISTING (2026-12-06).
+// The title tool uses a stored read (photoAnswerFromFacts) only for titles it has not asked
+// about yet. A row already open as name-disputed keeps its asked_title stamp, so a read
+// written AFTER the dispute — which is every listing the backfill checks — was never seen:
+// the listing carried a Details card ("the box reads Prime B560M-A") and a title card
+// ("nothing here settles it") for the same fact. Clearing the stamp makes the next name
+// pass ask again (a small text call, only for rows that are an open dispute), and that
+// pass now finds the read and turns the dispute into the one-click fix. Rows that are not
+// an open dispute are untouched: their findings do not depend on a photo.
+async function reaskOpenDispute(store: string, pid: string) {
+  await sb(`listing_title_reviews?store_code=eq.${encodeURIComponent(store)}&product_id=eq.${encodeURIComponent(pid)}`
+    + `&status=eq.open&findings=cs.${encodeURIComponent('[{"code":"name-disputed"}]')}`,
+    { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ asked_title: null }) });
+}
 const collOf = (l: Listing) => {
   const c = specCells(l.html);
   return { coll: (c.find(x => fid(x.key) === "collection") || { value: "" }).value,
@@ -538,6 +685,14 @@ const COLLECTIONS: string[] = ["Apple AirPods/Beats - CheckOut Program",
   "Windows Desktop/Mini PC",
   "Windows Laptops",
   "Wireless Access Points"];
+// ⚠️ NEVER SAY "RE-LIST IT UNDER A CHECKOUT PROGRAM COLLECTION" (Ethan, 2026-12-05,
+// LEE Meta Quest 3: "This does not need to be relisted. Checkout should not be an
+// option to switch to"). Those collections are POS stock with no photos and no
+// description (see the skip in the check below) — a store lists a headset under
+// the product's own collection, never a program one. They stay in COLLECTIONS so
+// a listing already in one still matches itself; they are not offered as a place
+// to move TO.
+const TARGET_COLLECTIONS: string[] = COLLECTIONS.filter(c => !/check ?out/i.test(c));
 // ⚠️ AN OLD OR SHORT NAME IS THE SAME COLLECTION (Ethan, 2026-11-30: "Yes, they
 // match"). Listings carry "Apple iPhone" where the list has "Apple iPhone -
 // eBay" / "- Retail", "Hard Drive" for "Hard Drive (HDD, SSD)", "Switches" for
@@ -557,6 +712,7 @@ const Answer = z.object({
   blanks: z.array(z.object({ field: z.string(), value: z.string(), has_none: z.boolean(), photo: z.number().int(), seen: z.string() })),
   included: z.array(z.object({ item: z.string(), change: z.enum(["remove", "add"]), photo: z.number().int(), seen: z.string() })),
   collection: z.object({ belongs: z.string(), why: z.string() }),
+  power: z.object({ runs_without_power: z.boolean(), photo: z.number().int(), seen: z.string() }),
 });
 
 const SYSTEM = () => `You check a used-electronics listing against the listing's own photos of the unit being sold. You answer four things.
@@ -573,10 +729,12 @@ const SYSTEM = () => `You check a used-electronics listing against the listing's
 
 4) collection — the ONE name from COLLECTIONS this item belongs in, copied exactly, and why in a few words. Pick the most specific name that fits (a Dell laptop is "Dell Laptop", not "Windows Laptops"); "General/Other" only when nothing closer fits. Its current collection is given; if it already fits, give that one.
 
+5) power — ONLY when the input has a FUNCTIONALITY CLAIM line (the listing says the unit needs a charger, must stay plugged in, or has a bad / dead / removed battery). runs_without_power = true when ONE photo clearly shows THIS unit powered on (a lit screen, a booted desktop, a lit status light) AND no power cable or charger is visible connected to it or lying beside it in that photo. photo = that photo, seen = what you see in a few words ("screen on at the Windows desktop, no cable in the charging port"). Otherwise false, photo 0, seen "". A unit shown off, a closed lid, or a photo where a cable is plugged in or plainly leads into the unit is false. If the unit is on and you can see no cable at all, say so (true). This is only a report that the photos disagree with the claim — never a verdict on whether the unit works.
+
 Look for what the photos PROVE about this unit: printed or engraved text on THE ITEM ITSELF or its own box (a model or part number on a sticker, a caseback, a base label, a RAM stick, a drive label, a box label), or a settings / About / BIOS / system-information screen. Plain visual facts count only when unmistakable.
 
 Never report:
-  - the item's condition, wear, damage or whether it works — out of scope
+  - the item's condition, wear, damage or whether it works — out of scope (the one exception is question 5, and only when asked)
   - anything you cannot read clearly — a blurry or partly hidden digit is not a mismatch
   - in "wrong": serial numbers, dates, batch or lot codes, FCC / regulatory ids, barcode digits, or a retailer's or reseller's own sticker (an Amazon / ASIN / store SKU label)
   - the same value written differently (spaces, dashes, case, "GB" vs " GB")
@@ -592,7 +750,7 @@ Never report:
 Most listings have nothing wrong. Empty lists are the normal answer and are never penalised.
 
 COLLECTIONS (PayMore's list):
-${COLLECTIONS.join("\n")}`;
+${TARGET_COLLECTIONS.join("\n")}`;
 
 function listingText(l: Listing) {
   const f = facts(l), blanks = blankRows(l), { coll, sub } = collOf(l);
@@ -600,7 +758,22 @@ function listingText(l: Listing) {
     + `\n\nBLANK ROWS (empty in the spec table):\n` + (blanks.length ? blanks.map(b => `- ${b}`).join("\n") : "(none)")
     + `\n\nITEMS INCLUDED: ${included(l).join(", ") || "(nothing besides the item itself)"}`
     + `\nNOT INCLUDED: ${notIncluded(l).join(", ") || "(not stated)"}`
-    + `\n\nCURRENT COLLECTION: ${coll || "(none)"}${sub ? " › " + sub : ""}`;
+    + `\n\nCURRENT COLLECTION: ${coll || "(none)"}${sub ? " › " + sub : ""}`
+    + (powerClaim(l) ? `\n\nFUNCTIONALITY CLAIM: ${powerClaim(l)}` : "");
+}
+// ⚠️ A POWER / BATTERY CLAIM THE PHOTOS CAN CONTRADICT (Ethan, 2026-12-05, WSP HP Envy x360
+// MO02-5478A-R2R2: the Functionality text said the battery was bad, so the unit had to stay
+// plugged in — and the photos showed it running with nothing plugged in. "That's a contradiction",
+// and a Broken title built on it would have marked a working laptop broken). The claim is put to
+// the photo question only when the text makes one, so most listings pay nothing extra.
+const PLUG_CLAIM = /\b(?:plugged\s*in|plug(?:ged)?\s+in|charger|ac\s+adapter|power\s+(?:cable|cord|adapter)|wall\s+power)\b/i;
+function powerClaim(l: Listing): string {
+  const t = String(condText(l.html, "Functionality") || "").replace(/\s+/g, " ").trim();
+  if (!t) return "";
+  const bat = functionalityFacts(t).find(f => f.fact === "battery" && f.value === "bad");
+  if (bat) return t.slice(0, 300);
+  const m = PLUG_CLAIM.exec(t);
+  return m ? t.slice(0, 300) : "";
 }
 const placeName = (w: string) => w === "spec" ? "spec table" : w;
 const blankRows = (l: Listing) => specCells(l.html).filter(c => !c.value && !BLANK_SKIP.test(c.key)).map(c => c.key);
@@ -666,9 +839,21 @@ function planBlank(field: string, ans: any, hidden: string, ok: (n: number) => b
   return { field, mode: "manual", note: "Nothing to suggest — type it from the item." };
 }
 
+// ⚠️ A BAD IMEI MAKES A CELLULAR WATCH OR TABLET WI-FI ONLY (Ethan, 2026-12-05, LEE
+// MO01-6366A-E2 Galaxy Watch6 SM-R935U: the caseback reads LTE and prints an IMEI, the
+// store listed it "WiFi Only" because "the device IMEI is not good" — "Yes, Wi-Fi
+// Only"). The photo is right about the hardware; PayMore sells a unit whose cellular
+// side cannot be activated as Wi-Fi Only. So when the LISTING ITSELF says the IMEI is
+// bad (Functionality text, by code), a Wi-Fi-Only -> LTE/Cellular correction is
+// dropped. Stated only: if the listing does not say it, the finding stands and the
+// store adds the line to the Functionality text instead.
+const BAD_IMEI = /\b(?:bad|blacklisted|blocked|unclean|financed)\s+imei\b|\bnot\s+(?:a\s+)?(?:clean|good)\s+imei\b|\bimei\b[^.\n]{0,30}\b(?:bad|blacklisted|blocked|not\s+(?:clean|good))\b/i;
+const wifiToCellular = (says: string, shows: string) => /wi-?\s?fi/i.test(says) && /\b(?:lte|cellular|[345]g)\b/i.test(shows);
+
 function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: boolean[]) {
   const ok = (k: number) => Number.isInteger(k) && k >= 1 && k <= photosOk.length && photosOk[k - 1];
   const fs = facts(l), le = listEntries(l.mfs);
+  const badImei = BAD_IMEI.test(condText(l.html, "Functionality") || "");
   const out: any = { wrong: [], blanks: [], auto: [], cond: [], items: [], self: [], relist: null, dropped: [] };
   // Hand-made listings (no PayMore spec table: the PayMore Certified cables,
   // the bargain bins) are not PayMore's template — nothing here applies.
@@ -687,6 +872,7 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
     const why = !ok(w.photo) ? "photo number not a loaded photo" : !String(w.seen || "").trim() ? "no quoted sighting"
       : squash(w.listing_says) === squash(w.photo_shows) ? "same value written differently"
       : /\(|\b(lighter|darker|ish)\b/i.test(w.photo_shows) ? "a description, not a value"
+      : badImei && wifiToCellular(String(w.listing_says), String(w.photo_shows)) ? "the listing says the IMEI is bad, so Wi-Fi Only is right"
       // Photo test 3, the Nacon: a Title finding that replaces the WHOLE title.
       : isTitle && squash(w.listing_says).length >= squash(l.title).length * 0.6 ? "replaces the whole title"
       : isTitle && !squash(l.title).includes(squash(w.listing_says)) ? "the title does not say that"
@@ -728,6 +914,29 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
   const cos = condText(l.html, "Cosmetic"), fun = condText(l.html, "Functionality");
   if (!cos || cos.length <= 15) out.cond.push("Cosmetic Condition");
   if ((!fun || fun.length <= 15) && !/tcg|trading card/i.test(coll + " " + sub)) out.cond.push("Functionality Condition");
+  // A Functionality text that says it does not power on AND that it is fully functional is
+  // put to the store as a text to settle (Ethan, 2026-12-05, LEE Peavey MO01-6404A-E10). Free,
+  // by code; it is a POS fix like a missing section, so it rides the same row and the same
+  // re-check. The title tool stays silent on it and follows the store's answer.
+  else { const clash = functionalityContradicts(fun); if (clash) out.cond.push("Functionality Condition contradicts itself: \"" + clash + "\""); }
+  // The photos against a power / battery claim (see powerClaim). Only a code-checked answer
+  // counts: a photo number that was loaded and a quoted sighting. It rides the same POS row;
+  // the re-check closes it once the Functionality text has been reworded (compared by hash).
+  const pw = a?.power, claim = powerClaim(l);
+  if (claim && pw?.runs_without_power && ok(pw.photo) && String(pw.seen || "").trim()) {
+    out.cond.push(`Functionality Condition contradicts the photos: \"${claim.slice(0, 160)}\" — but photo ${pw.photo} shows ${String(pw.seen).trim()}`);
+    out.claimHash = factsTextHash(String(fun || ""));
+  }
+
+  // ⚠️ A QUANTITY LISTING SELLS ONE AT A TIME, so its details match the TITLE (Ethan, 2026-12-05,
+  // OVL Logitech controller: SKU …QTY3, title one controller, INCLUDED said "Lot of 3x …" and the
+  // photos showed one — "saying lot somewhere when it is not a lot is confusing"). Free, by code:
+  // the SKU's QTYn is the signal; lot wording in INCLUDED (or the title-less fields) against a
+  // title that is not a lot rides the same POS row as a missing section and clears on re-check.
+  if (/(?:^|-)QTY\d*(?:-|$)/i.test(String(l.sku || "")) && !/\blot\b|\b\d+\s*x\b|\bx\s*\d+\b|\bset of\b|\bpair\b/i.test(l.title)) {
+    const lotty = included(l).find(i => /\blot\s+of\b|\b\d+\s*x\b|\bx\s*\d+\b/i.test(i));
+    if (lotty) out.cond.push(`Included says "${lotty.slice(0, 80)}" but this is a quantity listing — it sells one at a time. Change Included to match the title`);
+  }
 
   // ITEMS — a removal must name something listed; an addition must not be.
   const inc = included(l), inList = (x: string) => inc.some(i => squash(i).includes(squash(x)) || squash(x).includes(squash(i)));
@@ -738,7 +947,7 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
   }
 
   // RELIST — a name on his list, and a genuinely different kind of collection.
-  const belongs = a?.collection?.belongs ? COLLECTIONS.find(c => fid(c) === fid(a.collection.belongs)) : null;
+  const belongs = a?.collection?.belongs ? TARGET_COLLECTIONS.find(c => fid(c) === fid(a.collection.belongs)) : null;
   if (belongs && coll && !collMatch(belongs, coll) && !collMatch(belongs, sub)
       && !(fid(belongs) === "generalother")) {
     out.relist = { from: [coll, sub], to: [belongs], why: a!.collection.why };
@@ -932,8 +1141,11 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
       // is reported as skipped and never saved.
       if (!l.photos.length || !collOf(l).coll) return results.push({ id: l.id, sku: l.sku, title: l.title, kind: "skipped",
         why: !l.photos.length ? "no photos" : "not a PayMore listing (no spec table)" });
+      // Listing Facts (docs/plans/listing-facts.md): what the Functionality text says, free.
+      if (!opts.dry && !opts.test) await saveFunctionalityFacts(store, l.id, condText(l.html, "Functionality"));
       const { answer, cost, photosOk } = await ask(client, l);
       spent += cost;
+      if (!opts.dry && !opts.test && answer) await savePhotoReads(store, l.id, photoReadFacts(answer.wrong, photosOk, factsTextHash(l.title)));
       const f = toFindings(l, answer, photosOk);
       const kind = f.relist ? "relist" : rowCount(f) ? "details" : "clean";
       const row = { store_code: store, product_id: l.id, sku: l.sku, title: l.title, price: l.price, kind,
@@ -956,7 +1168,7 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
           if (typeof plan !== "string" && (plan.html || plan.mf.length)) await writePlan(shop, token, l.id, plan);
         }
       }
-      results.push({ id: l.id, sku: l.sku, title: l.title, kind, rows: rowCount(f), auto: f.auto.length, cost: row.cost_usd, ...(opts.dry ? { findings: f } : {}) });
+      results.push({ id: l.id, sku: l.sku, title: l.title, kind, rows: rowCount(f), auto: f.auto.length, cost: row.cost_usd, ...(opts.dry ? { findings: f, power: answer?.power ?? null, claim: powerClaim(l) || null } : {}) });
     } catch (e) { results.push({ id, error: String((e as Error).message || e).slice(0, 300) }); }
   };
   for (let i = 0; i < ids.length; i += CONCURRENCY) await Promise.all(ids.slice(i, i + CONCURRENCY).map(one));
@@ -1021,8 +1233,11 @@ async function recheck() {
       const l = await readListing(shop, token, r.product_id);
       if (!l) continue;   // gone: settle closes it
       const still = (r.findings?.cond || []).filter((c: string) => {
+        // The quantity-listing lot wording is settled when INCLUDED no longer carries it.
+        if (/^Included says/.test(c)) return included(l).some(i => /\blot\s+of\b|\b\d+\s*x\b|\bx\s*\d+\b/i.test(i));
         const t = condText(l.html, /cosmetic/i.test(c) ? "Cosmetic" : "Functionality");
-        return !t || t.length <= 15;
+        return !t || t.length <= 15 || (/contradicts itself/i.test(c) && !!functionalityContradicts(t))
+          || (/contradicts the photos/i.test(c) && !!r.findings?.claimHash && factsTextHash(t) === r.findings.claimHash);
       });
       const at = new Date().toISOString();
       if (!still.length) {
@@ -1074,9 +1289,17 @@ async function feedback(days: number) {
     const f = r.findings || {}, d = (r.decisions && r.decisions.rows) || {};
     const base = { store: r.store_code, sku: r.sku, title: r.title, productId: r.product_id, by: r.decided_by, at: r.decided_at, triaged: !!r.triaged_at };
     if (r.status === "dismissed") notes.push({ ...base, key: `${r.store_code}|${r.product_id}|all`, kind: r.kind === "relist" ? "relist" : "all", note: r.note,
-      said: r.kind === "relist" && f.relist ? [`Belongs under ${f.relist.to.join(" › ")} (listed under ${f.relist.from.filter(Boolean).join(" › ")})`]
-        : [...(f.wrong || []).map((w: any) => `${w.field}: "${w.was[0]}" should be "${w.now}" — photo ${w.photo}, ${w.seen}`),
-           ...(f.items || []).map((it: any) => `${it.move === "add" ? "Add" : "Remove"} ${it.item} — photo ${it.photo}, ${it.seen}`)] });
+      // ⚠️ EVERY ROW THE WHOLE-CARD ANSWER DROPPED, NOT JUST THE ONE THE STORE ARGUED WITH
+      // (Ethan, 2026-12-05, the two BAL Blinks: the note said only "Belongs under Security
+      // Cameras" while the card also held a 4K-vs-2K row and two What's Included rows, all
+      // dropped with it — and the note, being all the DM reads, hid that). A whole-card
+      // System Is Wrong applies nothing and starts no recheck, so the DM needs to see
+      // everything that is still unfixed on the listing before clearing it.
+      said: [...(f.relist ? [`Belongs under ${(f.relist.to || []).join(" › ")} (listed under ${(f.relist.from || []).filter(Boolean).join(" › ")})`] : []),
+        ...(f.wrong || []).map((w: any) => `${w.field}: "${(w.was || [])[0]}" should be "${w.now}" — photo ${w.photo}, ${w.seen}`),
+        ...(f.items || []).map((it: any) => `${it.move === "add" ? "Add" : "Remove"} ${it.item} — photo ${it.photo}, ${it.seen}`),
+        ...(f.blanks || []).map((b: any) => `${b.field} is empty${b.value ? ` — should be "${b.value}"` : ""}`),
+        ...(f.cond || []).map((c: string) => `Missing from the description: ${c}`)] });
     for (const [k, v] of Object.entries(d) as [string, any][]) {
       if (v?.action !== "not_wrong") continue;
       const i = Number(k.slice(1)), t = k[0];
@@ -1091,7 +1314,7 @@ async function feedback(days: number) {
     const ph = await notePhotos(st, [...new Set(waiting.filter(n => n.store === st).map(n => n.productId))] as string[]);
     for (const n of waiting) if (n.store === st) n.photos = ph.get(n.productId) || [];
   }
-  const label: Record<string, string> = { wrong: "Said A Detail Was Wrong", items: "Said What's Included Was Wrong", blank: "Suggested A Blank Row", all: "Whole Card Marked Not Wrong", relist: "Said To Re-List" };
+  const label: Record<string, string> = { wrong: "Said A Detail Was Wrong", items: "Said What's Included Was Wrong", blank: "Suggested A Blank Row", all: "Whole Card Marked System Is Wrong", relist: "Said To Re-List" };
   const groups = Object.keys(label).map(k => ({ code: k, label: label[k], rows: waiting.filter(n => n.kind === k), n: waiting.filter(n => n.kind === k).length })).filter(g => g.n);
   const ask = waiting.length ? `The SPEEKSNET Details Check (listing-details) said these listings had wrong or missing details, and a store manager said it was wrong. For each: work out whether the check or the store is right, quote the evidence, and propose the rule change before changing anything.\n\n`
     + waiting.map(n => `- ${n.store} ${n.sku} "${n.title}"\n  We said: ${n.said.join(" | ")}\n  The store said: "${n.note}" (${n.by})`).join("\n") : "";
@@ -1126,7 +1349,11 @@ async function handlePost(req: Request, scope: Scope) {
     await patch({ status: "open", decisions: null, note: null, decided_by: null, decided_at: null, triaged_at: null });
     return json({ ok: true });
   }
-  if (!["open", "waiting"].includes(r.status)) return json({ error: r.status === "fixed" ? "this card is being rechecked" : "this card was already answered" }, 409);
+  // ⚠️ SEND BACK IS FOR AN ANSWERED CARD. This guard used to sit above it and answer 409 "already
+  // answered" to every send-back (Ethan, 2026-12-05, the two BAL Blinks: "Not Sent Back — this card
+  // was already answered"): the branch below wants status done or dismissed, and this line refused
+  // exactly those. Send-back has its own status check, so it skips this one.
+  if (b.action !== "send-back" && !["open", "waiting"].includes(r.status)) return json({ error: r.status === "fixed" ? "this card is being rechecked" : "this card was already answered" }, 409);
   if (b.action === "not-wrong") {
     const note = String(b.note || "").trim();
     if (!note) return json({ error: "a note is required — it goes to Listing Health Notes" }, 400);
@@ -1134,7 +1361,7 @@ async function handlePost(req: Request, scope: Scope) {
     if (bad) return json({ error: bad }, 400);
     await patch({ status: "dismissed", note, ...stamp });
     if (!r.test) await setFlagDismissed(store, pid, true);
-    return json({ ok: true, did: [`Marked Not Wrong: "${note}" → Listing Health Notes`], dry: !!r.test });
+    return json({ ok: true, did: [`Marked System Is Wrong: "${note}" → Listing Health Notes`], dry: !!r.test });
   }
   if (b.action === "relisted") {
     if (r.kind !== "relist") return json({ error: "not a re-list card" }, 400);
@@ -1189,7 +1416,7 @@ async function handlePost(req: Request, scope: Scope) {
       const pick = (t: string, arr: any[]) => (arr || []).filter((_: any, i: number) => keys.includes(t + i));
       findings = { ...f, wrong: pick("w", f.wrong), blanks: pick("b", f.blanks), items: pick("i", f.items),
                    cond: [], self: [], auto: [] };
-      if (!rowCount(findings)) return json({ error: "none of those rows were answered Not Wrong" }, 400);
+      if (!rowCount(findings)) return json({ error: "none of those rows were answered System Is Wrong" }, 400);
     }
     await patch({ status: "open", findings, note: null,
       decisions: { prev: r.decisions || null, prevNote: r.note || null, returned: note, returnedBy: scope.name, returnedAt: new Date().toISOString() },

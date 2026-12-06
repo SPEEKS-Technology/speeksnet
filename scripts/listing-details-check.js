@@ -56,11 +56,11 @@ var count = function (h, needle) { return h.split(needle).length - 1; };
 var Q = Promise.resolve();
 function ta(name, fn) { t(name, function () { var p = Q.then(fn); Q = p.catch(function () {}); return p; }); }
 
-t('three boxes, each with its own Not Wrong', function () {
+t('three boxes, each with its own System Is Wrong', function () {
     setup([card(1, [PH, TI, DT])]);
     var h = _fqDetailHtml(_fqData.open[0], 'LEE');
     if (count(h, 'class="lr-fix"') !== 3) return 'expected 3 fix boxes, got ' + count(h, 'class="lr-fix"');
-    if (h.indexOf("fqDismissPhotos(") < 0 || h.indexOf("fqDismissTitle(") < 0 || h.indexOf("fqDtNotWrong(") < 0) return 'each box needs its own Not Wrong';
+    if (h.indexOf("fqDismissPhotos(") < 0 || h.indexOf("fqDismissTitle(") < 0 || h.indexOf("fqDtNotWrong(") < 0) return 'each box needs its own System Is Wrong';
     return true;
 });
 t('every changeable row has its own tick; must-fill has none', function () {
@@ -96,14 +96,14 @@ ta('partly wrong: unticked rows ask once each, the rest are saved', async functi
     fqDtTick(pid, 'w1', true); fqDtTick(pid, 'i0', true);
     ANSWERS = [{ note: 'Only 8GB is installed' }, { note: 'Case is not included' }];
     await fqDtSave('LEE', pid);
-    if (ASKS.length !== 2) return 'expected 2 Not Wrong questions, got ' + ASKS.length;
+    if (ASKS.length !== 2) return 'expected 2 System Is Wrong questions, got ' + ASKS.length;
     if (!LD_SENT.length) return 'nothing sent';
     var r = LD_SENT[0].rows;
     if (r.w0.action !== 'apply' || r.w1.action !== 'not_wrong' || r.w1.note !== 'Only 8GB is installed') return 'wrong rows: ' + JSON.stringify(r);
     if (r.b0.value !== 'SN-123' || r.b1.action !== 'apply' || r.i0.action !== 'not_wrong') return 'blank/item rows: ' + JSON.stringify(r);
     return true;
 });
-ta('cancelling a Not Wrong saves nothing', async function () {
+ta('cancelling a System Is Wrong saves nothing', async function () {
     setup([card(1, [DT])]);
     var pid = _fqData.open[0].productId;
     fqDtVal(pid, 'b0', 'SN-1'); fqDtTick(pid, 'w0', true);
@@ -111,7 +111,7 @@ ta('cancelling a Not Wrong saves nothing', async function () {
     await fqDtSave('LEE', pid);
     return LD_SENT.length ? 'sent after a cancel' : true;
 });
-ta('the whole-box Not Wrong sends only the Details card', async function () {
+ta('the whole-box System Is Wrong sends only the Details card', async function () {
     setup([card(1, [PH, TI, DT])]);
     ANSWERS = [{ note: 'photos are a different unit' }];
     await fqDtNotWrong('LEE', _fqData.open[0].productId);
@@ -201,7 +201,7 @@ t('when everything is done: All Clear and every tab grey', function () {
     return !/lr-filter lr-filter-on[^"]*" [^>]*fqFilter\(/.test(h) || 'no kind tab should be lit';
 });
 
-t('a Not Wrong reason must be a sentence (Ethan 2026-12-02)', function () {
+t('a System Is Wrong reason must be a sentence (Ethan 2026-12-02)', function () {
     if (_reasonOk('ACCURATE')) return 'one word accepted';
     if (_reasonOk('not new')) return 'two words accepted';
     if (!_reasonOk('not new condition')) return 'a short real reason refused';

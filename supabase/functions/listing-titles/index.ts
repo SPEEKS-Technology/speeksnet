@@ -242,7 +242,9 @@ async function shopifyGql(shop: string, token: string, query: string, variables?
 // spec table, and the What's Included list that decides whether "Bundle" is a
 // word we have earned. Batched with `nodes(ids:)` so one request covers a page
 // of candidates instead of one request each.
-type Extra = { specs: Record<string, string>; included: string[]; tags: string[] };
+// `functionality`: the listing's Functionality condition text, for the Listing
+// Facts rules (docs/plans/listing-facts.md). Null when the section is missing.
+type Extra = { specs: Record<string, string>; included: string[]; tags: string[]; functionality?: string | null; ebayCondition?: string | null };
 
 const stripTags = (s: string) =>
   s.replace(/<[^>]*>/g, " ")
@@ -347,6 +349,9 @@ async function extrasFor(shop: string, token: string, productIds: string[]): Pro
         // Shopify tags carry, among other things, WHO LISTED IT — "CMeadows"
         // beside a channel tag like "eBay". See listerFrom.
         tags: Array.isArray(n.tags) ? n.tags.map((t: unknown) => String(t)) : [],
+        functionality: functionalityText(html),
+        // PayMore's own eBay condition id (ebay-sync reads it BEFORE the Condition row): 7000 = for parts.
+        ebayCondition: mf["ebay_condition"] ? String(mf["ebay_condition"]).trim() : null,
       };
     }
   }
@@ -458,6 +463,9 @@ type Finding = {
   // The listing's own photo that settled a name finding, for the panel to show
   // beside the sentence. `n` is 1-based, as the sentence numbers it.
   photo?: { n: number; url: string | null };
+  // The one click that makes the listing say Broken everywhere: the Condition row of the
+  // description, and the eBay condition metafields (see the condition-fix block in approve).
+  condFix?: boolean;
 };
 
 // ⚠️ ENTITIES MUST BE DECODED BEFORE NORMALISING, and forgetting it produced a
@@ -515,7 +523,21 @@ const NOT_A_LISTING = [
 const MIRRORLESS =
   /\b(nikon\s+z\s?\d|canon\s+eos\s+rp?(?![a-z])|sony\s+(alpha\s+)?(a(?:1|7|9)(?:r|s)?(?!\d)|a6\d{3}|zv-?e|nex)|fuji(film)?\s+x-(t|s|pro|e|h)|lumix\s+(s|gh|g)\d|om-?d\b|e-m\d)/i;
 
+// ⚠️ A PS4 PRO IS CUH-7xxx (7000 / 7100 / 7200); CUH-1xxx and CUH-2xxx are the
+// original and the Slim — fixed Sony model numbers, not outside knowledge of a
+// product line. MPL's "Broken Sony PlayStation 4 Pro 500GB … CUH-1115A" (denied
+// 2026-12-05; the photos show a Pro) says Pro and 500GB and carries an original's
+// number: no Pro was ever 500GB. REPORT-ONLY: which of the name, the part number
+// or the storage is the wrong one is on the label under the unit, so there is no
+// replacement to offer — the finding sends the store to it.
+const PS4_PRO_NAME = /\b(?:playstation\s?4|ps4)\s+pro\b/i;
+const PS4_NOT_PRO_MPN = /\bCUH-?[12]\d{3}[A-Z]?\b/i;
 const CONFLICTS: { when: RegExp; claims: RegExp; replace?: [RegExp, string]; says: string }[] = [
+  {
+    when: PS4_PRO_NAME,
+    claims: PS4_NOT_PRO_MPN,
+    says: "The title says PlayStation 4 Pro, but its part number is an original or Slim model's: a Pro is CUH-7xxx, and no Pro was ever 500GB. Either the name or the part number is wrong — read the label under the console and fix whichever it is, in the title and the listing's details.",
+  },
   {
     // Nikon Z, Canon R/RP, Sony a7/a9/a1/a6xxx/ZV-E/NEX, Fujifilm X-T/X-S/X-Pro,
     // Panasonic S/GH/G, OM System / Olympus E-M — all mirrorless.
@@ -625,6 +647,11 @@ const PRODUCT_NOUNS = [
   // this list, and a Type ("Electrical Hygiene Station") sharing none of them.
   // The appliance family it belongs to came in with it.
   "dryer", "dehumidifier", "humidifier", "sanitizer", "purifier", "cleaner",
+  // WSP, 2026-12-05: five titles that were fixed once and came back flagged "never says what the
+  // item IS" — "New Brother TN433Y Yellow Toner Cartridge" (x3), "Milwaukee M18 Compact Heat
+  // Gun", "Milwaukee M18 Oscillating Multi -Tool". Every one names its product; none of these
+  // words were on the list.
+  "toner", "cartridge", "gun", "tool", "ink",
 ];
 
 // ⚠️ PLURALS. The list is singular and the match used to be exact, so "Bargain
@@ -1709,6 +1736,15 @@ function photoCannotSee(wrong: string, right: string): boolean {
     }
     if (diff === flips) return true;
   }
+  // ⚠️ A SYSTEM SCREEN SHOWS WHAT IS LEFT, NOT WHAT WAS FITTED (Eli, 2026-12-02,
+  // WSP Valve Steam Deck MO02-5496A-R2R3: "It is 16Gb, it cannot have 14GB"). The
+  // Deck has 16GB; its info screen reports 14 because the GPU takes a share. A
+  // "correction" that only lowers an advertised memory size by under 15% is that.
+  {
+    const a = /^(\d+)\s?GB(?:\s+RAM)?$/i.exec(wrong.trim()), b = /^(\d+)\s?GB(?:\s+RAM)?$/i.exec(right.trim());
+    if (a && b && [4, 6, 8, 12, 16, 24, 32, 48, 64, 128].includes(Number(a[1]))
+        && Number(b[1]) < Number(a[1]) && Number(b[1]) >= Number(a[1]) * 0.85) return true;
+  }
   const kit = (s: string) => {
     const m = /(\d+)\s*GB\s*\(\s*(\d+)\s*x\s*(\d+)\s*GB\s*\)/i.exec(s);
     return m ? { n: Number(m[2]), per: Number(m[3]) } : null;
@@ -1910,6 +1946,73 @@ function fieldBacksCorrection(wrong: string, right: string,
   for (const k of order) {
     const v = alnum(fields[k]);
     if (v.includes(ours) && !(theirs && v.includes(theirs))) return { field: k, value: fields[k] };
+  }
+  return null;
+}
+
+// ⚠️ A PART-NUMBER FAMILY THAT NAMES ITS OWN TYPE IS A FACT, NOT A GUESS (Ethan,
+// 2026-12-05, four denials whose note said the change was right and asked "why
+// no recommended button"): Cisco Meraki MX80 typed as a Network Switch (MX is the
+// security-appliance line; the switches are MS), three Brother TN433 cartridges
+// typed as Ink (TN is Brother toner), and an Apple Watch SE whose MPN A2352 is the
+// 44mm GPS 1st gen while its Model said 2nd Gen. All were withheld as
+// name-disputed because the only thing contradicting the listing was the model's
+// KNOWLEDGE — the shape that overruled SanDisk's microSD (see fieldBacksCorrection).
+//
+// So this is not the model's knowledge: it is a SHORT TABLE kept in code, matched
+// literally. An identifier field (MPN / Model, never the one being corrected) must
+// be exactly the family, and the correction must say what the family is. Anything
+// not in the table stays a recommendation with no button. Add a row here when a
+// family is certain; never add one that is only usually true.
+// `collection`: the PayMore Collection value the family belongs in, when it is
+// certain. Approving fixes the TITLE and the field that repeats the wrong words;
+// it does not move the Collection (that is the Details Check's Re-List, which
+// owns collections), so the finding says so when the Collection disagrees —
+// the three Brother cartridges (WSP, 2026-12-05) said Collection = Ink.
+const KNOWN_FAMILIES: { id: RegExp; says: string; collection?: string }[] = [
+  { id: /^TN\d{3,4}[A-Z]{0,3}$/, says: "toner", collection: "Toner" }, // Brother TN-433M, TN-760 …
+  { id: /^MERAKIMX\d{2,3}[A-Z]?$/, says: "securityappliance" }, // Meraki MX = appliance, MS = switch
+  { id: /^A235[12]$/, says: "se1stgen" },                        // Apple Watch SE 1st gen, 40/44mm GPS
+];
+// ⚠️ THE FAMILY CAN LIVE IN THE TITLE ALONE (2026-12-05, after the first sweep): the
+// three Brother TN433 cartridges, the Meraki MX80 and the Watch SE all carry the part
+// number only in the title — their MPN/Model fields are empty or say N/A — so the
+// spec-field loop never found the family and every one stayed "not one click", the
+// exact rows Ethan denied for that reason. The family code is not what is in dispute
+// (the dispute is "Ink" vs "Toner", "Switch" vs "Appliance"), so a code the TITLE
+// itself prints, as a word or two adjacent words ("Meraki MX80"), backs it too. It is
+// reported as the Title, so the finding says where it was read.
+function knownFamilyBacks(wrong: string, right: string, specs: Record<string, string>,
+                          echoField: string, title = ""): { field: string; value: string; collection?: string } | null {
+  const flat = (x: string) => x.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+  const r = flat(right), w = flat(wrong);
+  const fields = identityFields(specs);
+  for (const k of Object.keys(fields)) {
+    if (k === echoField) continue;
+    const id = flat(fields[k]).toUpperCase();
+    for (const f of KNOWN_FAMILIES) {
+      if (f.id.test(id) && r.includes(f.says) && !w.includes(f.says)) {
+        const have = String(specs["Collection"] || "").trim();
+        return { field: k, value: fields[k],
+          ...(f.collection && have && flat(have) !== flat(f.collection) ? { collection: `The Collection still says "${have}"; it belongs in ${f.collection}. Approving does not move it — use Re-List in the Details Check.` } : {}) };
+      }
+    }
+  }
+  if (title) {
+    const words = title.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    for (let i = 0; i < words.length; i++) {
+      for (const span of [words[i], i + 1 < words.length ? words[i] + " " + words[i + 1] : ""]) {
+        if (!span) continue;
+        const id = flat(span).toUpperCase();
+        for (const f of KNOWN_FAMILIES) {
+          if (f.id.test(id) && r.includes(f.says) && !w.includes(f.says)) {
+            const have = String(specs["Collection"] || "").trim();
+            return { field: "Title", value: span,
+              ...(f.collection && have && flat(have) !== flat(f.collection) ? { collection: `The Collection still says "${have}"; it belongs in ${f.collection}. Approving does not move it — use Re-List in the Details Check.` } : {}) };
+          }
+        }
+      }
+    }
   }
   return null;
 }
@@ -2238,6 +2341,27 @@ const LABEL_MAX = 16;          // per store per run — see the deferral note at
 // one switch launches the one and retires the other two. The name check
 // (text, no photos) keeps running.
 const DETAILS_TAKES_OVER = () => Deno.env.get("DETAILS_ON") === "1";
+// ⚠️ A DISPUTE'S "RECOMMENDED TITLE" IS THE TITLE AFTER EVERY OTHER FIX (Ethan,
+// 2026-12-06, WSP MO02-1451A-R6R4, a Bose Companion 3 listed as "Boss Audio").
+// It was built from the raw title inside the name block, which runs before the
+// repeated-phrase rule, so the same card offered "Boss Audio Companion 3
+// Multimedia Speaker System Silver" as the one-click and "Bose Companion 3
+// Multimedia Speaker Multimedia Speaker System Silver" as the recommendation —
+// two titles for one listing, the second still carrying the duplicate. Rebuilt
+// at the end of analyse from the final title; read off the finding's own words.
+function composeDisputeRecommendations(findings: any[], finalTitle: string) {
+  const t = String(finalTitle || "").replace(/\s+/g, " ").trim();
+  for (const f of findings) {
+    if (f?.code !== "name-disputed" || typeof f.says !== "string") continue;
+    const m = /We recommend "([^"]+)" in place of "([^"]+)"/.exec(f.says);
+    if (!m) continue;
+    const at = t.indexOf(m[2]);
+    if (at < 0) continue;
+    const rec = (t.slice(0, at) + m[1] + t.slice(at + m[2].length)).replace(/\s+/g, " ").trim();
+    const line = rec.length <= EBAY_TITLE_MAX ? ` Recommended title: "${rec}".` : "";
+    f.says = f.says.replace(/\s*Recommended title: "[^"]*"\./, () => line);
+  }
+}
 const LABEL_CONCURRENCY = 8;
 
 const LabelAnswerSchema = z.object({
@@ -2340,6 +2464,120 @@ function labelVerdict(title: string, ms: LabelMismatch[], urls: string[],
   return null;
 }
 
+// ===================== THE 80-CHARACTER TITLE (see FIT_SYSTEM) ==============
+// A Shopify title over 80 reaches eBay cut at 80 (PayMore's tool sends the one
+// title to both). Ethan, 2026-12-03: "both titles should be the same, it just
+// needs to be good on both", with a one-click Approve. Rules could not write
+// that title — measured on all 22 live long titles, word-dropping rules turned
+// "GeForce GTX 950" into "GeForce 950", "Xbox Series X" into "Xbox X" and
+// "Broken Sony PlayStation 5" into "Broken 5". Which word can go is judgement,
+// so Sonnet writes it ("We can use Sonnet to pick").
+//
+// ⚠️ PAID ONCE PER TITLE, NEVER PER SWEEP. The answer is stored on the finding
+// (`fit`) and reused for as long as the Shopify title is unchanged, so the
+// twice-daily rules cron — which is what grades NEW listings — asks only about
+// titles it has not seen. ~$0.002 a title.
+//
+// ⚠️ THE MODEL'S TITLE IS CHECKED, NOT TRUSTED. fitAccept() refuses it unless
+// every token carrying a digit (serial, capacity, model number) and every
+// condition word in the original is still there. Refused or unanswered → the
+// finding is report-only and says to write it by hand; nothing is invented.
+const FIT_MODEL = PHOTO_MODEL;
+const FIT_PRICE = PHOTO_PRICE;
+const FIT_MAX = 40;            // per store per run; the rest are asked next run
+const FIT_CONCURRENCY = 6;
+const FIT_CONDITION = /\b(no|not|broken|parts|repair|cracked|damaged|untested|read|as-?is|locked|unclaimed|power|missing|only|new|used|refurbished|sealed|open|working|output)\b/gi;
+const FIT_SYSTEM = `You shorten one product title for a used-electronics store.
+The same title is shown on the store's website and on eBay, and eBay cuts every
+title at 80 characters, so the title must be 80 characters or fewer.
+
+Write the best title of 80 characters or fewer for this exact item:
+- Keep the brand, the product line and model ("Xbox Series X", "GeForce GTX 950",
+  "PlayStation 5 Disc"), and keep every number, capacity, model number and
+  serial number exactly as written.
+- Keep every condition word exactly ("Broken", "No Power", "No HDMI Output",
+  "Not For Resale", "CHARGER ONLY", "New"). A buyer must still see the condition.
+- Keep what is included, but you may write it more compactly ("2x Joy-Con",
+  "w/", dropping a repeated "Genuine", folding duplicate words).
+- Remove repetition and filler first; drop the least useful words last.
+- Use the room: remove only as much as it takes to get to 80 or fewer, so the
+  result is usually 72–80 characters. Never cut words out of a product's own
+  name (a set, game or collection title such as "Theme Selection: History of
+  Vegeta" or "The Jungle Book") — shorten the other words around it instead.
+- Never abbreviate a brand, platform or product-line name — buyers search for
+  them in full: "Nintendo Switch" never "NS", "PlayStation" never "PS",
+  "Microsoft" may be dropped before "Xbox" but "Xbox" stays.
+- Keep the title's own capitalisation and style. Do not add anything that is
+  not already in the title or the listing's fields.`;
+// Stored beside each answer. Bump it when FIT_SYSTEM changes so every long
+// title is asked again under the new instructions (once — then cached again).
+// fit-3 (2026-12-03): fit-2 wrote "(Nintendo Switch)" as "(NS)".
+// fit-4: answers over 80 are sent back with their length (see fitTitle).
+// fit-5: platform names enforced by fitAccept (FIT_PLATFORM).
+// fit-6: roman-numeral versions ("Charger II") enforced too.
+const FIT_RECIPE = "fit-6";
+const FitSchema = z.object({ title: z.string() });
+
+// Why a draft is not acceptable, in words the model can act on; null when it is.
+function fitProblem(original: string, fit: string): string | null {
+  const t = String(fit || "").replace(/\s+/g, " ").trim();
+  if (!t) return "The title is empty.";
+  if (t.length > EBAY_TITLE_MAX) {
+    return `That title is ${t.length} characters — ${t.length - EBAY_TITLE_MAX} over the ${EBAY_TITLE_MAX} limit. Shorten it by at least ${t.length - EBAY_TITLE_MAX} more characters.`;
+  }
+  const have = new Set(t.toLowerCase().split(/[\s,()\[\]+]+/));
+  const tl = t.toLowerCase();
+  for (const w of original.split(/[\s,()\[\]+]+/)) {
+    const k = w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9"]+$/g, "");
+    if (/\d/.test(k) && !have.has(k) && !tl.includes(k)) return `It lost "${w}" — keep every number, capacity, model and serial exactly as written.`;
+    // A version written as a roman numeral is a number too: fit-5 turned the
+    // Signia "Inductive Charger II" into a plain "Charger".
+    if (/^(II|III|IV|VI|VII|VIII|IX|XI|XII)$/.test(w.replace(/[^A-Za-z]/g, "")) && !new RegExp(`\\b${w.replace(/[^A-Za-z]/g, "")}\\b`).test(t)) {
+      return `It lost "${w}" — that is the model's version; keep it.`;
+    }
+  }
+  for (const m of original.matchAll(FIT_CONDITION)) {
+    if (!new RegExp(`\\b${m[0]}\\b`, "i").test(t)) return `It lost the condition word "${m[0]}" — keep it.`;
+  }
+  // Platform and product-line names buyers type in full. fit-3 was told so and
+  // still wrote "(Nintendo Switch)" as "(Switch)", so it is enforced here.
+  for (const m of original.matchAll(FIT_PLATFORM)) {
+    if (!new RegExp(`\\b${m[0]}\\b`, "i").test(t)) return `It lost "${m[0]}" — brand and platform names stay in full; shorten other words instead.`;
+  }
+  return null;
+}
+function fitAccept(original: string, fit: string): string | null {
+  return fitProblem(original, fit) ? null : String(fit).replace(/\s+/g, " ").trim();
+}
+const FIT_PLATFORM = /\b(nintendo|playstation|xbox|geforce|radeon|iphone|ipad|macbook|thinkpad|galaxy|pixel|surface|chromebook)\b/gi;
+
+async function fitTitle(client: any, title: string, specs: Record<string, string> | undefined)
+    : Promise<{ fit: string | null; raw: string | null; input: number; output: number }> {
+  const fields = Object.entries(nameCheckFields(specs)).map(([k, v]) => `${k}: ${v}`).join("\n");
+  // ⚠️ THE MODEL CANNOT COUNT CHARACTERS. First live run (fit-3, LEE): three of
+  // four answers came back at 81, 82 and 84. So the count is ours: an answer
+  // over 80 goes back with its exact length, up to two more times.
+  const messages: any[] = [{ role: "user", content: `TITLE (${title.length} characters): ${title}\n`
+    + (fields ? `THE LISTING'S FIELDS (context only):\n${fields}\n` : "") }];
+  let input = 0, output = 0, raw: string | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await client.messages.parse({
+      model: FIT_MODEL, max_tokens: 2000, system: FIT_SYSTEM, messages,
+      output_config: { effort: "low", format: zodOutputFormat(FitSchema) },
+    } as any);
+    input += Number(res?.usage?.input_tokens || 0);
+    output += Number(res?.usage?.output_tokens || 0);
+    const p = res?.parsed_output as { title: string } | null;
+    raw = p?.title ?? null;
+    if (!raw) break;
+    const why = fitProblem(title, raw);
+    if (!why) break;
+    messages.push({ role: "assistant", content: JSON.stringify({ title: raw }) });
+    messages.push({ role: "user", content: `${why} Write it again, following the same rules.` });
+  }
+  return { fit: raw ? fitAccept(title, raw) : null, raw, input, output };
+}
+
 async function labelCheck(client: any, title: string, specs: Record<string, string> | undefined,
                           urls: string[]): Promise<{ verdict: NameVerdict | null; input: number; output: number; photos: number }> {
   const fields = Object.entries(nameCheckFields(specs))
@@ -2377,6 +2615,11 @@ type Row = {
   product_handle: string | null; price: number | null; quantity: number;
   category_id?: string | null; category_name?: string | null;
   ebay_title?: string | null;
+  // When the product was first listed (ebay_catalog.product_created_at). Only
+  // read to route the restricted-word findings — see goesToBackfill.
+  listed_at?: string | null;
+  // A listing at zero stock found by oosSweep, not read from ebay_catalog.
+  outOfStock?: boolean;
   // Whether the (low-precision, opt-in) brand/model name checks may report.
   wantNames?: boolean;
   // When our eBay snapshot for this SKU was taken. The drift finding quotes it,
@@ -2387,6 +2630,9 @@ type Row = {
   // finding can tell "these two systems disagree" apart from "we corrected this
   // and eBay has not caught up yet" — opposite errands with the same symptom.
   ourMove?: { after_title: string; applied_at: string } | null;
+  // Sonnet's 80-character title for a longer one (see FIT_SYSTEM), already
+  // checked by fitAccept. Undefined: not asked. Null: asked, nothing usable.
+  fit?: string | null;
 };
 
 // ⚠️ HOW LONG EBAY GETS TO CATCH UP BEFORE WE CALL IT A PROBLEM.
@@ -2423,6 +2669,115 @@ function capTitle(raw: string): string {
 // and acronyms are already upper case in the sources we draw from.
 const titleWord = (w: string) =>
   /^[A-Z0-9/-]+$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+
+// ======================= RESTRICTED WORDS (PayMore / eBay) ==================
+// Ethan, 2026-12-05: "PayMore/eBay has restricted words that can't be in our
+// listings. They actually take those listings out of stock … until we can fix
+// it." The list is PayMore's own Restricted Words screen; `why` is its wording,
+// kept verbatim so the reviewer reads the same sentence they would there.
+//
+// ⚠️ THIS IS THE LIST AS SEEN ON 2026-12-05 — TEN WORDS ON TWO SCREENSHOTS, NOT
+// NECESSARILY ALL OF THEM. Add a row here when PayMore adds one; nothing else
+// needs to change. Every row is a WHOLE-WORD match.
+//
+// `to` is a replacement ("Cracked" → "Damaged": eBay reads Cracked as meaning
+// jailbroken, and PayMore says to use Damaged); null means the word just goes.
+// Removing a word never changes what the item IS, so for the three that are
+// really a CONDITION problem (Bad Battery, Bad IMEI, Untested) the finding says
+// so — the title can lose the words, but the unit still has to be listed the way
+// PayMore's note says.
+//
+// ⚠️ XXX IS NOT HERE. It is a PARTIAL-word restriction that only applies to the
+// HP Laptop collection and means "the MPN is incomplete — run the HP warranty
+// checker". It is a field problem, and stripping "XXX" out of a title would hide
+// the very thing it is warning about.
+//
+// ⚠️ "TESTED" IS THE SAME SHAPE AS "UNTESTED": "All devices sold by PayMore
+// Stores are tested … If you cannot test, you should list as broken."
+const RESTRICTED_WORDS: { re: RegExp; label: string; to: string | null; why: string; condition?: boolean }[] = [
+  { re: /(?<![A-Za-z0-9])AT\s?&\s?T(?![A-Za-z0-9])/gi, label: "AT&T", to: null,
+    why: "There is no such thing as a clean AT&T device, it is always Bad IMEI if it cannot be unlocked." },
+  { re: /(?<![A-Za-z0-9])Bad\s+Battery(?![A-Za-z0-9])/gi, label: "Bad Battery", to: null, condition: true,
+    why: "Bad Battery devices are broken. They are not allowed to be on your online store or on the megastore." },
+  { re: /(?<![A-Za-z0-9])Bad\s+IMEI(?![A-Za-z0-9])/gi, label: "Bad IMEI", to: null, condition: true,
+    why: "Should either be checkout (Phones), PayMore Marketplace only (Phones), or listed as Wifi/GPS Only (Tablets and Smart Watches)." },
+  { re: /(?<![A-Za-z0-9])Cracked(?![A-Za-z0-9])/gi, label: "Cracked", to: "Damaged",
+    why: "eBay has flagged this word as possibly meaning \"jailbroken\" and will put strikes on your account. Please use \"Damaged\" instead or \"Read\"." },
+  { re: /(?<![A-Za-z0-9])GameStop(?![A-Za-z0-9])/gi, label: "GameStop", to: null,
+    why: "Only sell on eBay and PM Marketplace." },
+  { re: /(?<![A-Za-z0-9])Genuine(?![A-Za-z0-9])/gi, label: "Genuine", to: null,
+    why: "All devices sold by PayMore Stores are genuine as part of our guarantee. Please remove this word." },
+  { re: /(?<![A-Za-z0-9])Sealed(?![A-Za-z0-9])/gi, label: "Sealed", to: null,
+    why: "If an item is \"Sealed\" it is New. We already add \"New\" to the front of the titles. This word is not necessary." },
+  { re: /(?<![A-Za-z0-9])Tested(?![A-Za-z0-9])/gi, label: "Tested", to: null, condition: true,
+    why: "All devices sold by PayMore Stores are tested as part of our guarantee. If you cannot test, you should list as broken." },
+  { re: /(?<![A-Za-z0-9])Untested(?![A-Za-z0-9])/gi, label: "Untested", to: null, condition: true,
+    why: "All devices sold by PayMore Stores are tested as part of our guarantee. If you cannot test, you should list as broken." },
+];
+
+// The title with every restricted word taken out (or swapped), and which ones
+// were there. Tidies what the removal leaves behind: doubled spaces, and a
+// dangling "-", "/", "," or "(" ")" with nothing inside.
+function stripRestricted(t: string): { title: string; hits: typeof RESTRICTED_WORDS } {
+  let out = t;
+  const hits: typeof RESTRICTED_WORDS = [];
+  for (const w of RESTRICTED_WORDS) {
+    w.re.lastIndex = 0;
+    if (!w.re.test(out)) continue;
+    w.re.lastIndex = 0;
+    hits.push(w);
+    // Never write "Damaged Damaged": if the swap word is already there, just drop.
+    const swap = w.to && !new RegExp(`(?<![A-Za-z0-9])${w.to}(?![A-Za-z0-9])`, "i").test(out) ? w.to : "";
+    out = out.replace(w.re, swap);
+  }
+  // ⚠️ AN EMPTIED [ ] GOES TOO (Ethan, 2026-12-05, OVL + LEE Assassin's Creed II
+  // "[GameStop]" -> "[]": "Change is correct but it should also get rid of the
+  // []"). Game titles carry the retailer edition in square brackets, so removing
+  // the word leaves the pair standing empty. Only an EMPTY pair is removed.
+  out = out.replace(/\[\s*\]/g, " ").replace(/\(\s*\)/g, " ").replace(/\s+[-/,]\s+(?=[-/,]|$)/g, " ")
+    .replace(/\s+[-/,]$/g, "").replace(/^[-/,]\s+/g, "").replace(/\s+/g, " ").trim();
+  return { title: out, hits };
+}
+
+// ⚠️ WHERE A RESTRICTED-WORD FINDING GOES (Ethan, 2026-12-05: "add all of the
+// restricted words listing fixes to my backfill, but going forward any new ones
+// … get the titles fixed in this tool"). The rule shipped on 2026-12-05, so every
+// listing made BEFORE that already carries whatever it carries: those are the
+// DM's backfill (0226 — no flags, store-facing lists leave them out). A listing
+// made after is a normal finding for the store, like any other title rule.
+//
+// It only ever SETS backfill, never clears it, and it leaves a row alone that is
+// already an open store-facing finding about something else — that is a store's
+// work in progress, and moving it would make it vanish from their list.
+const RESTRICTED_BACKFILL_CODES = new Set(["restricted-word", "incomplete-model"]);
+const RESTRICTED_BACKFILL_BEFORE = "2026-12-05T22:00:00Z";
+// ⚠️ LISTING FACTS GO THE SAME WAY (Ethan, 2026-12-05: "backfill any titles from
+// before today that will get re-flagged or newly flagged since this change is going
+// to start going forward"). A condition-missing / condition-conflict finding on a
+// listing made BEFORE the rule shipped is the DM's backfill, not the store's list;
+// a listing made after is a normal finding for the store. The cutoff is the moment
+// of deploy, set below.
+const FACTS_BACKFILL_CODES = new Set(["condition-missing", "condition-conflict", "condition-metafield"]);
+const FACTS_BACKFILL_BEFORE = "2026-12-05T23:32:37Z";
+
+function goesToBackfill(prior: any, codes: string[], listedAt: string | null | undefined): boolean {
+  if (prior?.backfill === true) return true;
+  // An out-of-stock row (oosSweep) is routed once, when it is made, and then stays
+  // where it was put. Ethan moved the XXX ones whose model is not in the photos to
+  // their stores (2026-12-05), and the next sweep must not pull them back: their
+  // only finding is the restricted code, which is exactly what moves a row here.
+  if (prior?.out_of_stock === true) return false;
+  // A row the DM sent back to the store stays with the store: the next sweep must
+  // not pull it into the backfill again (it would, for a restricted or facts code).
+  if (prior?.returned_at) return false;
+  const isOld = !!listedAt && (codes.some(c => RESTRICTED_BACKFILL_CODES.has(c)) && listedAt < RESTRICTED_BACKFILL_BEFORE
+    || codes.some(c => FACTS_BACKFILL_CODES.has(c)) && listedAt < FACTS_BACKFILL_BEFORE);
+  if (!isOld) return false;
+  const storeWork = prior?.status === "open" && prior?.backfill !== true
+    && (prior?.findings || []).some((f: any) => !RESTRICTED_BACKFILL_CODES.has(String(f?.code || ""))
+                                              && !FACTS_BACKFILL_CODES.has(String(f?.code || "")));
+  return !storeWork;
+}
 
 // modelReal: true it exists, false the market has never heard of it, null not
 // asked. Null and false must never be conflated — silence is not evidence.
@@ -2512,9 +2867,61 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     const shared = wa.filter(w => wb.has(w)).length;
     return Math.round(100 * shared / Math.max(wa.length, wb.size));
   };
+  // ⚠️ AN 81-CHARACTER SHOPIFY TITLE IS NOT DRIFT — IT IS EBAY'S 80-CHARACTER CAP.
+  // Shopify stores any length; Marketplace Connect sends the title on and eBay
+  // keeps the first 80, so eBay's copy is simply OUR title with the tail cut
+  // off. Read as drift it said "one of the two is wrong, check which is the real
+  // item" — a question with no answer, because both are the same item. Ethan,
+  // 2026-12-03, on OVL's "…8GB RAM GeForce GTX 950" vs eBay's "…GeForce GTX":
+  // "Wouldn't this have just been due to eBay's 80 character limit?" It was, and
+  // so were 3 more of the 5 over-80 drift rows that day (the 5th had different
+  // wording, so it stays drift).
+  //
+  // ONE TITLE, GOOD ON BOTH CHANNELS. Ethan, same day: "both titles should be
+  // the same, it just needs to be good on both. The motherboard combo one doesn't
+  // help when it's missing the GPU on eBay." So the fix is a single title of 80
+  // or fewer that keeps everything that matters, approved like any other: it
+  // goes on Shopify and PayMore's tool carries it to eBay overnight.
+  //
+  // It fires on LENGTH, not on our eBay snapshot: eBay cuts every title over 80,
+  // and the snapshot (ebay_live) is paused and patchy — 22 live titles were over
+  // 80 that day and only 4 had a snapshot to compare. Where we have eBay's copy
+  // it is quoted; otherwise the cut is worked out, because it is mechanical.
+  //
+  // The words eBay drops are quoted, because sometimes they are the whole point:
+  // OVL's Mercury board lost "NO POWER" on eBay, a condition disclosure no buyer
+  // saw — severity 3 when the lost words describe condition, 2 otherwise.
+  //
+  // The ready title is Sonnet's (row.fit, see FIT_SYSTEM), checked by
+  // fitAccept. Rules tried first and were worse than the long title — see the
+  // block above fitTitle for what they did to GTX, Series X and PlayStation.
+  // It becomes the row's suggestion, so the store's Approve is one click: it
+  // goes on Shopify and PayMore's tool carries the same title to eBay.
+  const cutOff = original.length > EBAY_TITLE_MAX;
+  const ebayIsCut = cutOff && !!row.ebay_title
+    && norm(row.ebay_title).length < norm(original).length
+    && norm(original).startsWith(norm(row.ebay_title));
+  if (cutOff) {
+    const flat = original.replace(/\s+/g, " ");
+    const shown = ebayIsCut ? row.ebay_title!.replace(/\s+/g, " ").trim() : flat.slice(0, EBAY_TITLE_MAX).trim();
+    const lost = flat.slice(shown.length).replace(/^[\s,\-–—]+/, "").trim();
+    const ready = row.fit ? fitAccept(original, row.fit) : null;
+    if (ready) { title = ready; fixable = true; }
+    findings.push({
+      code: "ebay-cut-off",
+      says: `This title is ${original.length} characters and eBay only shows ${EBAY_TITLE_MAX}, so on eBay it ends "…${shown.split(" ").slice(-3).join(" ")}" and buyers never see "${lost}".`
+        + (ready
+          ? ` Ready title for both Shopify and eBay: "${ready}". Approve puts it on Shopify and eBay picks it up overnight.`
+          : ` Write one title of ${EBAY_TITLE_MAX} characters or fewer that keeps the model, specs and condition, so Shopify and eBay show the same thing.`),
+      severity: new RegExp(FIT_CONDITION.source, "i").test(lost) ? 3 : 2, fixable: !!ready,
+      // Carried so the next sweep reuses it instead of paying again; only
+      // trusted while the Shopify title is the one it was written for.
+      ...(row.fit !== undefined ? { fit: row.fit ?? null, fitRecipe: FIT_RECIPE } : {}),
+    } as Finding);
+  }
   const sameItem = row.ebay_title
     ? driftOverlap(original, row.ebay_title) >= 65 : false;
-  if (row.ebay_title && norm(row.ebay_title) !== norm(original) && sameItem) {
+  if (!ebayIsCut && row.ebay_title && norm(row.ebay_title) !== norm(original) && sameItem) {
     // ⚠️ THIS IS THE ONE FINDING THAT DOES NOT READ LIVE DATA, and it has to say
     // so. `ebay_live` is filled by the five `ebay-live-sweep-*` crons, which are
     // PAUSED (see [[ebay-exposure-false-positives]]) — 73 hours stale when this
@@ -2823,10 +3230,14 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // A NAME backed by another field (the Kospet) is unaffected.
     const oneCharCode = !!right && wrong.length === right.length && /\d/.test(wrong)
       && [...wrong].filter((ch, i) => ch.toLowerCase() !== right[i].toLowerCase()).length === 1;
-    const backedBy = saidBy && right && !placeholder && !oneCharCode
+    const literalBack = saidBy && right && !placeholder && !oneCharCode
       ? fieldBacksCorrection(wrong, right, extra?.specs || {}, saidBy.field,
                              nameVerdict.evidence_field)
       : null;
+    // See KNOWN_FAMILIES: a certain family in another identity field is a one-click.
+    const familyBack = !literalBack && saidBy && right && !placeholder
+      ? knownFamilyBacks(wrong, right, extra?.specs || {}, saidBy.field, title) : null;
+    const backedBy = literalBack || familyBack;
     // ⚠️ A LABEL READ IS ONE READER AGAINST THE LISTING, NOT A TIEBREAK. BAL and
     // LEE, denied 2026-11-20/21 — four in two days, every one a part code:
     //   Denon AVR-S760H → "S720H"   (photo 4 reads S760H, plainly)
@@ -2862,7 +3273,12 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // the same quoted span and goes through every guard the model's does.
     const rawShould = String(photo?.should_say || "").trim();
     const should = dropRegionSuffix(wrong, advertisedSize(rawShould));
+    // nameFixJunk applies to the photo's wording too (LEE Peavey MO01-6404A-E10, 2026-12-05:
+    // the photo "answer" was a note — "Item#03614480... label shows 03614480 with possible
+    // digit difference" — for a title that already said 03614480; it passed because only the
+    // model's own wording was screened).
     const photoFix = !!seen && photo?.answer === "other" && !!should && should !== wrong
+      && !nameFixJunk(wrong, rawShould)
       && !/[\[\]<>{}]|\b(actual|correct|real|proper|insert|unknown|tbd|xxx+)\b/i.test(should)
       ? should : "";
     const photoSaysOurs = !!seen && photo?.answer === "ours";
@@ -3009,7 +3425,9 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
         // Only where we genuinely cannot settle it from the listing. Every other
         // finding on this page is read off the title and the spec table, and
         // saying so on those rows too would train people to ignore the line.
-        warn: backedBy
+        warn: familyBack
+          ? `Settled by this listing's own ${familyBack.field} (${familyBack.value}), a part-number family that names its own type — check the title and the ${saidBy?.field || "field"} read right after you approve.${familyBack.collection ? " " + familyBack.collection : ""}`
+          : backedBy
           ? `Settled by this listing's own ${backedBy.field}, not by outside knowledge.`
           : (photoSaysOurs || photoFix)
             ? `Settled by ${shot.toLowerCase()} of this listing, not by outside knowledge — look at ${photo?.photo ? "it" : "them"} before you decide.`
@@ -3287,6 +3705,183 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     });
     title = title.replace(new RegExp(`\\b(${dup[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\s+\\1\\b`, "i"), "$1");
     fixable = true;
+  }
+
+  // ⚠️ A CONDITION WORD AT BOTH ENDS SAYS IT TWICE. Ethan, 2026-12-05, going
+  // through the backfill: "Broken Unlocked Apple iPhone 13 Pro Max 128GB 27.2.1
+  // MLEG3LL/A BROKEN" — "no reason for the title to say Broken twice." The
+  // repeated-phrase rule above only sees a repeat side by side, so a first word
+  // that comes round again as the LAST word went unflagged (five in stock that
+  // day: three MPL iPhones, a BAL iPad, an OVL 3DO). The leading one stays — it
+  // is where a buyer looks for the condition — and the trailing one goes.
+  // Only these words, only when the title STARTS with the word and ENDS with it,
+  // and only with a real title between them. "Broken Screen … No Power" and
+  // "Parts Only … For Parts" are different words or different claims; they are
+  // not touched.
+  // (Untested, Cracked and Sealed are NOT here: they are restricted words and
+  // the rule below takes every one of them out, so a pair is moot.)
+  const COND_ENDS = /^(broken|damaged|locked|refurbished)$/i;
+  const endsMatch = original.trim().match(/^(\S+)\s+(.+?)\s+(\S+)$/);
+  if (endsMatch && COND_ENDS.test(endsMatch[1].replace(/[^A-Za-z]/g, ""))
+      && endsMatch[1].replace(/[^A-Za-z]/g, "").toLowerCase()
+         === endsMatch[3].replace(/[^A-Za-z]/g, "").toLowerCase()
+      && endsMatch[2].split(/\s+/).length >= 3) {
+    findings.push({
+      code: "repeated-condition",
+      says: `"${endsMatch[1]}" is at the start of the title and again at the end ("${endsMatch[3]}"). Once is enough — the start is where a buyer looks for the condition — and the second one costs ${endsMatch[3].length + 1} characters.`,
+      severity: 1, fixable: true,
+    });
+    title = title.trim().replace(/\s+\S+$/, "");
+    fixable = true;
+  }
+
+  // ⚠️ RESTRICTED WORDS — SEVERITY 3 BECAUSE PAYMORE / EBAY TAKE THE LISTING DOWN.
+  // See RESTRICTED_WORDS. Runs on `title`, after the rules above, so what is
+  // suggested is the normal best title with the words gone, not the original
+  // with a hole in it. One finding names every restricted word found.
+  // A -CheckOut SKU is exempt: it carries those words on purpose (isCheckoutSku).
+  const restricted = isCheckoutSku(row.sku)
+    ? { title: "", hits: [] as typeof RESTRICTED_WORDS }
+    : stripRestricted(title);
+  // ⚠️ A TITLE THAT SAYS BROKEN NEEDS A CONDITION THAT SAYS BROKEN (Ethan, 2026-12-05:
+  // "we need to make sure the condition in the listing, both the HTML and the actual
+  // Shopify listing, are under broken conditions … it'll error on eBay if it doesn't
+  // line up"). ebay-sync's own note: eBay refuses it with 25019 — the title says broken,
+  // the condition says working. The Condition row of the description is what the catalog
+  // reads (and PayMore writes the ebay_condition metafield from the same grade), so a
+  // suggestion may put Broken in the title only when that row already says Broken.
+  const condText = String(extra?.specs?.["Condition"] || "").trim();
+  const condBroken = /broken|for\s+parts/i.test(condText);
+  const restrictedTitle = condBroken ? withBrokenForBattery(restricted.title, restricted.hits) : restricted.title;
+  if (restricted.hits.length) {
+    const said = restricted.hits.map(h => `"${h.label}"${h.to ? ` (use "${h.to}")` : ""}`).join(", ");
+    const notes = [...new Set(restricted.hits.map(h => h.why))].join(" ");
+    const cond = restricted.hits.filter(h => h.condition).map(h => `"${h.label}"`);
+    findings.push({
+      code: "restricted-word",
+      says: `The title uses ${restricted.hits.length === 1 ? "a word" : "words"} PayMore and eBay restrict: ${said}. `
+        + `A listing that uses one can be taken out of stock until it is fixed. PayMore's note: ${notes}`
+        + (cond.length ? ` Taking ${cond.join(" / ")} out of the title does not change the item — it still has to be handled the way that note says.` : "")
+        + (restrictedTitle !== restricted.title ? ` "Broken" goes at the front because the title says the battery is bad, and PayMore treats a bad battery as broken.` : ""),
+      severity: 3, fixable: restricted.title.length > 0,
+    });
+    if (restricted.title) { title = restrictedTitle; fixable = true; }
+  }
+
+  // ⚠️ THE THREE PLACES A LISTING SAYS "BROKEN" MUST AGREE (Ethan, 2026-12-05: "make sure that
+  // in Shopify, in the meta fields, the condition also changes to match the condition that's in
+  // the HTML [and] the title"). They are: the title, the Condition row of the description
+  // (what the catalog shows), and PayMore's `ebay_condition` metafield — eBay's own numeric id,
+  // and the one ebay-sync trusts FIRST, ahead of the HTML (conditionFrom). So a Broken title and
+  // a Broken Condition row over an ebay_condition of 5000 still goes to eBay as USED_GOOD and is
+  // refused (25019), and the reverse sends a working item out as For Parts (7000).
+  // This tool never writes a condition: PayMore's POS writes the row and the metafield together,
+  // and the Details tool deliberately never types one. So this only REPORTS, on the listing,
+  // exactly which of the three disagree, and the store fixes the condition in the POS. Silent
+  // when the metafield is absent (ebay-sync then reads the HTML) or the SKU is a -CheckOut.
+  if (!isCheckoutSku(row.sku) && extra?.ebayCondition) {
+    const mid = String(extra.ebayCondition).trim();
+    const midLabel: Record<string, string> = { "1000": "New", "1500": "New Other", "2000": "Refurbished", "3000": "Used", "4000": "Very Good", "5000": "Good", "6000": "Acceptable", "7000": "For Parts / Broken" };
+    const titleBroken = BROKEN_WORD.test(original) || /(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i.test(original);
+    const metaBroken = mid === "7000";
+    const says = [titleBroken ? "the title" : "", condBroken ? "the Condition row" : ""].filter(Boolean).join(" and ");
+    if ((titleBroken || condBroken) && !metaBroken) {
+      findings.push({
+        code: "condition-metafield",
+        says: `The listing says it is broken (${says}), but its eBay condition setting is ${mid}${midLabel[mid] ? ` (${midLabel[mid]})` : ""}. eBay uses that setting first, so it lists this as working and then refuses it (error 25019: the title says broken, the condition says working). Set the condition to Broken in the POS so the title, the Condition row and the eBay setting all say Broken.`,
+        severity: 3, fixable: false, condFix: true,
+      });
+    } else if (metaBroken && !titleBroken && !condBroken) {
+      findings.push({
+        code: "condition-metafield",
+        says: `The listing's eBay condition setting is 7000 (For Parts / Broken), so eBay will list it as broken, but neither the title nor the Condition row (${condText || "empty"}) says so. Check the item: if it is working, set the condition in the POS; if it is broken, add Broken to the title.`,
+        severity: 3, fixable: false,
+      });
+    }
+  }
+
+  // ⚠️ THE LISTING'S OWN FUNCTIONALITY TEXT AGAINST THE TITLE (Listing Facts,
+  // docs/plans/listing-facts.md, slice 1; Ethan, 2026-12-05: "all of the tools
+  // will feed off one another"). OVL's iPhone XS Max (KS01-KS01-5457B-E3) said BATT
+  // in its title and "bad battery" in its Functionality text, and nothing joined
+  // the two: the title had no word saying the phone is broken.
+  //
+  // STATED ONLY. functionalityFacts reads the listing's own words by code; an
+  // ambiguous text writes no fact, so this stays silent on it. A stated bad
+  // battery / no power is a confident one-click ("Broken" at the front, the
+  // evidence quoted). A stated GOOD battery against a title that says BATT or Bad
+  // Battery is a disagreement between two parts of the listing: reported, never
+  // rewritten. A stated lock the title never mentions is reported too — what a
+  // locked unit's title should say is not settled, so no button.
+  // A -CheckOut SKU is exempt, as for the restricted words.
+  if (!isCheckoutSku(row.sku)) {
+    const fx = functionalityFacts(extra?.functionality);
+    // A text that says "does not power on" AND "fully functional" cannot make a title Broken:
+    // the Details check puts the contradiction to the store, and the title follows its answer.
+    const contra = functionalityContradicts(extra?.functionality);
+    const broke = contra ? undefined : fx.find(f => f.value === "bad" && (f.fact === "battery" || f.fact === "power"));
+    if (broke && !BROKEN_WORD.test(title) && !/(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i.test(title)) {
+      const next = `Broken ${title}`;
+      const fits = next.length <= EBAY_TITLE_MAX;
+      // See condBroken above: Broken in the title with a working Condition is an eBay 25019.
+      // So the one-click is only offered when the Condition row already says Broken; otherwise
+      // the store sets the Condition in the POS first, and then the title.
+      const oneClick = fits && condBroken;
+      findings.push({
+        code: "condition-missing",
+        says: `The Functionality condition says "${broke.evidence}", but the title does not say the item is broken.`
+          + (broke.fact === "battery" ? " PayMore treats a bad battery as broken." : "")
+          + (condBroken ? "" : ` The listing's Condition says "${condText || "nothing"}", and eBay refuses a title that says Broken over a Condition that does not (error 25019), so both must change: set the Condition to Broken in the POS, then put Broken at the front of the title.`)
+          + (fits ? "" : " It does not fit in 80 characters with Broken in front, so it needs editing by hand."),
+        severity: 2, fixable: oneClick,
+        ...(condBroken ? {} : { condFix: true }),
+      });
+      if (oneClick) { title = next; fixable = true; }
+    }
+    const okBatt = fx.find(f => f.fact === "battery" && f.value === "ok");
+    if (okBatt && /(?<![A-Za-z0-9])(?:batt|bad\s+batt(?:ery)?)(?![A-Za-z0-9])/i.test(original)) {
+      findings.push({
+        code: "condition-conflict",
+        says: `The title says the battery is bad, but the Functionality condition says "${okBatt.evidence}". One of them is wrong — check the phone, then fix whichever is.`,
+        severity: 2, fixable: false,
+      });
+    }
+    const locked = fx.find(f => f.fact === "locked" && f.value === "bad");
+    if (locked && !/(?<![A-Za-z0-9])(?:icloud|activation|frp|locked|lock)(?![A-Za-z0-9])/i.test(original)) {
+      findings.push({
+        code: "condition-conflict",
+        says: `The Functionality condition says "${locked.evidence}", but the title never mentions it. A buyer needs to know before they bid — check the phone and say it in the title.`,
+        severity: 2, fixable: false,
+      });
+    }
+  }
+
+  // ⚠️ A MODEL NUMBER WITH "XXX" IN IT IS NOT FINISHED. PayMore's Restricted Words
+  // screen lists XXX as a PARTIAL-word restriction on the HP Laptop collection:
+  // "The MPN is incomplete. Please run the HP warranty checker." HP's own System
+  // Information shows the family — "HP Laptop 17-cp2xxx", "TP01-3XXX" — with the
+  // X's standing for the digits that make it one exact model. BAL, 2026-12-05:
+  // HP LAPTOP 17-CP2XXX (MO04-2727A-R5R3) and HP Pavilion TP01-3XXX (MO04-2479A-E10).
+  //
+  // ⚠️ REPORT-ONLY, NEVER A SUGGESTED TITLE. Stripping "XXX" would hide the very
+  // thing it warns about, and the real digits are not in the title — they are on
+  // the bottom label (Model No.) or implied by the Product No. / System SKU, which
+  // is a person's (or the photo check's) read. The finding says where to look.
+  // A token must have something BEFORE the X's ("2XXX", "3XXX") so a bare "XXX"
+  // and clothing sizes ("XXXL") are left alone.
+  const xxxTok = original.match(/(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9-]*XXX(?![A-Za-z0-9])/i);
+  if (xxxTok) {
+    findings.push({
+      code: "incomplete-model",
+      says: `"${xxxTok[0]}" has XXX standing in for part of the model number, so the title names a family, not this exact model. `
+        + `PayMore's note: The MPN is incomplete. Please run the HP warranty checker. `
+        + `The full number is printed on the BOTTOM of the device — on the label or etched into the case, next to the serial number ("Model" or the line like 16-cc0013dx). `
+        + `Look at the bottom of the device and read it from there. `
+        + `If your photos don't show the bottom label clearly, take a close-up of it and add it to the listing. `
+        + `Don't use the Windows About or System Information screen: on these HP laptops Windows shows the model with XXX masked too. `
+        + `Then put the full model number in the title and in the MPN field.`,
+      severity: 3, fixable: false,
+    });
   }
 
   // UNDECLARED BUNDLE — two distinct MAJOR product categories named in one
@@ -3688,6 +4283,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
   // so an over-length result withdraws the suggestion instead and leaves the
   // findings to be read. capTitle stays for the genuinely-too-long original,
   // where cutting is the only option there has ever been.
+  composeDisputeRecommendations(findings, title);
   const tidy = title.replace(/\s+/g, " ").trim();
   const suggested = fixable && tidy.length <= EBAY_TITLE_MAX && tidy !== original
     ? tidy : null;
@@ -3729,7 +4325,7 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
   // any of its SKUs being live on eBay brings the whole product in).
   const [allCat, liveSkus]: [any[], any[]] = await Promise.all([
     allRows(`ebay_catalog?store_code=eq.${store}&quantity=gt.0`
-      + `&select=store_code,sku,product_id,title,price,quantity,online_published&order=sku`),
+      + `&select=store_code,sku,product_id,title,price,quantity,online_published,product_created_at&order=sku`),
     allRows(`ebay_live?store_code=eq.${store}&select=sku&order=sku`),
   ]);
   const onEbay = new Set<string>(liveSkus.map((r: any) => r.sku));
@@ -3784,7 +4380,300 @@ async function candidatesFor(store: string, limit: number, byMarket = false,
     title: s.c.title || "", product_handle: null,
     price: s.c.price == null ? null : Number(s.c.price),
     quantity: s.c.quantity || 0,
+    listed_at: s.c.product_created_at || null,
   }));
+}
+
+// ⚠️ A CHECKOUT LISTING IS EXEMPT (Ethan, 2026-12-05, WSP MO02-2621A-CheckOut,
+// "This is checkout and should not appear in this tool"). The AT&T / Bad IMEI
+// note itself names Checkout as where those phones are supposed to go, and a
+// checkout listing carries those words on purpose. PayMore marks one by the SKU
+// ending in -CheckOut.
+function isCheckoutSku(sku: string | null | undefined): boolean {
+  return /[-_ ]check-?out$/i.test(String(sku || "").trim());
+}
+
+// ⚠️ BAD BATTERY MEANS BROKEN (Ethan, 2026-12-05, OVL KS01-KS01-5457B-E3 "AT&T
+// Apple iPhone XS Max … A1921 BAD IMEI BATT": "since it is broken with a bad
+// batt, we probably need to add in Broken at the front"). The original title
+// already said BATT; the rule took out AT&T and Bad IMEI and left a bare BATT with
+// no word saying what is wrong. PayMore's own note says Bad Battery devices are
+// broken. So when a restricted-word fix leaves a battery tag (BATT / Bad Batt) or
+// removed "Bad Battery", and no Broken/Parts/Damaged word is at the front, the
+// suggestion starts with "Broken". Only runs where the restricted rule already did.
+const BROKEN_WORD = /(?<![A-Za-z0-9])(?:broken|for\s+parts|parts|damaged)(?![A-Za-z0-9])/i;
+function withBrokenForBattery(title: string, hits: { label: string }[]): string {
+  if (!title) return title;
+  const bad = hits.some(h => h.label === "Bad Battery");
+  if (!bad && !/(?<![A-Za-z0-9])batt(?![A-Za-z0-9])/i.test(title)) return title;
+  if (BROKEN_WORD.test(title)) return title;
+  const next = `Broken ${title}`;
+  return next.length <= 80 ? next : title;
+}
+
+// ======================= LISTING FACTS (Functionality text) =================
+// docs/plans/listing-facts.md, slice 1 (Ethan, 2026-12-05). A fact is what the
+// listing's OWN Functionality condition text says in so many words — read by
+// code, no model, no cost. "Stated" only: anything ambiguous writes NOTHING
+// (null is always safe), and a percentage is never a fact — "battery health 82%"
+// is something a buyer wants in a title, not what makes a phone broken.
+//
+// ⚠️ THIS BLOCK IS IDENTICAL IN listing-details AND listing-titles (the two
+// functions that write facts); scripts/listing-facts-check.js fails if the copies
+// drift. Edit both together.
+type FuncFact = { fact: "battery" | "power" | "locked"; value: "bad" | "ok"; evidence: string };
+const FACT_RULES: { fact: FuncFact["fact"]; value: FuncFact["value"]; re: RegExp }[] = [
+  { fact: "battery", value: "bad", re: /\b(?:bad|dead|weak|failing|swollen|bloated)\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "bad", re: /\bbatt(?:ery)?\s+(?:is\s+|has\s+|was\s+)?(?:bad|dead|weak|failing|swollen|bloated)\b/gi },
+  { fact: "battery", value: "bad", re: /\bbatt(?:ery)?\s+(?:needs?|requires?)\s+(?:to be\s+)?replac\w*/gi },
+  { fact: "battery", value: "bad", re: /\b(?:needs?|requires?)\s+(?:a\s+)?(?:new\s+)?batt(?:ery)?\s+replac\w*/gi },
+  { fact: "battery", value: "bad", re: /\bneeds?\s+a\s+new\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "bad", re: /\b(?:won'?t|will not|does(?:n'?t| not)|cannot|can'?t)\s+hold\s+(?:a\s+)?charge\b/gi },
+  { fact: "power", value: "bad", re: /\bno\s+power\b(?!\s+(?:button|issue|problem|loss))/gi },
+  { fact: "power", value: "bad", re: /\b(?:won'?t|will not|does(?:n'?t| not)|cannot|can'?t)\s+(?:power|turn)\s+on\b/gi },
+  { fact: "locked", value: "bad", re: /\b(?:icloud|activation|google|frp|passcode|mdm|knox)\s+lock(?:ed)?\b/gi },
+  { fact: "battery", value: "ok", re: /\b(?:good|great|excellent|healthy|strong)\s+batt(?:ery)?\b/gi },
+  { fact: "battery", value: "ok", re: /\bbatt(?:ery)?\s+(?:is\s+)?(?:good|fine|great|excellent|healthy)\b/gi },
+];
+const FACT_NEG = /(?:\bno|\bnot|\bwithout|\bnever|n't)\s+(?:a\s+|any\s+|\w+\s+)?$/i;
+function functionalityFacts(text: string | null | undefined): FuncFact[] {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return [];
+  const out: FuncFact[] = [];
+  for (const r of FACT_RULES) {
+    if (out.some(o => o.fact === r.fact && (o.value === r.value || (r.value === "ok" && o.value === "bad")))) continue;
+    r.re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = r.re.exec(t))) {
+      const before = t.slice(Math.max(0, m.index - 24), m.index);
+      const after = t.slice(m.index + m[0].length, m.index + m[0].length + 24);
+      if (FACT_NEG.test(before)) continue;
+      if (r.fact === "locked" && /^\s*(?:removed|off|cleared|free|disabled)/i.test(after)) continue;
+      out.push({ fact: r.fact, value: r.value, evidence: t.slice(Math.max(0, m.index - 30), Math.min(t.length, m.index + m[0].length + 30)).trim() });
+      break;
+    }
+  }
+  return out;
+}
+// A changed text must drop what was read from it: compared on read, never trusted stale.
+function factsTextHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + "-" + s.length.toString(36);
+}
+
+// ⚠️ A FUNCTIONALITY TEXT THAT CONTRADICTS ITSELF IS NOT A FACT (Ethan, 2026-12-05, LEE Peavey
+// DM 112 PA speaker MO01-6404A-E10: "does not power on, so I'm unable to fully test" followed by
+// "the audio is fully functional"; then "anything that says something and then says something
+// else that immediately contradicts it should be a flag"). One of the two statements is wrong
+// and nothing here can tell which, so a Broken title built on either would be a guess.
+// Stated only, two shapes:
+//   1. the unit "does not power on / has no power" AND the text says something is fully
+//      functional / works fine anywhere else (a dead unit cannot have a working part);
+//   2. ONE part (battery, screen, camera, speaker …) called both working and not working,
+//      clause by clause ("The camera works." … "The camera does not work.").
+// A bad BATTERY beside a working DISPLAY is two parts and is not a contradiction. Used by the
+// title rule (no Broken suggestion built from a text that contradicts itself) and the Details
+// check (the store settles the text; the title follows on the re-check). Identical in
+// listing-titles and listing-details.
+const CONTRA_WORKS = /\b(?:fully\s+functional|(?:works?|working|functions?)\s+(?:great|fine|perfectly|well|properly|correctly)|(?:is|are)\s+(?:fully\s+)?(?:functional|working))\b/i;
+const CONTRA_PARTS = /\b(batter(?:y|ies)|screen|display|touch(?:\s*screen)?|camera|speakers?|audio|sound|microphone|mic|charging\s+port|charger\s+port|port|wi-?fi|bluetooth|buttons?|keyboard|trackpad|fingerprint|face\s*id|cellular|signal|hinge)\b/i;
+const CONTRA_BAD = /\b(?:not\s+work(?:ing)?|(?:does(?:n'?t| not)|do(?:n'?t| not)|did(?:n'?t| not))\s+(?:work|function|turn\s+on|power\s+on|charge)|(?:won'?t|will\s+not|cannot|can'?t)\s+(?:work|function|turn\s+on|power\s+on|charge)|stopped\s+working|dead|broken|fails?|failed|failing|no\s+(?:sound|display|signal|power|picture)|bad|defective|inoperable)\b/i;
+const CONTRA_OK = /\b(?:works?|working|functions?|functional|functioning|good|fine|great|excellent|perfect(?:ly)?|no\s+(?:issues?|problems?))\b/i;
+function functionalityContradicts(text: string | null | undefined): string | null {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  const off = functionalityFacts(t).find(f => f.fact === "power" && f.value === "bad");
+  if (off) {
+    const w = CONTRA_WORKS.exec(t);
+    if (w) return off.evidence + " … " + t.slice(Math.max(0, w.index - 20), Math.min(t.length, w.index + w[0].length + 20)).trim();
+  }
+  const seen: Record<string, { bad?: string; ok?: string }> = {};
+  for (const raw of t.split(/[.;!?]|\bbut\b|\bhowever\b/i)) {
+    const c = raw.trim();
+    const part = CONTRA_PARTS.exec(c);
+    if (!c || !part) continue;
+    const key = part[1].toLowerCase().replace(/ies$/, "y").replace(/s$/, "").replace(/^(display|screen|touch.*)$/, "screen").replace(/^(audio|sound|speaker|microphone|mic)$/, "audio");
+    const noNotBad = c.replace(/\b(?:not|never|isn'?t|no)\s+(?:a\s+)?bad\b/gi, "good");
+    const slot = seen[key] || (seen[key] = {});
+    if (CONTRA_BAD.test(noNotBad)) slot.bad = slot.bad || c;
+    else if (CONTRA_OK.test(noNotBad) && !/\b(?:not|never|isn'?t|aren'?t|no)\s+\w*\s*(?:work|function|good|fine)/i.test(noNotBad)) slot.ok = slot.ok || c;
+    if (slot.bad && slot.ok) return slot.ok + " … " + slot.bad;
+  }
+  return null;
+}
+
+// ⚠️ PHOTO READS (Listing Facts slice 2). The Details check pays to look at the
+// photos; where it found a value that differs from the listing, it wrote it down
+// (read:<Field>, value = what the photo shows). This is how the title tool uses
+// that instead of its own paid tiebreak — which is switched off while Details
+// has taken over (DETAILS_ON), leaving a knowledge-only verdict with no photo
+// evidence at all (the Maplewood PS4, the Watch SE, the Lenovo).
+//
+//   the photo read equals OUR correction  -> "ours": settled by the photo, so the
+//                                            existing photo guards decide (a 6/9 or
+//                                            usable-memory read is still dropped)
+//   the photo read equals the TITLE's text -> "listing": the title is right and our
+//                                            knowledge was not; nothing reported
+//   both, or neither                       -> nothing; the verdict stands as it was
+// A read counts only while the title is the one it was read against (the hash).
+type PhotoRead = { fact: string; value: string; evidence: string; source: string; content_hash: string };
+function photoAnswerFromFacts(wrong: string, right: string, reads: PhotoRead[] | undefined, title: string) {
+  const sq = (x: string) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const w = sq(wrong), r = sq(right), th = factsTextHash(title);
+  // A read matches a target when it CONTAINS it (whole or part of a longer value);
+  // never the reverse, or "PlayStation 4" would match inside "PlayStation 4 Pro".
+  // When it contains both the correction and the title's words, the longer, more
+  // specific one is what the photo shows ("PlayStation 4 Pro" over "PlayStation 4").
+  const hit = (v: string, t: string) => t.length >= 4 && v.includes(t);
+  let ours: PhotoRead | null = null, listing: PhotoRead | null = null;
+  for (const x of reads || []) {
+    if (x.content_hash !== th || !x.fact.startsWith("read:")) continue;
+    const v = sq(x.value), forOurs = hit(v, r), forListing = hit(v, w);
+    if (forOurs && forListing && r.length === w.length) continue;
+    const winsOurs = forOurs && (!forListing || r.length > w.length);
+    const winsListing = forListing && (!forOurs || w.length > r.length);
+    if (winsOurs && !ours) ours = x;
+    else if (winsListing && !listing) listing = x;
+  }
+  if (ours && !listing) return { answer: "ours" as const, photo: Number(String(ours.source).replace(/\D/g, "")) || undefined, seen: ours.evidence };
+  if (listing && !ours) return { answer: "listing" as const, photo: Number(String(listing.source).replace(/\D/g, "")) || undefined, seen: listing.evidence };
+  return null;
+}
+async function loadPhotoReads(store: string): Promise<Record<string, PhotoRead[]>> {
+  const rows = await allRows(`listing_facts?store_code=eq.${encodeURIComponent(store)}&fact=like.read%3A*`
+    + "&select=product_id,fact,value,evidence,source,content_hash&order=product_id.asc,fact.asc,source.asc");
+  const by: Record<string, PhotoRead[]> = {};
+  for (const r of rows) (by[r.product_id] ||= []).push(r);
+  return by;
+}
+
+// The Functionality section of a description: the text after "Functionality
+// condition:" up to the next heading. The same reading listing-details does
+// (condText there); null when the section is not there at all.
+function functionalityText(html: string): string | null {
+  const i = html.search(/Functionality condition:/i);
+  if (i < 0) return null;
+  const after = html.slice(i), close = after.indexOf("</h2>");
+  if (close < 0) return "";
+  const rest = after.slice(close + 5), end = rest.search(/<h2|<\/div>\s*$/i);
+  return stripTags(end >= 0 ? rest.slice(0, end) : rest);
+}
+// Replace what this source wrote for a batch of products, then write what each
+// text says now. Best-effort: the sweep never fails over it.
+async function saveFactsFor(store: string, ids: string[], extras: Record<string, Extra>) {
+  try {
+    for (const pid of ids) {
+      const text = extras[pid]?.functionality ?? null;
+      const q = `store_code=eq.${encodeURIComponent(store)}&product_id=eq.${encodeURIComponent(pid)}&source=eq.functionality-text`;
+      await sb(`listing_facts?${q}`, { method: "DELETE" });
+      const facts = functionalityFacts(text);
+      if (!facts.length) continue;
+      const hash = factsTextHash(String(text || ""));
+      await sb("listing_facts", { method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(facts.map(f => ({ store_code: store, product_id: pid, fact: f.fact, source: "functionality-text",
+          value: f.value, evidence: f.evidence, confidence: "stated", content_hash: hash }))) });
+    }
+  } catch (e) { console.error("listing_facts write failed (the sweep itself is fine):", String(e)); }
+}
+
+// ======================= OUT-OF-STOCK RESTRICTED WORDS ======================
+// Ethan, 2026-12-05: "PayMore/eBay … take those listings out of stock when they
+// aren't sold or anything until we can fix it … add the rule to search for out of
+// stock restricted words listings so we can fix those."
+//
+// THE TITLE CHECK ONLY EVER READS IN-STOCK LISTINGS (ebay_catalog holds what is
+// for sale; a pulled listing drops out of it), so a listing PayMore has already
+// pulled is invisible to every other pass here. This pass goes to Shopify for
+// them: ACTIVE products at zero stock whose title carries a restricted word or an
+// XXX model, updated in the last 60 days.
+//
+// ⚠️ "ZERO STOCK" IS MOSTLY "SOLD". 1,716 products across the five stores had
+// zero stock and a restricted word on 2026-12-05; nearly all were simply sold
+// (903 were last touched on 09-17 and 716 on 08-03, bulk edits that say nothing
+// about when anything was pulled). The only evidence there is for "pulled, not
+// sold" is the ABSENCE of an order for the SKU, and Shopify's order history stops
+// at 60 days — so this looks back 60 days and no further, and drops anything with
+// an order. What is left is a SHORTLIST ("no sale found"), not proof. 17 of 61 on
+// the first run.
+//
+// What it does with a listing it keeps: runs the ordinary title rules on it
+// (rules only, free), saves a queue row flagged out_of_stock, and the queue view
+// (0234) shows it with a ready "Use This Title" like any other. Old listings go
+// to the DM's backfill (goesToBackfill), newer ones to the store. A row whose title
+// has since been fixed — or that sold, or came back in stock — is closed.
+const OOS_DAYS = 60;
+function titleHasRestricted(title: string): boolean {
+  return RESTRICTED_WORDS.some(w => { w.re.lastIndex = 0; return w.re.test(title); })
+    || /(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9-]*XXX(?![A-Za-z0-9])/i.test(title);
+}
+async function oosGql(shop: string, token: string, query: string, variables?: unknown) {
+  for (let i = 0; ; i++) {
+    try { return await shopifyGql(shop, token, query, variables); }
+    catch (e) {
+      // Throttling comes back as a 200 with errors (see shopifyGql); wait it out.
+      if (i >= 4 || !String(e).includes("THROTTLED")) throw e;
+      await new Promise(r => setTimeout(r, 2000 * (i + 1)));
+    }
+  }
+}
+async function oosSweep(store: string, save: boolean) {
+  const { shop, token } = await shopFor(store);
+  const sinceMs = Date.now() - OOS_DAYS * 86400e3;
+  const day = new Date(sinceMs).toISOString().slice(0, 10);
+  const found = new Map<string, any>();
+  // Every active zero-stock product touched in the window, checked locally.
+  // ⚠️ NOT a title search: Shopify's `title:*xxx*` only matches from the start
+  // of a word, so it missed "17-CP2XXX" (BAL laptop, 2026-12-05) while finding
+  // nothing wrong. ~1,400 products a store, six pages of 250.
+  {
+    let after: string | null = null;
+    for (let page = 0; page < 40; page++) {
+      const d: any = await oosGql(shop, token, `query($q:String!,$a:String){products(first:250,after:$a,query:$q){
+          pageInfo{hasNextPage endCursor}
+          nodes{id title handle status totalInventory createdAt updatedAt variants(first:1){nodes{sku price}}}}}`,
+        { q: `status:active inventory_total:<=0 updated_at:>=${day}`, a: after });
+      for (const p of d.products.nodes) {
+        if (p.status === "ACTIVE" && Number(p.totalInventory) <= 0 && titleHasRestricted(p.title || "")) found.set(p.id, p);
+      }
+      if (!d.products.pageInfo.hasNextPage) break;
+      after = d.products.pageInfo.endCursor;
+    }
+  }
+  // No order for the SKU in the window → "no sale found".
+  const keep: Row[] = [];
+  let sold = 0;
+  for (const p of found.values()) {
+    const v = p.variants?.nodes?.[0] || {};
+    const sku = String(v.sku || "");
+    if (!sku) continue;
+    const o: any = await oosGql(shop, token, `query($q:String!){orders(first:1,query:$q){nodes{name}}}`,
+      { q: `sku:${sku} created_at:>=${day}` });
+    if (o.orders.nodes.length) { sold++; continue; }
+    keep.push({ store_code: store, product_id: p.id, sku, title: String(p.title || ""),
+      product_handle: p.handle || null, price: v.price == null ? null : Number(v.price),
+      quantity: 0, listed_at: p.createdAt || null, outOfStock: true });
+  }
+  let queued = 0;
+  if (save && keep.length) {
+    const res: any = await sweep(store, keep.length, false, true, false, false, keep, null);
+    queued = res?.queued ?? 0;
+  }
+  // Close what is no longer true: fixed, sold, restocked, or no longer found.
+  let closed = 0;
+  if (save) {
+    const live = new Set(keep.map(k => k.product_id));
+    const open: any[] = await rows(
+      `listing_title_reviews?store_code=eq.${store}&out_of_stock=is.true&status=eq.open&select=product_id`);
+    for (const r of open) {
+      if (live.has(r.product_id)) continue;
+      await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(r.product_id)}`, {
+        method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ status: "clean" }) });
+      closed++;
+    }
+  }
+  return { store, withRestrictedWord: found.size, soldInWindow: sold, noSaleFound: keep.length, queued, closed,
+    titles: keep.map(k => ({ sku: k.sku, title: k.title })) };
 }
 
 async function sweep(store: string, limit: number, wantMarket: boolean, save: boolean,
@@ -3822,7 +4711,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
   const priorRows: any[] = await allRows(
     `listing_title_reviews?store_code=eq.${store}`
     + `&select=product_id,current_title,suggested_title,findings,basis,confidence,comps,severity`
-    + `,asked_title,asked_at,status,ebay_title,decided_at`
+    + `,asked_title,asked_at,status,ebay_title,decided_at,backfill,out_of_stock,returned_at`
     + `&order=product_id`);
   const prior = new Map(priorRows.map(r => [r.product_id, r]));
 
@@ -3864,7 +4753,17 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     const p = prior.get(productId);
     if (!p || p.status !== "denied") return false;
     if (p.current_title !== title) return false;
-    const priorCodes = new Set((p.findings || []).map((f: any) => String(f?.code || "")));
+    // ⚠️ THE THREE NAME CODES ARE ONE QUESTION. BAL's Anker Prime dock
+    // (MO04-2540A-R4R2): Justin dismissed a name finding on 2026-12-02 with
+    // "A83B5 is the MPN for this product". Two days later the same unchanged
+    // title came back as name-disputed — a different code for the same "is the
+    // model in this title right?" — so "a code appeared that was not on the row"
+    // reopened it, a label misread "A2X06" went to the store, and the store
+    // retitled a correct listing. A dismissal with a note says the NAME is
+    // right; the model rewording its doubt (garbled → wrong → disputed) is not
+    // new work. Only a title change, or a non-name code, reopens it.
+    const family = (c: string) => NAME_CODES.has(c) ? "name" : c;
+    const priorCodes = new Set((p.findings || []).map((f: any) => family(String(f?.code || ""))));
     // Note the test is on the drift we have NOW, not the drift it had then: a
     // listing whose eBay copy has since CAUGHT UP has lost its drift finding,
     // and nothing new has happened for a reviewer to look at.
@@ -3872,7 +4771,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
         && String(p.ebay_title ?? "") !== String(ebayTitle ?? "")) {
       return false;
     }
-    return codes.every(c => priorCodes.has(c));
+    return codes.every(c => priorCodes.has(family(c)));
   };
 
   // Our OWN live eBay item ids, for the model check's corpus exclusion. Every
@@ -3978,6 +4877,40 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
   // convention learned from a slice, and the thresholds (8 products, 8 with the
   // field) are what stop that slice inventing a house style from three items.
   const convention = learnConvention(cands, extras);
+
+  // ===================== A MODEL NUMBER THE TITLE CONTRADICTS (no model call) =====
+  // MPL's Apple Watch SE (MO03-1819A-E3): "SE 2nd Gen … A2352". Apple's own numbers:
+  // A2351/A2352 are the SE 1st generation (40/44mm GPS); the 2nd generation is
+  // A2722/A2723 (GPS) and A2726/A2727 (cellular). The name check flagged it once,
+  // then answered "fine" on the next run (a model's answer moves; Ethan, 2026-12-05:
+  // "that watch one should be able to be fixed automatically because a picture shows
+  // the correct model number"). A printed model number is not a matter of opinion, so
+  // this is a verdict made by code — it never asks, never costs, never changes its
+  // mind — and it then goes through the same analyse path as any name correction, so
+  // the Model field that repeats "2nd Gen" is corrected with the title.
+  for (const c of cands) {
+    const m = /\b(?:watch\s+)?se\s+(?:2nd|second)\s+gen(?:eration)?\b/i.exec(c.title || "");
+    if (!m || !/\bA235[12]\b/i.test(c.title || "")) continue;
+    const prev = nameBy[c.product_id];
+    if (prev && prev.verdict !== "ok") continue;
+    nameBy[c.product_id] = { verdict: "wrong", wrong_text: m[0], correct_text: m[0].replace(/\b(?:2nd|second)\s+gen(?:eration)?\b/i, "1st Gen"),
+      why: "A2351 and A2352 are the Apple Watch SE 1st generation's model numbers; the 2nd generation is A2722 / A2723 / A2726 / A2727." };
+  }
+
+  // ===================== PHOTO READS FROM THE DETAILS CHECK ================
+  // See photoAnswerFromFacts. Free (one read of listing_facts), and it runs BEFORE
+  // the paid tiebreak so a row a stored read already settles never pays for one.
+  if (Object.keys(nameBy).length) {
+    try {
+      const reads = await loadPhotoReads(store);
+      for (const c of cands) {
+        const nv = nameBy[c.product_id];
+        if (!nv || nv.verdict === "ok" || nv.photo || nv.source === "label") continue;
+        const a = photoAnswerFromFacts(String(nv.wrong_text || ""), String(nv.correct_text || ""), reads[c.product_id], c.title);
+        if (a) nv.photo = a;
+      }
+    } catch (e) { console.error("listing_facts photo read failed (the sweep itself is fine):", String(e)); }
+  }
 
   // ===================== THE PHOTO TIEBREAK (see PHOTO_SYSTEM) ==============
   // Which name verdicts would end up name-disputed is decided by analyse itself,
@@ -4102,6 +5035,44 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     }
   }
 
+  // ===================== THE 80-CHARACTER TITLE (see FIT_SYSTEM) ============
+  // Every pass, rules-only included — the twice-daily rules cron is what grades
+  // new listings, and Ethan wants them graded the same way. Reused from the last
+  // sweep while the Shopify title is unchanged, so each title is paid for once.
+  const fitBy = new Map<string, string | null>();
+  const fitUsage = { asked: 0, input: 0, output: 0, refused: 0, deferred: 0, failed: [] as string[],
+                     refusedSamples: [] as string[] };
+  {
+    const long = cands.filter(c => (c.title || "").trim().length > EBAY_TITLE_MAX);
+    const ask: Row[] = [];
+    for (const c of long) {
+      const p = prior.get(c.product_id);
+      const was = p && p.current_title === c.title
+        ? (p.findings || []).find((f: any) => f?.code === "ebay-cut-off" && "fit" in f
+                                   && f.fitRecipe === FIT_RECIPE) : null;
+      if (was) fitBy.set(c.product_id, was.fit ?? null);
+      else ask.push(c);
+    }
+    const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
+    const client = apiKey && ask.length ? new Anthropic({ apiKey }) : null;
+    const now = client ? ask.slice(0, FIT_MAX) : [];
+    fitUsage.deferred = ask.length - now.length;
+    for (let i = 0; i < now.length; i += FIT_CONCURRENCY) {
+      await Promise.all(now.slice(i, i + FIT_CONCURRENCY).map(async c => {
+        try {
+          const r = await fitTitle(client, c.title.trim(), extras[c.product_id]?.specs);
+          fitUsage.asked++; fitUsage.input += r.input; fitUsage.output += r.output;
+          if (!r.fit) { fitUsage.refused++; fitUsage.refusedSamples.push(`${c.title.trim()} => ${r.raw}`); }
+          fitBy.set(c.product_id, r.fit);
+        } catch (e) {
+          // Not asked is not "nothing usable": no `fit` is stored, so the next
+          // run asks again.
+          fitUsage.failed.push(`${c.sku}: ${String(e).slice(0, 120)}`);
+        }
+      }));
+    }
+  }
+
   const out: any[] = [];
   // Pairs where the eBay listing mapped to this SKU is a DIFFERENT PRODUCT. Not
   // queued (they are not titles to rewrite) but counted, because silently
@@ -4113,6 +5084,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     row.ebay_title = lv?.title || null;
     row.ebay_seen_at = lv?.seen_at || null;
     row.ourMove = moveBy.get(row.product_id) || null;
+    if (fitBy.has(row.product_id)) row.fit = fitBy.get(row.product_id);
     const c = catBy.get(row.sku);
     row.category_id = c?.category_id || null;
     row.category_name = c?.category_name || null;
@@ -4237,7 +5209,8 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
       category_id: row.category_id, category_name: row.category_name,
       price: row.price, quantity: row.quantity,
       // Only stored when it actually disagrees — the column IS the finding.
-      ebay_title: a.findings.some(f => f.code === "title-drift" || f.code === "ebay-not-synced")
+      ebay_title: a.findings.some(f => f.code === "title-drift" || f.code === "ebay-not-synced"
+                                    || f.code === "ebay-cut-off")
         ? row.ebay_title : null,
       severity: Math.max(...a.findings.map(f => f.severity)),
       status: deniedStill(row.product_id, row.title,
@@ -4245,6 +5218,11 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
                             ? row.ebay_title ?? null : null,
                           a.findings.map(f => f.code)) ? "denied" : "open",
       swept_at: stampedAt,
+      // Every row in this batch carries the key (PostgREST refuses a mixed batch),
+      // and it only ever stays or turns on — see goesToBackfill.
+      backfill: goesToBackfill(prior.get(row.product_id), a.findings.map(f => f.code), row.listed_at),
+      // Zero-stock listings found by oosSweep (see there). Same rule: only ever on.
+      out_of_stock: row.outOfStock === true || prior.get(row.product_id)?.out_of_stock === true,
       // Who listed it, from the product's own Shopify tags. Null when no tag
       // matched a person — a leaver, a typo, or a product listed before the
       // convention — and that is deliberately indistinguishable from "not swept
@@ -4257,6 +5235,7 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     });
   }
 
+  if (save) await saveFactsFor(store, cands.map(c => c.product_id), extras);
   if (save) {
     // Stamp everything examined, not just what had a finding — otherwise a
     // clean product is re-examined on every single run and the sweep never
@@ -4291,9 +5270,16 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
     // in `regrade`: the title we flagged, why, what we suggested, what it was
     // changed to, and when the check passed it. A listing already holding an
     // unfinished card (photos, a send-back) is left to that card.
+    //
+    // ⚠️ `clean` ROWS ARE listing_title_reviews ROWS: the title is `current_title`
+    // and there is no `title` on them (2026-12-05). Reading `c.title` left every
+    // card's After line blank, and made the "was it edited" test always true, so
+    // a flag that cleared on its own — eBay catching up to a drift — became a
+    // hand fix nobody made. An unchanged title is not a fix: no card.
     const handFixed = clean.filter(c => {
       const p = prior.get(c.product_id);
-      return p && p.status === "open" && p.current_title !== c.title && (p.findings || []).length;
+      return p && p.status === "open" && (c.current_title || "").trim()
+        && p.current_title !== c.current_title && (p.findings || []).length;
     });
     if (handFixed.length) {
       const have: any[] = await rows(`listing_review_cards?store_code=eq.${store}&product_id=in.(${handFixed.map(c => `"${c.product_id}"`).join(",")})&select=product_id,status`).catch(() => []);
@@ -4301,12 +5287,12 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
       const cards = handFixed.filter(c => !busy.has(c.product_id)).map(c => {
         const p = prior.get(c.product_id);
         return {
-          store_code: store, product_id: c.product_id, sku: c.sku, title: c.title, price: c.price,
+          store_code: store, product_id: c.product_id, sku: c.sku, title: c.current_title, price: c.price,
           lister_tag: listerFrom(extras[c.product_id]?.tags, listerIx, store)?.tag ?? null,
           status: "confirm", round: 0, ticks: null,
           returned_kind: null, returned_note: null, returned_by: null, returned_at: null,
           fixed_by: by, fixed_at: stampedAt, regrade_batch: null,
-          regrade: { kind: "title", was: p.current_title, now: c.title, severity: p.severity ?? null,
+          regrade: { kind: "title", was: p.current_title, now: c.current_title, severity: p.severity ?? null,
                      suggested: p.suggested_title || null, findings: p.findings || [], passedAt: stampedAt,
                      how: by ? "recheck" : "sweep" },
           regraded_at: stampedAt, confirmed_by: null, confirmed_at: null,
@@ -4364,6 +5350,28 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
           input_tokens: photoUsage.input,
           output_tokens: photoUsage.output,
           cost_usd: photoUsage.input / 1e6 * PHOTO_PRICE[0] + photoUsage.output / 1e6 * PHOTO_PRICE[1],
+        }),
+      });
+    } catch (e) {
+      console.error("ai_usage_log write failed (the sweep itself is fine):", String(e));
+    }
+  }
+  // The 80-character title's bill — any pass, since the rules cron asks too.
+  if (save && fitUsage.asked) {
+    try {
+      await sb("ai_usage_log", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          tool: "listing-titles:fit-80",
+          store_code: store,
+          model: FIT_MODEL,
+          effort: "low",
+          batches: fitUsage.asked,
+          items: fitUsage.asked,
+          input_tokens: fitUsage.input,
+          output_tokens: fitUsage.output,
+          cost_usd: fitUsage.input / 1e6 * FIT_PRICE[0] + fitUsage.output / 1e6 * FIT_PRICE[1],
         }),
       });
     } catch (e) {
@@ -4432,6 +5440,14 @@ async function sweep(store: string, limit: number, wantMarket: boolean, save: bo
           + labelUsage.output / 1e6 * PHOTO_PRICE[1]) * 100) / 100,
         ...(labelUsage.failed.length ? { failed: labelUsage.failed.slice(0, 5) } : {}),
       },
+    } } : {}),
+    // The 80-character titles Sonnet was asked for on this run (cached ones are
+    // not counted — they cost nothing). `refused` failed fitAccept.
+    ...(fitUsage.asked || fitUsage.deferred || fitUsage.failed.length ? { fit80: {
+      asked: fitUsage.asked, refused: fitUsage.refused, deferred: fitUsage.deferred,
+      estCostUsd: Math.round((fitUsage.input / 1e6 * FIT_PRICE[0] + fitUsage.output / 1e6 * FIT_PRICE[1]) * 1000) / 1000,
+      ...(fitUsage.failed.length ? { failed: fitUsage.failed.slice(0, 5) } : {}),
+      ...(fitUsage.refusedSamples.length ? { refusedSamples: fitUsage.refusedSamples.slice(0, 10) } : {}),
     } } : {}),
     saved: save,
     rows: out.map(o => ({
@@ -4574,8 +5590,15 @@ const CODE_LABEL: Record<string, string> = {
   "name-disputed": "The listing and our knowledge disagree",
   "missing-screen-size": "Screen size missing from the title",
   "repeated-phrase": "A phrase repeated in the title",
+  "repeated-condition": "The condition is said at both ends",
+  "restricted-word": "A word PayMore and eBay restrict",
+  "condition-missing": "The Functionality text says it is broken, the title does not",
+  "condition-conflict": "The title and the Functionality text disagree",
+  "condition-metafield": "The title, the Condition row and the eBay condition setting disagree",
+  "incomplete-model": "Model number is unfinished (XXX)",
   "title-drift": "Shopify and eBay disagree",
   "ebay-not-synced": "eBay has not picked up our fix",
+  "ebay-cut-off": "Too long — eBay cuts it at 80",
   "missing-noun": "No noun saying what the thing is",
   "truncated-title": "Title cut off mid-word",
   "lazy-title": "Specs in the listing but not the title",
@@ -5968,7 +6991,12 @@ async function handlePost(req: Request, scope: Scope) {
   const q: any[] = fromTable || fieldsOnly
     ? await rows(
         `listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
-        + (fieldsOnly ? "" : `&status=eq.denied`)
+        // ⚠️ SEND BACK ALSO TAKES A BACKFILL ROW THAT IS STILL OPEN (Ethan, 2026-12-05:
+        // "I can't confirm whether these are correct … I need to be able to send these to
+        // the store … so it pops up on their feed"). A backfill row nobody has answered has
+        // no denial to overrule, but the DM still needs to hand it to the store: same action,
+        // same note, same mail — it just starts from open + backfill instead of denied.
+        + (fieldsOnly ? "" : action === "send-back" ? "&or=(status.eq.denied,and(status.eq.open,backfill.is.true))" : `&status=eq.denied`)
         + `&select=product_id,sku,current_title,suggested_title,findings,basis&limit=1`)
     : await rows(
         `listing_title_queue?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
@@ -6045,10 +7073,14 @@ async function handlePost(req: Request, scope: Scope) {
     if (!scope.corp) return json({ error: "forbidden", detail: "Only the DM or CEO can send a row back." }, 403);
     const note = String(body.note || "").trim().slice(0, 500);
     if (!note) return json({ error: "note required", detail: "Say why the suggestion was right — the store reads this on the row." }, 400);
-    const back = await (await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}&status=eq.denied&select=current_title`, {
+    const back = await (await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}&or=(status.eq.denied,and(status.eq.open,backfill.is.true))&select=current_title`, {
       method: "PATCH", headers: { Prefer: "return=representation" },
       body: JSON.stringify({
-        status: "open", returned_note: note, returned_by: scope.name,
+        // ⚠️ backfill: false (Ethan, 2026-12-05: "since those were backfill, those
+        // should be sent to the stores' current piles"). A row sent back was the
+        // DM's backfill until now and STAYED in it, so a store never saw what was
+        // sent. Sending back is the DM handing it over: it joins the store's list.
+        status: "open", backfill: false, returned_note: note, returned_by: scope.name,
         returned_at: new Date().toISOString(),
       }),
     })).json().catch(() => []);
@@ -6235,15 +7267,42 @@ async function handlePost(req: Request, scope: Scope) {
     stillSays = stillSays.filter(s => !fixed.has(fieldId(s.field)));
     fieldsNotFound = ff.notFound;
   }
+  // ⚠️ SET CONDITION TO BROKEN (Ethan, 2026-12-05, MPL Dell Inspiron MO03-3630A-R3R4: a Broken
+  // title over an eBay setting of 3000 — "there should be a one click fix for this if it's just
+  // changing condition"). The Condition row is written by the field correction above
+  // ("Condition" = "Broken", with its own spec-row and echo rules). This adds the two settings
+  // ebay-sync reads BEFORE that row: PayMore's ebay_condition (eBay's numeric id, 7000 = for
+  // parts / not working) and, if somebody chose one in the Fix prompt, speeks.condition. Each is
+  // written in its own namespace and type, as read. Only ever toward Broken: the opposite
+  // direction (a working item) needs the item in hand and stays a store decision.
+  if (String(body.resolve || "").startsWith("condition-")) {
+    for (const f of mfList) {
+      if (f.key === "ebay_condition" && f.value.trim() !== "7000") mfChanged.set(f.id, "7000");
+      else if (f.namespace === "speeks" && f.key === "condition" && !/broken|for\s+parts/i.test(f.value)) mfChanged.set(f.id, "Broken");
+    }
+  }
   if (descHits || specRows) descriptionHtml = html;
   // Back to the field the id belongs to, because the write is addressed by
   // namespace + key. `type` is passed through unchanged: a metafield that has a
   // definition will be validated against it, and re-stating the type it already
   // has is the only way to be sure we are not proposing a new one.
   const mfById = new Map(mfList.map(f => [f.id, f]));
+  // ⚠️ A JSON METAFIELD TAKES JSON (Ethan, 2026-12-05, MPL Dell: "Value is invalid JSON:
+  // unexpected character: 'Broken'"). The Condition field correction found a json-typed
+  // metafield holding the condition and offered it the bare word Broken. Shopify refused it —
+  // and because metafieldsSet is ONE batch, it also refused the eBay setting (7000) sent beside
+  // it, which was fine. A value that is not already valid JSON is wrapped in the shape the field
+  // already has: a list type or an existing array gets [value], anything else gets "value".
+  const forType = (type: string, was: string, value: string): string => {
+    if (!/^json$|^list\./.test(type)) return value;
+    try { JSON.parse(value); return value; } catch { /* wrap below */ }
+    let arr = /^list\./.test(type);
+    if (!arr) { try { arr = Array.isArray(JSON.parse(was)); } catch { /* not an array */ } }
+    return JSON.stringify(arr ? [value] : value);
+  };
   const staleMetafields = [...mfChanged].map(([id, value]) => {
     const f = mfById.get(id);
-    return f ? { namespace: f.namespace, key: f.key, type: f.type, value } : null;
+    return f ? { namespace: f.namespace, key: f.key, type: f.type, value: forType(f.type, f.value, value) } : null;
   }).filter(Boolean) as { namespace: string; key: string; type: string; value: string }[];
 
   if (action === "preview" || action === "fields-preview") {
@@ -6253,7 +7312,43 @@ async function handlePost(req: Request, scope: Scope) {
                   alsoUpdated, stillSays,
                   ...(fieldsNotFound.length ? { fieldsNotFound } : {}) });
   }
-  if (fieldsOnly && !descriptionHtml && !staleMetafields.length) {
+  // ⚠️ BROKEN MEANS EBAY ONLY (Ethan, 2026-12-05: "if it ever switches something to broken, we
+  // need to take it off of the online store and keep it just for eBay … the sales channel
+  // online store needs to be turned off, and then the no tag needs to be applied to take it off
+  // of PayMore's Megastore"; the tag is literally "no", for every store). It runs FIRST, before
+  // the condition is written, and a refusal stops everything with its reason: a listing must not
+  // end up with the condition changed and still on the storefront (or the reverse) without the
+  // store being told. Both calls are safe to repeat. The opposite direction — Broken back to
+  // working — re-publishes and removes "no", but only a person with the item in hand can say
+  // what grade it is now, so no button writes that.
+  const toBroken = fieldsOnly && (body.resolve === "condition-metafield" || body.resolve === "condition-broken");
+  let offStore: { channel: boolean; tag: boolean } | null = null;
+  if (toBroken) {
+    try {
+      const pubs = await shopifyGql(shop, token, `{ publications(first: 25) { nodes { id name } } }`);
+      const online = (pubs?.publications?.nodes || []).find((n: any) => /^online store$/i.test(String(n?.name || "").trim()));
+      if (!online) return json({ error: "could not take it off the online store",
+        detail: "Shopify showed no Online Store sales channel for this shop, so nothing was changed." }, 422);
+      const un = await shopifyGql(shop, token, `
+        mutation($id: ID!, $input: [PublicationInput!]!) {
+          publishableUnpublish(id: $id, input: $input) { userErrors { field message } }
+        }`, { id: productId, input: [{ publicationId: online.id }] });
+      const ue1 = un?.publishableUnpublish?.userErrors || [];
+      if (ue1.length) return json({ error: "could not take it off the online store",
+        detail: ue1.map((e: any) => e.message).join("; ").slice(0, 300) + " Nothing else was changed." }, 422);
+      const tg = await shopifyGql(shop, token, `
+        mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { field message } } }`,
+        { id: productId, tags: ["no"] });
+      const ue2 = tg?.tagsAdd?.userErrors || [];
+      if (ue2.length) return json({ error: "took it off the online store but could not add the no tag",
+        detail: ue2.map((e: any) => e.message).join("; ").slice(0, 300) + " The condition was not changed yet." }, 422);
+      offStore = { channel: true, tag: true };
+    } catch (e) {
+      return json({ error: "could not take it off the online store",
+        detail: `${String((e as Error)?.message || e).slice(0, 260)} — Shopify may need to allow this app to manage sales channels and tags. Nothing was changed.` }, 422);
+    }
+  }
+  if (fieldsOnly && !descriptionHtml && !staleMetafields.length && !offStore) {
     return json({ error: "nothing to change",
                   detail: fieldsNotFound.length
                     ? `No field of these names on this listing: ${fieldsNotFound.join(", ")}.`
@@ -6308,8 +7403,21 @@ async function handlePost(req: Request, scope: Scope) {
       if (!ue.length) {
         metafieldsFixed = staleMetafields.length;
       } else {
-        metafieldsLeft = staleMetafields.length;
-        metafieldsWhy = ue.map((e: any) => e.message).join("; ").slice(0, 300);
+        // The batch is all-or-nothing, so one refused field refused them all. Try each on its
+        // own: the ones Shopify accepts land, and only the refused ones are reported.
+        const whys: string[] = [];
+        for (const m of staleMetafields) {
+          try {
+            const one = await shopifyGql(shop, token, `
+              mutation($mf: [MetafieldsSetInput!]!) {
+                metafieldsSet(metafields: $mf) { userErrors { field message } }
+              }`, { mf: [{ ownerId: productId, namespace: m.namespace, key: m.key, type: m.type, value: m.value }] });
+            const e1 = one?.metafieldsSet?.userErrors || [];
+            if (e1.length) { metafieldsLeft++; whys.push(`${m.key}: ${e1.map((e: any) => e.message).join("; ")}`); }
+            else metafieldsFixed++;
+          } catch (e) { metafieldsLeft++; whys.push(`${m.key}: ${String((e as Error)?.message || e)}`); }
+        }
+        metafieldsWhy = whys.join(" | ").slice(0, 300);
       }
     } catch (e) {
       metafieldsLeft = staleMetafields.length;
@@ -6352,7 +7460,7 @@ async function handlePost(req: Request, scope: Scope) {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ title: saved, updated_at: new Date().toISOString() }),
     }).catch(() => { /* cosmetic only; the next sweep fixes it */ });
-  } else if (body.resolve === "spec-conflict" && (specRows || metafieldsFixed)) {
+  } else if ((body.resolve === "spec-conflict" || body.resolve === "condition-metafield") && (specRows || metafieldsFixed || offStore)) {
     // THE TITLE IS RIGHT (Ethan, 2026-12-02): a spec-conflict answered by fixing
     // the field to match the title. The row is done — the title stays, so a
     // recheck against the catalogue's day-old description would only flag it
@@ -6360,7 +7468,8 @@ async function handlePost(req: Request, scope: Scope) {
     await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`, {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ status: "applied", applied_title: saved, decided_by: scope.name, decided_at: new Date().toISOString(),
-        decided_note: "the title was right — the spec table was changed to match it" }),
+        decided_note: body.resolve === "condition-metafield" ? "the Condition row and the eBay condition setting were set to Broken to match the title"
+          : "the title was right — the spec table was changed to match it" }),
     });
   }
 
@@ -6368,6 +7477,7 @@ async function handlePost(req: Request, scope: Scope) {
   // approve said ok, the title changed, and nobody could tell from the answer
   // whether the description had been carried along or quietly skipped.
   return json({ ok: true, applied: productId, title: saved,
+                ...(offStore ? { offStore } : {}),
                 descriptionCopies: descHits,
                 ...(specRows ? { specRows } : {}),
                 ...(metafieldsFixed ? { metafieldsFixed } : {}),
@@ -6467,6 +7577,170 @@ Deno.serve(async (req: Request) => {
     //
     // ⚠️ DRY BY DEFAULT, like every other sweep in this function. `apply=1` is
     // the only thing here that writes, and it never touches the title.
+    // ⚠️ ALIGN NAMED BROKEN LISTINGS (Ethan, 2026-12-06, after the audit: "fix all of those
+    // listings and align all of them … our system should cover this going forward"). A one-off
+    // for the SKUs passed in ?skus=, toward Broken only: the Condition row, the eBay settings,
+    // the tag "no" and the Online Store channel off, and Broken at the front of the title when
+    // it fits in 80 characters (else the title is left and reported). DRY unless apply=1, and
+    // each listing is re-read live first, so a listing that is already aligned is untouched
+    // and the whole run can be repeated.
+    if (url.searchParams.get("fixbroken") === "1") {
+      if (url.searchParams.get("secret") !== SECRET) return json({ error: "forbidden" }, 403);
+      const st = (url.searchParams.get("store") || "").toUpperCase();
+      const skus = (url.searchParams.get("skus") || "").split(",").map(x => x.trim()).filter(Boolean);
+      const apply = url.searchParams.get("apply") === "1";
+      if (!STORES.includes(st) || !skus.length) return json({ error: "store and skus are required" }, 400);
+      const { shop, token } = await shopFor(st);
+      const results: any[] = [];
+      for (const sku of skus) {
+        const r: any = { sku, did: [], skipped: [], errors: [] };
+        results.push(r);
+        try {
+          const cat: any[] = await rows(`ebay_catalog?store_code=eq.${st}&sku=eq.${encodeURIComponent(sku)}&select=product_id`);
+          const pid = cat[0]?.product_id;
+          if (!pid) { r.errors.push("not in the catalogue"); continue; }
+          const d = await shopifyGql(shop, token, `
+            query($id: ID!) { product(id: $id) {
+              title descriptionHtml tags
+              metafields(first: 60) { edges { node { id namespace key type value } } }
+              resourcePublicationsV2(first: 20) { nodes { isPublished publication { id name } } }
+            } }`, { id: pid });
+          const pr = d?.product;
+          if (!pr) { r.errors.push("not found in Shopify"); continue; }
+          r.title = pr.title;
+          const mfs = (pr.metafields?.edges || []).map((e: any) => ({ id: String(e.node.id), namespace: String(e.node.namespace), key: String(e.node.key),
+            type: String(e.node.type), value: String(e.node.value ?? "") }));
+          // 1. channel and tag
+          const online = (pr.resourcePublicationsV2?.nodes || []).find((x: any) => x?.isPublished && /^online store$/i.test(String(x?.publication?.name || "").trim()));
+          if (online) {
+            r.did.push("take off the Online Store channel");
+            if (apply) {
+              const un = await shopifyGql(shop, token, `mutation($id: ID!, $input: [PublicationInput!]!) { publishableUnpublish(id: $id, input: $input) { userErrors { message } } }`,
+                { id: pid, input: [{ publicationId: online.publication.id }] });
+              const ue = un?.publishableUnpublish?.userErrors || [];
+              if (ue.length) { r.errors.push("channel: " + ue.map((e: any) => e.message).join("; ")); continue; }
+            }
+          }
+          if (!(pr.tags || []).some((t: string) => String(t).toLowerCase() === "no")) {
+            r.did.push('add the tag "no"');
+            if (apply) {
+              const tg = await shopifyGql(shop, token, `mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { message } } }`, { id: pid, tags: ["no"] });
+              const ue = tg?.tagsAdd?.userErrors || [];
+              if (ue.length) { r.errors.push("tag: " + ue.map((e: any) => e.message).join("; ")); continue; }
+            }
+          }
+          // 2. the Condition row, the eBay settings, and the title
+          let html = String(pr.descriptionHtml || "");
+          const mfNew = new Map<string, string>();
+          const cond = String(parseSpecs(html)["Condition"] || "").trim();
+          if (!/broken|for\s+parts/i.test(cond)) {
+            const ff = planFieldFixes(html, mfs, [{ field: "Condition", value: "Broken" }]);
+            if (ff.cellHits) { html = ff.html; r.did.push(`set the Condition row to Broken (was "${cond || "empty"}")`); }
+            for (const [id, v] of ff.mfUpdates) mfNew.set(id, v);
+          }
+          for (const f of mfs) {
+            if (f.key === "ebay_condition" && f.value.trim() !== "7000") mfNew.set(f.id, "7000");
+            else if (f.namespace === "speeks" && f.key === "condition" && !/broken|for\s+parts/i.test(f.value)) mfNew.set(f.id, "Broken");
+          }
+          let newTitle = "";
+          if (!BROKEN_WORD.test(pr.title)) {
+            // ?settitle= (one SKU per call): the exact title to use instead of Broken + the old one,
+            // for a listing whose old title is too long to take the prefix.
+            const forced = skus.length === 1 ? (url.searchParams.get("settitle") || "").replace(/\s+/g, " ").trim() : "";
+            const next = forced || `Broken ${pr.title}`.replace(/\s+/g, " ").trim();
+            if (next.length <= EBAY_TITLE_MAX) {
+              newTitle = next;
+              const sw = swapTitleInHtml(html, pr.title, next);
+              if (sw.hits) html = sw.html;
+              r.did.push(`title -> "${next}"`);
+            } else r.skipped.push(`title not changed: Broken in front is ${next.length} characters, over ${EBAY_TITLE_MAX}`);
+          }
+          const htmlChanged = html !== String(pr.descriptionHtml || "");
+          if (apply && (newTitle || htmlChanged)) {
+            const up = await shopifyGql(shop, token, `mutation($input: ProductInput!) { productUpdate(input: $input) { userErrors { field message } } }`,
+              { input: { id: pid, ...(newTitle ? { title: newTitle } : {}), ...(htmlChanged ? { descriptionHtml: html } : {}) } });
+            const ue = up?.productUpdate?.userErrors || [];
+            if (ue.length) { r.errors.push("product: " + ue.map((e: any) => e.message).join("; ")); continue; }
+          }
+          for (const [id, value] of mfNew) {
+            const f = mfs.find(m => m.id === id)!;
+            const v = /^json$|^list\./.test(f.type) ? (() => { try { JSON.parse(value); return value; } catch { return JSON.stringify(/^list\./.test(f.type) || /^\[/.test(f.value.trim()) ? [value] : value); } })() : value;
+            r.did.push(`metafield ${f.namespace}.${f.key}: ${f.value} -> ${v}`);
+            if (apply) {
+              const m1 = await shopifyGql(shop, token, `mutation($mf: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $mf) { userErrors { message } } }`,
+                { mf: [{ ownerId: pid, namespace: f.namespace, key: f.key, type: f.type, value: v }] });
+              const ue = m1?.metafieldsSet?.userErrors || [];
+              if (ue.length) r.errors.push(`metafield ${f.key}: ` + ue.map((e: any) => e.message).join("; "));
+            }
+          }
+          if (apply && newTitle) {
+            await sb(`ebay_catalog?store_code=eq.${st}&product_id=eq.${encodeURIComponent(pid)}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+              body: JSON.stringify({ title: newTitle, updated_at: new Date().toISOString() }) }).catch(() => {});
+          }
+          if (!r.did.length && !r.skipped.length) r.did.push("already aligned");
+        } catch (e) { r.errors.push(String((e as Error)?.message || e).slice(0, 300)); }
+      }
+      return json({ ok: true, store: st, applied: apply, results });
+    }
+
+    // ⚠️ BROKEN-LISTING AUDIT — READ ONLY (Ethan, 2026-12-06: "are there any other listings with
+    // the wrong conditions, tags or channels activated based on conditions set?"). A Broken
+    // listing must say Broken in the title or the Condition row, carry eBay condition 7000,
+    // have the tag "no", and be OFF the Online Store channel (eBay only). Reads Shopify for
+    // every catalogue row whose title starts "Broken" or whose Condition is Broken, and lists
+    // what disagrees. Writes nothing, asks no model, costs nothing.
+    if (url.searchParams.get("audit") === "broken") {
+      if (url.searchParams.get("secret") !== SECRET) return json({ error: "forbidden" }, 403);
+      const out: any = {};
+      for (const st of STORES) {
+        const only = (url.searchParams.get("store") || "").toUpperCase();
+        if (only && only !== st) continue;
+        const cat: any[] = [];
+        for (let off = 0; ; off += 1000) {
+          const page: any[] = await rows(`ebay_catalog?store_code=eq.${st}&or=(title.ilike.Broken*,condition.eq.Broken)&select=product_id,sku,title,condition&order=sku&limit=1000&offset=${off}`);
+          cat.push(...page);
+          if (page.length < 1000) break;
+        }
+        const { shop, token } = await shopFor(st);
+        const problems: any[] = [];
+        let checked = 0, fine = 0;
+        for (let i = 0; i < cat.length; i += 25) {
+          const chunk = cat.slice(i, i + 25);
+          const data = await shopifyGql(shop, token, `
+            query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product {
+              id tags
+              metafields(first: 60) { edges { node { key value } } }
+              resourcePublicationsV2(first: 20) { nodes { isPublished publication { name } } }
+            } } }`, { ids: chunk.map(c => c.product_id) });
+          const by = new Map<string, any>((data?.nodes || []).filter(Boolean).map((n: any) => [n.id, n]));
+          for (const c of chunk) {
+            const n = by.get(c.product_id);
+            if (!n) { problems.push({ sku: c.sku, title: String(c.title || "").slice(0, 60), issues: ["not found in Shopify (gone or unpublished from the catalogue)"] }); continue; }
+            checked++;
+            const mf: Record<string, string> = {};
+            for (const e of (n.metafields?.edges || [])) { const k = String(e?.node?.key || ""); if (k && !mf[k]) mf[k] = String(e?.node?.value ?? ""); }
+            const tags: string[] = (n.tags || []).map((t: unknown) => String(t));
+            const online = (n.resourcePublicationsV2?.nodes || []).some((x: any) => x?.isPublished && /^online store$/i.test(String(x?.publication?.name || "").trim()));
+            const checkout = isCheckoutSku(c.sku);
+            const issues: string[] = [];
+            const titleBroken = BROKEN_WORD.test(String(c.title || ""));
+            const condBroken = c.condition === "Broken";
+            if (!checkout) {
+              if (titleBroken && !condBroken) issues.push(`title says Broken, Condition says ${c.condition || "nothing"}`);
+              if (condBroken && !titleBroken) issues.push("Condition says Broken, title does not");
+              if ((mf["ebay_condition"] || "").trim() !== "7000") issues.push(`eBay condition setting is ${mf["ebay_condition"] || "missing"}, not 7000`);
+            }
+            if (online) issues.push("still on the Online Store channel");
+            if (!tags.some(t => t.toLowerCase() === "no")) issues.push('missing the "no" tag');
+            if (issues.length) problems.push({ sku: c.sku, title: String(c.title || "").slice(0, 60), checkout, issues });
+            else fine++;
+          }
+        }
+        out[st] = { broken: cat.length, readInShopify: checked, allCorrect: fine, problems };
+      }
+      return json({ ok: true, audit: "broken", note: "read only; -CheckOut SKUs are only held to the channel and tag rules", ...out });
+    }
+
     if (url.searchParams.get("respec")) {
       if (url.searchParams.get("secret") !== SECRET) return json({ error: "forbidden" }, 403);
       const st = (url.searchParams.get("store") || "").toUpperCase();
@@ -6511,6 +7785,7 @@ Deno.serve(async (req: Request) => {
             mutation($input: ProductInput!) {
               productUpdate(input: $input) { userErrors { field message } }
             }`, { input: { id: productId, descriptionHtml: plan.html } });
+
           out.descriptionErrors = r1?.productUpdate?.userErrors || [];
         }
         if (writes.length) {
@@ -6925,6 +8200,22 @@ Deno.serve(async (req: Request) => {
           : `market=1 is capped at ${MARKET_MAX} items per store per run so the request finishes inside the 150s function limit; asked for ${limit}. Run it again to walk further — the sweep takes the least-recently-checked items first.` } : {}),
         stores: out,
       });
+    }
+
+    // --- out-of-stock restricted words (see oosSweep) -------------------------
+    // Reads Shopify and writes queue rows, so it always needs the secret.
+    // `save=1` writes; without it this only reports what it would queue.
+    if (url.searchParams.get("oos")) {
+      if (url.searchParams.get("secret") !== SECRET) {
+        return json({ error: "forbidden", detail: "the out-of-stock search needs the sweep secret" }, 403);
+      }
+      const asked = (url.searchParams.get("store") || "").toUpperCase();
+      const list = asked === "ALL" ? STORES : STORES.includes(asked) ? [asked] : [];
+      if (!list.length) return json({ error: "store required", detail: `one of ${STORES.join(", ")}, or ALL` }, 400);
+      const save = url.searchParams.get("save") === "1";
+      const out = [];
+      for (const s of list) out.push(await oosSweep(s, save));
+      return json({ ok: true, saved: save, days: OOS_DAYS, stores: out });
     }
 
     return json({ error: "nothing to do",
