@@ -1181,9 +1181,17 @@ async function feedback(days: number) {
     const f = r.findings || {}, d = (r.decisions && r.decisions.rows) || {};
     const base = { store: r.store_code, sku: r.sku, title: r.title, productId: r.product_id, by: r.decided_by, at: r.decided_at, triaged: !!r.triaged_at };
     if (r.status === "dismissed") notes.push({ ...base, key: `${r.store_code}|${r.product_id}|all`, kind: r.kind === "relist" ? "relist" : "all", note: r.note,
-      said: r.kind === "relist" && f.relist ? [`Belongs under ${f.relist.to.join(" › ")} (listed under ${f.relist.from.filter(Boolean).join(" › ")})`]
-        : [...(f.wrong || []).map((w: any) => `${w.field}: "${w.was[0]}" should be "${w.now}" — photo ${w.photo}, ${w.seen}`),
-           ...(f.items || []).map((it: any) => `${it.move === "add" ? "Add" : "Remove"} ${it.item} — photo ${it.photo}, ${it.seen}`)] });
+      // ⚠️ EVERY ROW THE WHOLE-CARD ANSWER DROPPED, NOT JUST THE ONE THE STORE ARGUED WITH
+      // (Ethan, 2026-12-05, the two BAL Blinks: the note said only "Belongs under Security
+      // Cameras" while the card also held a 4K-vs-2K row and two What's Included rows, all
+      // dropped with it — and the note, being all the DM reads, hid that). A whole-card
+      // System Is Wrong applies nothing and starts no recheck, so the DM needs to see
+      // everything that is still unfixed on the listing before clearing it.
+      said: [...(f.relist ? [`Belongs under ${(f.relist.to || []).join(" › ")} (listed under ${(f.relist.from || []).filter(Boolean).join(" › ")})`] : []),
+        ...(f.wrong || []).map((w: any) => `${w.field}: "${(w.was || [])[0]}" should be "${w.now}" — photo ${w.photo}, ${w.seen}`),
+        ...(f.items || []).map((it: any) => `${it.move === "add" ? "Add" : "Remove"} ${it.item} — photo ${it.photo}, ${it.seen}`),
+        ...(f.blanks || []).map((b: any) => `${b.field} is empty${b.value ? ` — should be "${b.value}"` : ""}`),
+        ...(f.cond || []).map((c: string) => `Missing from the description: ${c}`)] });
     for (const [k, v] of Object.entries(d) as [string, any][]) {
       if (v?.action !== "not_wrong") continue;
       const i = Number(k.slice(1)), t = k[0];

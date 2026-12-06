@@ -6862,7 +6862,12 @@ async function handlePost(req: Request, scope: Scope) {
   const q: any[] = fromTable || fieldsOnly
     ? await rows(
         `listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
-        + (fieldsOnly ? "" : `&status=eq.denied`)
+        // ⚠️ SEND BACK ALSO TAKES A BACKFILL ROW THAT IS STILL OPEN (Ethan, 2026-12-05:
+        // "I can't confirm whether these are correct … I need to be able to send these to
+        // the store … so it pops up on their feed"). A backfill row nobody has answered has
+        // no denial to overrule, but the DM still needs to hand it to the store: same action,
+        // same note, same mail — it just starts from open + backfill instead of denied.
+        + (fieldsOnly ? "" : action === "send-back" ? "&or=(status.eq.denied,and(status.eq.open,backfill.is.true))" : `&status=eq.denied`)
         + `&select=product_id,sku,current_title,suggested_title,findings,basis&limit=1`)
     : await rows(
         `listing_title_queue?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`
@@ -6939,7 +6944,7 @@ async function handlePost(req: Request, scope: Scope) {
     if (!scope.corp) return json({ error: "forbidden", detail: "Only the DM or CEO can send a row back." }, 403);
     const note = String(body.note || "").trim().slice(0, 500);
     if (!note) return json({ error: "note required", detail: "Say why the suggestion was right — the store reads this on the row." }, 400);
-    const back = await (await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}&status=eq.denied&select=current_title`, {
+    const back = await (await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}&or=(status.eq.denied,and(status.eq.open,backfill.is.true))&select=current_title`, {
       method: "PATCH", headers: { Prefer: "return=representation" },
       body: JSON.stringify({
         // ⚠️ backfill: false (Ethan, 2026-12-05: "since those were backfill, those

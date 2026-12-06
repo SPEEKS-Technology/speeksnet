@@ -478,7 +478,7 @@ type Mode = "store" | "backfill";
 const bfFilter = (mode: Mode) => `&backfill=is.${mode === "backfill"}`;
 async function titleLines(store: string, mode: Mode = "store"): Promise<Map<string, any>> {
   const lt = await rows(`listing_title_queue?store_code=eq.${store}${bfFilter(mode)}`
-    + `&select=product_id,sku,current_title,suggested_title,findings,severity,ebay_title,lister_tag,basis,price&limit=1000`);
+    + `&select=product_id,sku,current_title,suggested_title,findings,severity,ebay_title,lister_tag,basis,price,returned_note,returned_by,returned_at&limit=1000`);
   return new Map(lt.map((r: any) => [r.product_id, r]));
 }
 async function categoryLines(store: string): Promise<Map<string, any>> {
@@ -561,7 +561,10 @@ function linesFor(pid: string, pq: any, lt: any, cat: any, card: any, dt: any = 
                      // manager's "Also sent to …" line. Null: the manager's alone.
                      sentTo: pq.lister_name || null });
   if (lt) out.push({ kind: isLabel(lt) ? "label" : "title", severity: lt.severity, current: lt.current_title,
-                     suggested: lt.suggested_title, findings: lt.findings || [], ebayTitle: lt.ebay_title || null });
+                     suggested: lt.suggested_title, findings: lt.findings || [], ebayTitle: lt.ebay_title || null,
+                     // The DM's Send Back note (listing-titles send-back, incl. a backfill row handed to the store):
+                     // it was on the row and never on the card, so the store read the finding without it.
+                     returned: lt.returned_note || null, returnedBy: lt.returned_by || null, returnedAt: lt.returned_at || null });
   if (cat) out.push({ kind: "category", ...cat });
   if (card?.ticks && card.status !== "done") out.push({ kind: "ethan", ticks: card.ticks });
   // A Details card being rechecked (0219: a manual fix waiting for its re-grade)

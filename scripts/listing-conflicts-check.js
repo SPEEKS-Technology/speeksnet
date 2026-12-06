@@ -138,5 +138,18 @@ console.log('\n== 8. Watch SE 2nd Gen with an A2351/A2352 number is corrected by
     ok(/never asks, never costs|never asks/.test(blk) && /nameBy\[c\.product_id\] = \{ verdict: "wrong"/.test(blk) && /if \(prev && prev\.verdict !== "ok"\) continue;/.test(blk), 'it only replaces an "ok" or missing verdict, never another real finding');
 }
 
+console.log('\n== 9. Send To The Store (DM backfill) and the whole-card note ==');
+{
+    const det = fn('listing-details');
+    ok(/action === "send-back" \? "&or=\(status\.eq\.denied,and\(status\.eq\.open,backfill\.is\.true\)\)"/.test(titles), 'listing-titles send-back also finds an OPEN backfill row');
+    ok(/&or=\(status\.eq\.denied,and\(status\.eq\.open,backfill\.is\.true\)\)&select=current_title/.test(titles), '... and its PATCH matches the same rows, so it clears backfill');
+    ok(/status: "open", backfill: false, returned_note: note/.test(titles), '... which sets backfill false and the note');
+    ok(/returned_note,returned_by,returned_at&limit=1000/.test(review) && /returned: lt\.returned_note \|\| null/.test(review), 'the queue carries the DM note on the title line');
+    ok(/fqSendToStore\('\$\{st\}','\$\{id\}'\)">Send To The Store/.test(front) && /_fqBackfill && !ro \?/.test(front), 'the button shows only in the backfill view');
+    ok(/function fqSendToStore/.test(front) && /action: 'send-back', store, productId: pid, note: said\.note/.test(front), 'it posts the existing send-back with a required note');
+    ok(/lr-back"><b>⟲ Sent Back\$\{l\.returnedBy/.test(front), 'the store sees "Sent Back By …" and the note on the title box');
+    ok(/\.\.\.\(f\.blanks \|\| \[\]\)\.map/.test(det) && /\.\.\.\(f\.cond \|\| \[\]\)\.map/.test(det) && /\.\.\.\(f\.relist \? \[/.test(det), 'a dismissed note lists the relist AND every other row that was dropped');
+}
+
 console.log('\n' + (fails ? fails + ' FAILED' : 'ALL PASSED'));
 process.exit(fails ? 1 : 0);

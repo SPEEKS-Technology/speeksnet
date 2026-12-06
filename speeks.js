@@ -71510,7 +71510,8 @@ function _fqFixHtml(c, l, store, ro) {
         const pick = !changes && ((l.findings || []).find(f => f.code === 'spec-conflict' && f.pick) || {}).pick;
         const head = l.severity === 3 ? 'The Title Is Wrong' : l.severity === 2 ? 'The Title Is Hard To Find' : 'The Title Could Be Better';
         return box(`<span class="lr-chip lr-c-ti">${l.kind === 'label' ? 'Label' : 'Title'}</span>`, head,
-            `<ul class="lt-why lr-why">${_ltWhy(l.findings)}</ul>`
+            (l.returned ? `<div class="lr-back"><b>⟲ Sent Back${l.returnedBy ? ` By ${_ecEsc(l.returnedBy)}` : ''}</b><span>“${_ecEsc(l.returned)}”</span></div>` : '')
+            + `<ul class="lt-why lr-why">${_ltWhy(l.findings)}</ul>`
             + (pick ? _fqSpecPickHtml(l, pick, st, id) : '')
             + (changes ? `<div class="lr-diff"><span class="lr-old">${_ecEsc(l.current || '')}</span><span class="lr-new">${_ecEsc(l.suggested)}</span></div>`
                        : pick ? '' : '<p class="lr-say">No ready title for this one — fix it in Shopify, then press <b>I Fixed It — Recheck It</b>. The title check reads the new title and takes it off the list if it passes.</p>'),
@@ -71524,6 +71525,9 @@ function _fqFixHtml(c, l, store, ro) {
             // Not when a one-click fix is offered (Ethan, 2026-12-02) — the
             // system makes the change, so there is nothing to recheck by hand.
             + (changes || pick ? '' : `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`)
+            // THE DM'S BACKFILL VIEW ONLY (Ethan, 2026-12-05): a row he cannot judge from here
+            // (the Functionality text needs the item in hand) is handed to the store with a note.
+            + (_fqBackfill && !ro ? `<button type="button" class="lr-btn lr-btn-ghost" ${busy} onclick="fqSendToStore('${st}','${id}')">Send To The Store…</button>` : '')
             + notWrong('fqDismissTitle'));
     }
     if (l.kind === 'category') {
@@ -71997,6 +72001,21 @@ async function fqRecheckWaiting(store, pid) {
         `“${out.title || c?.title || ''}” — ${(out.findings || []).map(f => f.says).filter(Boolean).join(' ') || 'the title check still has something to change.'} It is back on the list.`, 'warn', 'Listing Fixes');
 }
 window.fqRecheckWaiting = fqRecheckWaiting;
+// Send To The Store (the DM's backfill view): the title row joins the store's own list with
+// the DM's note on it, and the store gets the same mail a denial send-back does.
+async function fqSendToStore(store, pid) {
+    const l = _fqLine(pid, ['title', 'label']);
+    if (!l) return;
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'Full Listing Review', title: 'Send This To The Store?',
+        body: `<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Title</span><span class="lt-cur">${_ecEsc(l.current || '')}</span></div></div>
+               <p class="lt-ask-say">It joins ${_ecEsc(store)}’s own list, with your note on it, so the store can check the item and fix it.</p>`,
+        note: { label: 'What Should The Store Check?', required: true, placeholder: 'e.g. The Functionality text says it does not power on — check the item, then put Broken in the title.',
+                hint: 'The store reads this on the card.' },
+        go: 'Send To The Store', cancel: 'Not Yet' });
+    if (!said || !said.note) return;
+    await _fqRun(pid, () => _ltPost({ action: 'send-back', store, productId: pid, note: said.note }), false, l.kind);
+}
+window.fqSendToStore = fqSendToStore;
 async function fqDismissTitle(store, pid) {
     const l = _fqLine(pid, ['title', 'label']);
     if (!l) return;
