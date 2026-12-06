@@ -647,6 +647,11 @@ const PRODUCT_NOUNS = [
   // this list, and a Type ("Electrical Hygiene Station") sharing none of them.
   // The appliance family it belongs to came in with it.
   "dryer", "dehumidifier", "humidifier", "sanitizer", "purifier", "cleaner",
+  // WSP, 2026-12-05: five titles that were fixed once and came back flagged "never says what the
+  // item IS" — "New Brother TN433Y Yellow Toner Cartridge" (x3), "Milwaukee M18 Compact Heat
+  // Gun", "Milwaukee M18 Oscillating Multi -Tool". Every one names its product; none of these
+  // words were on the list.
+  "toner", "cartridge", "gun", "tool", "ink",
 ];
 
 // ⚠️ PLURALS. The list is singular and the match used to be exact, so "Bargain
