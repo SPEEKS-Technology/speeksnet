@@ -463,6 +463,9 @@ type Finding = {
   // The listing's own photo that settled a name finding, for the panel to show
   // beside the sentence. `n` is 1-based, as the sentence numbers it.
   photo?: { n: number; url: string | null };
+  // The one click that makes the listing say Broken everywhere: the Condition row of the
+  // description, and the eBay condition metafields (see the condition-fix block in approve).
+  condFix?: boolean;
 };
 
 // ⚠️ ENTITIES MUST BE DECODED BEFORE NORMALISING, and forgetting it produced a
@@ -3760,7 +3763,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
       findings.push({
         code: "condition-metafield",
         says: `The listing says it is broken (${says}), but its eBay condition setting is ${mid}${midLabel[mid] ? ` (${midLabel[mid]})` : ""}. eBay uses that setting first, so it lists this as working and then refuses it (error 25019: the title says broken, the condition says working). Set the condition to Broken in the POS so the title, the Condition row and the eBay setting all say Broken.`,
-        severity: 3, fixable: false,
+        severity: 3, fixable: false, condFix: true,
       });
     } else if (metaBroken && !titleBroken && !condBroken) {
       findings.push({
@@ -3805,6 +3808,7 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
           + (condBroken ? "" : ` The listing's Condition says "${condText || "nothing"}", and eBay refuses a title that says Broken over a Condition that does not (error 25019), so both must change: set the Condition to Broken in the POS, then put Broken at the front of the title.`)
           + (fits ? "" : " It does not fit in 80 characters with Broken in front, so it needs editing by hand."),
         severity: 2, fixable: oneClick,
+        ...(condBroken ? {} : { condFix: true }),
       });
       if (oneClick) { title = next; fixable = true; }
     }
@@ -7236,6 +7240,20 @@ async function handlePost(req: Request, scope: Scope) {
     stillSays = stillSays.filter(s => !fixed.has(fieldId(s.field)));
     fieldsNotFound = ff.notFound;
   }
+  // ⚠️ SET CONDITION TO BROKEN (Ethan, 2026-12-05, MPL Dell Inspiron MO03-3630A-R3R4: a Broken
+  // title over an eBay setting of 3000 — "there should be a one click fix for this if it's just
+  // changing condition"). The Condition row is written by the field correction above
+  // ("Condition" = "Broken", with its own spec-row and echo rules). This adds the two settings
+  // ebay-sync reads BEFORE that row: PayMore's ebay_condition (eBay's numeric id, 7000 = for
+  // parts / not working) and, if somebody chose one in the Fix prompt, speeks.condition. Each is
+  // written in its own namespace and type, as read. Only ever toward Broken: the opposite
+  // direction (a working item) needs the item in hand and stays a store decision.
+  if (String(body.resolve || "").startsWith("condition-")) {
+    for (const f of mfList) {
+      if (f.key === "ebay_condition" && f.value.trim() !== "7000") mfChanged.set(f.id, "7000");
+      else if (f.namespace === "speeks" && f.key === "condition" && !/broken|for\s+parts/i.test(f.value)) mfChanged.set(f.id, "Broken");
+    }
+  }
   if (descHits || specRows) descriptionHtml = html;
   // Back to the field the id belongs to, because the write is addressed by
   // namespace + key. `type` is passed through unchanged: a metafield that has a
@@ -7353,7 +7371,7 @@ async function handlePost(req: Request, scope: Scope) {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ title: saved, updated_at: new Date().toISOString() }),
     }).catch(() => { /* cosmetic only; the next sweep fixes it */ });
-  } else if (body.resolve === "spec-conflict" && (specRows || metafieldsFixed)) {
+  } else if ((body.resolve === "spec-conflict" || body.resolve === "condition-metafield") && (specRows || metafieldsFixed)) {
     // THE TITLE IS RIGHT (Ethan, 2026-12-02): a spec-conflict answered by fixing
     // the field to match the title. The row is done — the title stays, so a
     // recheck against the catalogue's day-old description would only flag it
@@ -7361,7 +7379,8 @@ async function handlePost(req: Request, scope: Scope) {
     await sb(`listing_title_reviews?store_code=eq.${store}&product_id=eq.${encodeURIComponent(productId)}`, {
       method: "PATCH", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ status: "applied", applied_title: saved, decided_by: scope.name, decided_at: new Date().toISOString(),
-        decided_note: "the title was right — the spec table was changed to match it" }),
+        decided_note: body.resolve === "condition-metafield" ? "the Condition row and the eBay condition setting were set to Broken to match the title"
+          : "the title was right — the spec table was changed to match it" }),
     });
   }
 

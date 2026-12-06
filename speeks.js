@@ -71529,6 +71529,9 @@ function _fqFixHtml(c, l, store, ro) {
             // write its own. listing-titles recheck: rules only, free.
             // Not when a one-click fix is offered (Ethan, 2026-12-02) — the
             // system makes the change, so there is nothing to recheck by hand.
+            // ONE CLICK TO MAKE THE CONDITION SAY BROKEN (Ethan, 2026-12-05): a Broken title over a
+            // Condition that does not say Broken is refused by eBay (25019).
+            + ((l.findings || []).some(f => f.condFix) && !ro && !pick ? `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqSetBroken('${st}','${id}')">Set Condition To Broken</button>` : '')
             + (changes || pick ? '' : `<button type="button" class="lr-btn lr-btn-go" ${busy} onclick="fqRecheckTitle('${st}','${id}')">I Fixed It — Recheck It</button>`)
             // THE DM'S BACKFILL VIEW ONLY (Ethan, 2026-12-05): a row he cannot judge from here
             // (the Functionality text needs the item in hand) is handed to the store with a note.
@@ -71957,6 +71960,25 @@ async function fqRecheckTitle(store, pid) {
         `“${out.title}” — ${(out.findings || []).map(f => f.says).filter(Boolean).join(' ') || 'the title check still has something to change.'}`, 'warn', 'Listing Fixes');
 }
 window.fqRecheckTitle = fqRecheckTitle;
+// SET CONDITION TO BROKEN (Ethan, 2026-12-05). The Condition row and PayMore's eBay condition
+// setting are rewritten to Broken (listing-titles "fields", resolve condition-*). When the title
+// already says Broken the row is done; when it does not, the title is checked again straight
+// away, because with the condition now Broken the one-click Broken title becomes available.
+async function fqSetBroken(store, pid) {
+    const l = _fqLine(pid, ['title', 'label']);
+    if (!l) return;
+    const settingOnly = (l.findings || []).some(f => f.code === 'condition-metafield');
+    const said = await _ltAsk({ kind: 'ok', eyebrow: 'Listing Fixes', title: 'Set The Condition To Broken?',
+        body: '<p class="lt-ask-say">The Condition row in the description and the eBay condition setting both become <b>Broken</b>, so they match the title. This updates the Shopify product, so it changes <b>the online store</b> and <b>eBay</b>.</p>',
+        go: 'Set To Broken', cancel: 'Cancel' });
+    if (!said) return;
+    await _fqRun(pid, async () => {
+        const r = await _ltPost({ action: 'fields', store, productId: pid, resolve: settingOnly ? 'condition-metafield' : 'condition-broken', fields: [{ field: 'Condition', value: 'Broken' }] });
+        if (r.ok && !settingOnly) await _ltPost({ action: 'recheck', store, productId: pid }).catch(() => null);
+        return r;
+    }, false, l.kind);
+}
+window.fqSetBroken = fqSetBroken;
 // THE TITLE IS RIGHT / THE SPEC TABLE IS RIGHT (Ethan, 2026-12-02): a title
 // that contradicts its own spec table, one number against one. Title right →
 // the field is rewritten to the title's number (listing-titles "fields",
