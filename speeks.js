@@ -142,6 +142,9 @@ const _SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXB
     window._speeksTestSession = on;
     if (!on) return;
     const READ_POSTS = [
+        // Sign-in and the roster are POSTs since 2026-12-05 (the PIN travels in
+        // the body, never the URL); both only read. 'save' stays blocked.
+        { path: '/functions/v1/auth', actions: ['login', 'roster'] },
         { path: '/functions/v1/district-watch', actions: ['board', 'history'] },
         // 'lookup' only reads the row and Shopify; 'close' writes and stays blocked.
         { path: '/functions/v1/unrestocked-returns', actions: ['lookup'] },
@@ -201,7 +204,26 @@ const VARIANCE_API_URL  = `${_BASE}/variance`;
 const HUB_URL           = `${_BASE}/hub`;
 const WEEKLY_KPI_URL    = `${_BASE}/weekly-kpi`;
 const AUTH_URL          = `${_BASE}/auth`;
+const FILE_UPLOAD_URL   = `${_BASE}/file-upload`;
 const RECORDS_URL       = `${_BASE}/records`;
+
+// Every file the site puts in Storage goes through the file-upload function,
+// which checks the PIN (2026-12-05 security review): the buckets no longer let
+// the anon key write, because that key is public. Resolves to the fetch
+// Response, so callers keep their `.ok` / `.text()` handling; the public URL
+// they build is unchanged.
+function _storageUpload(bucket, name, file) {
+    return fetch(FILE_UPLOAD_URL, {
+        method: 'POST',
+        headers: {
+            'x-user-pin': sessionStorage.getItem('speeksUserPin') || '',
+            'x-bucket': bucket,
+            'x-path': name,
+            'Content-Type': file.type || 'application/octet-stream',
+        },
+        body: file,
+    });
+}
 const QUICK_MSG_URL     = `${_BASE}/quick-messages`;
 const GOALS_API_URL     = `${_BASE}/listing-goals`;
 const STORE_TARGETS_URL = `${_BASE}/store-targets`;
@@ -2412,16 +2434,7 @@ async function annDocAddSave(btn) {
         // Same bucket and same name-safing as the announcement composer, so the two
         // paths can't drift into producing differently-shaped URLs.
         const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const up = await fetch(`${_SUPABASE_URL}/storage/v1/object/ann-docs/${safeName}`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${_SUPABASE_ANON_KEY}`,
-                'apikey': _SUPABASE_ANON_KEY,
-                'Content-Type': file.type || 'application/octet-stream',
-                'x-upsert': 'true',
-            },
-            body: file,
-        });
+        const up = await _storageUpload('ann-docs', safeName, file);
         if (!up.ok) throw new Error('Upload failed: ' + (await up.text()).slice(0, 200));
 
         if (btn) btn.textContent = 'Saving…';
@@ -3306,23 +3319,21 @@ async function toggleManageUsers() {
         if (rows) rows.innerHTML = '<div class="status-message">Loading...</div>';
 
         try {
-            let cachedData = localStorage.getItem('speeksAuthCache');
-            let data = cachedData ? JSON.parse(cachedData) : null;
-
-            if (!data) {
-                if (rows) rows.innerHTML = '<div class="status-message">Syncing Database...</div>';
-                const res = await fetch(`${AUTH_URL}?v=${Date.now()}`);
-                data = await res.json();
-                localStorage.setItem('speeksAuthCache', JSON.stringify(data));
+            // Always fresh from the server, never the cache: the cache holds no
+            // PINs (SIGN-IN AND THE ROSTER, below), and this modal edits them.
+            // The server sends pins only to a User Permissions holder; they
+            // stay in globalUsersData, in memory, for as long as the page.
+            if (rows) rows.innerHTML = '<div class="status-message">Syncing Database...</div>';
+            const data = await _authFetchRoster();
+            if (!data) throw new Error('roster unavailable');
+            if (data.can_manage === false) {
+                if (rows) rows.innerHTML = '<div class="status-message">User Permissions isn\'t switched on for you.</div>';
+                return;
             }
 
             globalUsersData = data.users || [];
             _muTestUsers = data.test_users || [];
             populateUsersModal();
-
-            fetch(`${AUTH_URL}?v=${Date.now()}`).then(r => r.json()).then(newData => {
-                localStorage.setItem('speeksAuthCache', JSON.stringify(newData));
-            }).catch(e => {});
 
         } catch (e) {
             if (rows) rows.innerHTML = '<div style="color:var(--red-alert); padding:20px; text-align:center;">Failed to sync data.</div>';
@@ -3682,13 +3693,30 @@ async function saveManageUsers() {
     btn.style.opacity = "0.7";
 
     try {
-        const res = await fetch(AUTH_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(updatedUsers)
-        });
+        // The server checks that the PIN saving holds User Permissions
+        // (SIGN-IN AND THE ROSTER). The bare-array body is the old function's
+        // form, kept only for the LEGACY FALLBACK window.
+        const myPin = sessionStorage.getItem('speeksUserPin') || '';
+        let r = await _authCall('save', { pin: myPin, users: updatedUsers });
+        if (r.legacy) {
+            const lr = await fetch(AUTH_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(updatedUsers)
+            });
+            r = { ok: lr.ok, data: {} };
+        }
+        const res = { ok: r.ok };
 
-        if (res.ok) {
+        // Changed your own PIN? Every call after this asks with the session's
+        // PIN, so carry the new one over, matched by name.
+        if (res.ok && !updatedUsers.some(u => u.pin === myPin)) {
+            const me = updatedUsers.find(u => u.name === sessionStorage.getItem('speeksUserName'));
+            if (me) sessionStorage.setItem('speeksUserPin', me.pin);
+        }
+        if (!res.ok && r.data && r.data.error) {
+            alert(r.data.error);
+        } else if (res.ok) {
             alert("Database successfully updated!");
             if (typeof startAuthFetch === 'function') startAuthFetch(); 
             closeAllModals();
@@ -4291,20 +4319,80 @@ let monthlyKpiCache = {};
 let weeklyKpiCache = {};
 let liveVarianceDataCache = {};
 let hubDataCache = null;
+// =====================================================================
+// SIGN-IN AND THE ROSTER (2026-12-05 security review)
+// =====================================================================
+// The auth function used to hand every person's name AND PIN to anyone who
+// asked, and this file matched the typed PIN against that list — so the whole
+// roster's PINs were written to localStorage (speeksAuthCache) on every PC
+// that ever opened the site, store computers included. Now:
+//
+//   - the PIN is checked by the SERVER (_authCall('login')), which answers
+//     with that one person only, and limits wrong guesses per address;
+//   - the roster is fetched only once someone is signed in, with their PIN,
+//     and comes back WITHOUT pins (User Permissions holders get pins for the
+//     modal, which keeps them in memory only — _authStripPins guards the cache);
+//   - any old cache that still holds pins is deleted as this file loads.
+//
+// speeksAuthCache keeps its name and its { users } shape, because a dozen
+// readers (rosters, pickers, the KPI DM lookup...) parse it directly. They
+// only ever read name / store / role, which are all still there.
+//
+// Everything goes as a text/plain POST — no preflight, and the PIN rides in
+// the body rather than a URL that lands in logs.
+//
+// LEGACY FALLBACK — remove once the new auth function is deployed. This file
+// goes live BEFORE the function (the old function's GET is what the live site
+// signs in with until then), so for that window the old function answers our
+// JSON object with 400 "Expected array". _authCall reports that as legacy and
+// the callers fall back to the old GET — still never caching a pin.
+async function _authCall(action, extra) {
+    const res = await fetch(AUTH_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(Object.assign({ action }, extra || {})),
+    });
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
+    if (res.status === 400 && data && data.error === 'Expected array') return { legacy: true };
+    return { ok: res.ok, status: res.status, data: data || {} };
+}
+
+async function _authLegacyGet() {
+    const r = await fetch(`${AUTH_URL}?v=${Date.now()}`);
+    return r.ok ? r.json() : null;
+}
+
+function _authStripPins(data) {
+    return { users: ((data && data.users) || []).map(u => { const c = Object.assign({}, u); delete c.pin; return c; }) };
+}
+
+// The roster with the signed-in person's PIN. Resolves to the full answer
+// (pins included for a User Permissions holder) and caches the pin-less copy.
+async function _authFetchRoster() {
+    const pin = sessionStorage.getItem('speeksUserPin') || '';
+    if (!pin) return null;
+    let data = null;
+    const r = await _authCall('roster', { pin });
+    if (r.legacy) data = await _authLegacyGet();
+    else if (r.ok) data = r.data;
+    if (!data || !Array.isArray(data.users)) return null;
+    localStorage.setItem('speeksAuthCache', JSON.stringify(_authStripPins(data)));
+    return data;
+}
+
+// Wipe any cache written before this change: it holds every PIN.
+try {
+    const old = localStorage.getItem('speeksAuthCache');
+    if (old && /"pin"\s*:/.test(old)) localStorage.removeItem('speeksAuthCache');
+} catch (e) { /* private mode */ }
+
 let authFetchPromise = null;
 
-function startAuthFetch() { 
-    authFetchPromise = fetch(`${AUTH_URL}?v=${Date.now()}`)
-        .then(r => {
-            if (r.ok) {
-                return r.json().then(data => {
-                    localStorage.setItem('speeksAuthCache', JSON.stringify(data));
-                    return data;
-                });
-            }
-            return null;
-        })
-        .catch(() => null); 
+// Refreshes the roster cache for whoever is signed in. Before sign-in there is
+// no PIN to ask with, so it does nothing — checkPIN calls it again on success.
+function startAuthFetch() {
+    authFetchPromise = _authFetchRoster().catch(() => null);
 }
 
 let _pinAutoTimer = null;
@@ -4411,24 +4499,26 @@ async function checkPIN() {
     err.style.display = 'none';
 
     try {
-        let cachedData = localStorage.getItem('speeksAuthCache');
-        let payload = cachedData ? JSON.parse(cachedData) : null;
-
-        if (!payload) {
-            payload = await authFetchPromise;
-        }
-
-        if (!payload || !payload.users) throw new Error("Could not load users.");
-
-        // Test accounts (migration 0160) come in their own list; a real PIN
-        // always wins. A cached list from before test accounts existed has no
-        // test_users, so a miss on a cache waits for the fresh read once.
-        const find = p => p.users.find(u => u.pin === String(pin))
-            || (p.test_users || []).find(u => u.pin === String(pin));
-        let matched = find(payload);
-        if (!matched && cachedData && !payload.test_users) {
-            const fresh = await authFetchPromise;
-            if (fresh && fresh.users) matched = find(fresh);
+        // The SERVER checks the PIN (SIGN-IN AND THE ROSTER, above) and answers
+        // with that one person, is_test marking a test account (0160).
+        let matched = null;
+        const r = await _authCall('login', { pin: String(pin) });
+        if (r.legacy) {
+            // Old function still deployed — see LEGACY FALLBACK above.
+            const p = await _authLegacyGet();
+            if (!p || !p.users) throw new Error("Could not load users.");
+            matched = p.users.find(u => u.pin === String(pin))
+                || (p.test_users || []).find(u => u.pin === String(pin)) || null;
+        } else if (r.ok && r.data.user) {
+            matched = r.data.user;
+        } else if (r.status === 429 || r.status === 410) {
+            // Locked out for a while, or this tab predates an update: say so
+            // rather than "Incorrect PIN", which would only invite more tries.
+            err.innerText = r.data.error || 'Please try again later.';
+            err.style.display = 'block';
+            return;
+        } else if (r.status !== 401) {
+            throw new Error(r.data.error || 'Sign-in failed');
         }
 
         if (matched) {
@@ -4452,7 +4542,11 @@ async function checkPIN() {
             if (_loginRole === 'mocd') _loginStore = 'OVL';
             sessionStorage.setItem('speeksUserRole', _loginRole);
             sessionStorage.setItem('speeksUserStore', _loginStore);
-            sessionStorage.setItem('speeksUserPin', matched.pin);
+            // The typed PIN — the server's answer no longer carries one.
+            sessionStorage.setItem('speeksUserPin', String(pin));
+            // Now there is a PIN to ask with, fill the roster cache the
+            // pickers read. Not awaited: nothing below needs it.
+            startAuthFetch();
             // New-hire announcement baseline: blank for pre-existing users (no filtering).
             sessionStorage.setItem('speeksUserOnboardedAt', matched.onboarded_at || '');
 
@@ -10649,16 +10743,7 @@ async function pgUploadShotPhoto(shotId, input) {
     try {
         const file = await _pgShrinkPhoto(picked);
         const safe = `${Date.now()}_${Math.round(Math.random() * 1e6)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const resp = await fetch(`${_SUPABASE_URL}/storage/v1/object/picture-guide/${safe}`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${_SUPABASE_ANON_KEY}`,
-                'apikey': _SUPABASE_ANON_KEY,
-                'Content-Type': file.type || 'application/octet-stream',
-                'x-upsert': 'true',
-            },
-            body: file,
-        });
+        const resp = await _storageUpload('picture-guide', safe, file);
         if (!resp.ok) throw new Error(await resp.text());
         const s = _pgShotById(shotId);
         if (!s) throw new Error('That photo is no longer on the sheet.');
@@ -11633,9 +11718,9 @@ async function toggleManageRecords() {
             if (!globalUsersData.length) {
                 try {
                     const cached = JSON.parse(localStorage.getItem('speeksAuthCache') || 'null');
-                    const data = cached || await fetch(`${AUTH_URL}?v=${Date.now()}`).then(r => r.json());
+                    // _authFetchRoster writes the (pin-less) cache itself.
+                    const data = cached || await _authFetchRoster() || {};
                     globalUsersData = data.users || [];
-                    if (!cached) localStorage.setItem('speeksAuthCache', JSON.stringify(data));
                 } catch (e) {}
             }
             populateRecordsModal();
@@ -35016,19 +35101,7 @@ async function publishAnnouncement() {
         btn.innerHTML = "Uploading document...";
         try {
             const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-            const uploadResp = await fetch(
-                `${_SUPABASE_URL}/storage/v1/object/ann-docs/${safeName}`,
-                {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${_SUPABASE_ANON_KEY}`,
-                        'apikey': _SUPABASE_ANON_KEY,
-                        'Content-Type': file.type || 'application/octet-stream',
-                        'x-upsert': 'true'
-                    },
-                    body: file
-                }
-            );
+            const uploadResp = await _storageUpload('ann-docs', safeName, file);
             if (uploadResp.ok) {
                 docUrl = `${_SUPABASE_URL}/storage/v1/object/public/ann-docs/${safeName}`;
                 docName = file.name;
@@ -37972,16 +38045,7 @@ function captureAuditPhoto(sIdx) {
 // Upload one image to the audit-photos bucket; returns {url, path, name}.
 async function _uploadAuditPhoto(file) {
     const safeName = `${Date.now()}_${Math.round(Math.random() * 1e6)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const resp = await fetch(`${_SUPABASE_URL}/storage/v1/object/audit-photos/${safeName}`, {
-        method: 'POST',
-        headers: {
-            'Authorization': `Bearer ${_SUPABASE_ANON_KEY}`,
-            'apikey': _SUPABASE_ANON_KEY,
-            'Content-Type': file.type || 'application/octet-stream',
-            'x-upsert': 'true',
-        },
-        body: file,
-    });
+    const resp = await _storageUpload('audit-photos', safeName, file);
     if (!resp.ok) throw new Error(await resp.text());
     return { url: `${_SUPABASE_URL}/storage/v1/object/public/audit-photos/${safeName}`, path: safeName, name: file.name };
 }
@@ -46981,8 +47045,7 @@ async function _faLoadUsers() {
         let data = null;
         try { data = JSON.parse(localStorage.getItem('speeksAuthCache') || 'null'); } catch (e) { /* refetch below */ }
         if (!data || !Array.isArray(data.users)) {
-            const res = await fetch(`${AUTH_URL}?v=${Date.now()}`);
-            data = await res.json();
+            data = (await _authFetchRoster()) || { users: [] };
         }
         _faUsers = (data.users || []).filter(u => u && u.name)
             .sort((a, b) => String(a.name).localeCompare(String(b.name)));
