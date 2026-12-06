@@ -74024,6 +74024,9 @@ function _lhToolPqHtml() {
         <span class="lt-ask-n">${n} Note${n === 1 ? '' : 's'} Said The Photo Check Was Wrong</span>
         <button class="lt-ask-btn" onclick="lhToolPqCopy(this)">Copy The Ask For Claude</button>
       </div>
+      ${(fb.soldKeys || []).length ? `<div class="lt-ask-bar">
+        <span class="lt-ask-n">${fb.soldKeys.length} Note${fb.soldKeys.length === 1 ? '' : 's'} On Listings That Have Sold (Or 0 In Stock)</span>
+        <button class="lt-ask-btn" onclick="lhToolPqClearSold()">Clear Sold Notes</button></div>` : ''}
       <p class="lh-tool-say">It carries each listing's photos and what the check said, and asks
         for the reasoning before any rule changes. Nothing is sent from here.</p>
       ${groups}
@@ -74059,6 +74062,24 @@ async function lhToolPqDone() {
     renderListingHealthTool();
 }
 window.lhToolPqDone = lhToolPqDone;
+// CLEAR THE SOLD ONES (Ethan, 2026-12-05: "clear the notes of anything that has
+// since sold / 0 in quantity"). Nothing is left to fix on them. Only the note is
+// cleared — a listing that comes back is regraded by the quick check as before.
+async function lhToolPqClearSold() {
+    const fb = _lhToolPq;
+    const keys = (fb && fb.soldKeys) || [];
+    if (!keys.length) return;
+    const said = await _ltAsk({
+        kind: 'warn', eyebrow: 'Listing Health', title: `Clear ${keys.length} Sold Note${keys.length === 1 ? '' : 's'}?`,
+        body: `<p class="lt-ask-say">These listings have sold or are at 0 in stock. The notes leave this list; nothing on any listing changes.</p>`,
+        go: 'Clear Them', cancel: 'Not Yet' });
+    if (!said) return;
+    await _pqPost({ action: 'triaged', keys });
+    try { _lhToolPq = await _pqFetch('?view=feedback&days=30'); }
+    catch (_) { _lhToolPq = { total: 0, groups: [], done: (fb && fb.done) || [] }; }
+    renderListingHealthTool();
+}
+window.lhToolPqClearSold = lhToolPqClearSold;
 // ⚠️ SEND BACK, FROM A PHOTO NOTE (Ethan, 2026-12-01, bucket C): the store's Not
 // Wrong is overruled. A "Photo Note Not Accepted" card goes on its list with the
 // note (listing-review "photo-back"), I Fixed It brings it to Confirm Fixes, and

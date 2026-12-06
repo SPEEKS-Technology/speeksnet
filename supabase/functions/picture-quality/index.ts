@@ -256,6 +256,7 @@ const parseList = (v: unknown): string => {
 };
 
 type Listing = {
+  qty?: number;   // Shopify totalInventory — 0 or less means sold (the notes tool clears those)
   id: string; title: string; handle: string; sku: string; price: number; collections: string[]; tags: string[]; createdAt?: string;
   condition: string; cosmetic: string; functional: string; included: string; notIncluded: string;
   // mediaId is what productReorderMedia moves; thumb is what the panel draws.
@@ -264,7 +265,7 @@ type Listing = {
 
 async function fetchListings(shop: string, token: string, ids: string[], px = PHOTO_PX): Promise<Listing[]> {
   const q = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product {
-      id title handle tags createdAt
+      id title handle tags createdAt totalInventory
       variants(first: 1) { nodes { sku price } }
       collections(first: 12) { nodes { handle } }
       condition: metafield(namespace: "custom", key: "condition") { value }
@@ -280,7 +281,8 @@ async function fetchListings(shop: string, token: string, ids: string[], px = PH
   } } }`;
   const data = await gql(shop, token, q, { ids });
   return (data.nodes || []).filter(Boolean).map((p: any) => ({
-    id: p.id, title: p.title, handle: p.handle || "", createdAt: p.createdAt || undefined, sku: p.variants?.nodes?.[0]?.sku || "",
+    id: p.id, title: p.title, handle: p.handle || "", createdAt: p.createdAt || undefined,
+    qty: typeof p.totalInventory === "number" ? p.totalInventory : undefined, sku: p.variants?.nodes?.[0]?.sku || "",
     price: Number(p.variants?.nodes?.[0]?.price || 0),
     collections: (p.collections?.nodes || []).map((c: any) => c.handle),
     tags: Array.isArray(p.tags) ? p.tags.map(String) : [],
@@ -547,7 +549,7 @@ For each photo (numbered from 1, in listing order), report:
 missing_shots: the sheet's ALWAYS shots with no photo covering them (never an "only if" shot — those go in needed_missing). Info shots (serial, model, CPU, RAM, storage) count as covered if ANY photo or screen shows the information legibly, including a BIOS or settings screen. A round item turned 90° looks the same — do not list its near-identical rotations as missing. LENSES sheet: Front, Back, Side and Opposite Side are the four views round the BARREL, each a quarter turn apart — a lens is round, so they look alike; tell them apart by the markings, the focus window, the switches. Count the distinct barrel views across all the photos: a view shot with the lens LYING on its barrel still counts as that view (it is also "turned" — see framing), and a second photo of the same face (two fronts) counts once. Fewer than four distinct views means the rest are missing — the Opposite Side is the usual one (MPL Pentax 50 50mm and Pentax 22630: three views, Opposite Side missing; MPL Tamron 90mm: four views, two of them lying, so nothing missing). Top of Lens looks down at the front glass, Bottom at the mount; a cap beside it is fine.
 A shot of a feature THIS item does not have is never missing: an "(On)" shot for an item with no screen, display, lights or LED that would show it is on (BAL Audiosource AD1002 amplifier — "this isn't something that shows that it is on"; its plain front covers the On shot); internals "(Glass Off and On)" on a PC with no glass side panel (OVL Steam Machine); a keyboard on a tablet or 2-in-1 sold without one (OVL Surface Pro 11). BEFORE listing any shot as missing, look again at every photo you labelled Extra, and at every closeup — a serial label closeup is often there (OVL Surface Pro 11's was called missing): it is often a shot you did not name (a top edge, a side of a box). For a box, deduce each side from what is printed on it — and for a PLAIN box (an Apple box is plain on most faces), from its shape and orientation: the long thin faces are the top and bottom, the short ends are the sides. A shot is covered only when the photo shows the item set up as in the example: a watch sold WITH a band must be photographed with the band attached, as the guide's examples are — a bare watch face (band shown separately) does not cover those shots. A serial/model closeup is not missing when the serial is hidden behind something that must be removed (a battery cover) — only when it is printed on the outside.
 
-needed_missing: the sheet's "only if" shots that THIS listing calls for and no photo covers. A listing calls for one when it says the thing the shot is for: Everything Included when the INCLUDED field lists items; Extra Accessories when the listing names extras beyond the standard contents; Cosmetic Flaws when a cosmetic note marked [unit] describes a flaw on this unit (never for [standard] sentences); LCD Flaws when the functional notes describe a screen problem; any other "only if" shot when the listing states its condition (e.g. lamp hours, an active warranty). Use the sheet's exact shot names. Empty if none.
+needed_missing: the sheet's "only if" shots that THIS listing calls for and no photo covers. A listing calls for one when it says the thing the shot is for: Everything Included when the INCLUDED field lists ANYTHING beyond the item's own name — the listing program copies the title into INCLUDED when nothing else comes with the item, and only that (the INCLUDED field is just the title, or the same product named another way) does not call for the shot; any other entry does, however ordinary it looks (a charger, a cable, "Box", a second item), because the shot is the proof it comes with it (Ethan, 2026-12-05); Extra Accessories when the listing names extras beyond the standard contents; Cosmetic Flaws when a cosmetic note marked [unit] describes a flaw on this unit (never for [standard] sentences); LCD Flaws when the functional notes describe a screen problem; any other "only if" shot when the listing states its condition (e.g. lamp hours, an active warranty). Use the sheet's exact shot names. Empty if none.
 
 flaw_views: the sheet's view shots (sides, back, top, bottom, corners) that a [unit] cosmetic note or the title puts a flaw ON — "dent on the back" makes the back view one. Exact shot names; empty if none.
 
@@ -2479,6 +2481,7 @@ async function feedbackView(scope: Scope, days: number) {
   const thumbsFor = new Map<string, { thumb: string; url: string }[]>();
   const detailsFor = new Map<string, { condition: string; included: string; notIncluded: string; cosmetic: string; functional: string; price: number }>();
   const gone = new Set<string>();
+  const outOfStock = new Set<string>();
   for (const st of [...new Set(open.map(r => r.store_code))]) {
     const { shop, token } = await shopFor(st);
     const ids = open.filter(r => r.store_code === st).map(r => r.product_id);
@@ -2490,6 +2493,7 @@ async function feedbackView(scope: Scope, days: number) {
         // The listing's own fields, as the check read them. Ethan, 2026-12-05: "I
         // would need to be able to view whole listing in the notes to check
         // items included stuff."
+        if (l.qty !== undefined && l.qty <= 0) outOfStock.add(l.id);
         detailsFor.set(l.id, { condition: l.condition, included: l.included, notIncluded: l.notIncluded,
           cosmetic: l.cosmetic, functional: l.functional, price: l.price });
       }
@@ -2546,12 +2550,18 @@ async function feedbackView(scope: Scope, days: number) {
                              as: r.as || "fine", verdict: r.verdict, sheet: r.sheet_name || null,
                              photos: thumbsFor.get(r.product_id) || [], gone: gone.has(r.product_id),
                              details: detailsFor.get(r.product_id) || null,
+                             sold: gone.has(r.product_id) || outOfStock.has(r.product_id),
                              guide: guideOf(r.sheet_slug, r.sheet_name),
                              missing: [...new Set((r.findings || []).filter((f: any) => f?.code === "missing_shot")
                                .map((f: any) => String(f.shot || String(f.text || "").replace(/^Missing:\s*/i, "").split(/\s+—\s+/)[0]).replace(/\.$/, "").trim()).filter(Boolean))],
                              order: r.reorder?.suggested ? { current: r.reorder.current || [], suggested: r.reorder.suggested, why: r.reorder.why || [] } : null,
                            })) })),
     keys: open.map(r => ({ store: r.store_code, productId: r.product_id })),
+    // Notes on listings that have since sold (gone from Shopify, or 0 in stock):
+    // nothing left to fix, so the tool offers to clear them in one press. A return
+    // is regraded by the quick check (status 'sold' rows) — this does not touch that.
+    soldKeys: open.filter(r => gone.has(r.product_id) || outOfStock.has(r.product_id))
+      .map(r => ({ store: r.store_code, productId: r.product_id })),
     done, stores: scope.stores, ask: lines.join("\n"),
   };
 }
