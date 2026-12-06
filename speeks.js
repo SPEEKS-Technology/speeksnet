@@ -74205,11 +74205,12 @@ function _lhNoteEvidence(r, withGuide) {
     // check read: Included, Not Included, Condition and the two notes. A blank
     // Included says so out loud, because blank is the case the rule gets wrong.
     const d = r.details;
+    const txt = v => Array.isArray(v) ? v.join(', ') : String(v || '');
     const row = (k, v) => `<div class="lh-tool-ttl"><span class="lt-lab">${k}</span><span>${v}</span></div>`;
     const dt = d ? [
-        row('Included', (d.included || []).length ? _ecEsc(d.included.join(', ')) : '<i>Blank</i>'),
-        (d.notIncluded || []).length ? row('Not Included', _ecEsc(d.notIncluded.join(', '))) : '',
-        (d.condition || []).length ? row('Condition', _ecEsc(d.condition.join(', '))) : '',
+        row('Included', txt(d.included) ? _ecEsc(txt(d.included)) : '<i>Blank</i>'),
+        txt(d.notIncluded) ? row('Not Included', _ecEsc(txt(d.notIncluded))) : '',
+        txt(d.condition) ? row('Condition', _ecEsc(txt(d.condition))) : '',
         d.cosmetic ? row('Cosmetic', _ecEsc(d.cosmetic)) : '',
         d.functional ? row('Functional', _ecEsc(d.functional)) : '',
     ].join('') : '';

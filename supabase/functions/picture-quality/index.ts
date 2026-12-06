@@ -2477,7 +2477,7 @@ async function feedbackView(scope: Scope, days: number) {
   // DM can judge the note by looking, the same way Claude is asked to.
   const photosFor = new Map<string, string[]>();
   const thumbsFor = new Map<string, { thumb: string; url: string }[]>();
-  const detailsFor = new Map<string, { condition: string[]; included: string[]; notIncluded: string[]; cosmetic: string; functional: string; price: number }>();
+  const detailsFor = new Map<string, { condition: string; included: string; notIncluded: string; cosmetic: string; functional: string; price: number }>();
   const gone = new Set<string>();
   for (const st of [...new Set(open.map(r => r.store_code))]) {
     const { shop, token } = await shopFor(st);
@@ -2526,9 +2526,9 @@ async function feedbackView(scope: Scope, days: number) {
       lines.push(`   GUIDE:     ${r.sheet_name || "—"}`);
       const dt = detailsFor.get(r.product_id);
       if (dt) {
-        lines.push(`   INCLUDED:  ${dt.included.join(", ") || "(blank)"}`);
-        if (dt.notIncluded.length) lines.push(`   NOT INCLUDED: ${dt.notIncluded.join(", ")}`);
-        if (dt.condition.length) lines.push(`   CONDITION: ${dt.condition.join(", ")}`);
+        lines.push(`   INCLUDED:  ${dt.included || "(blank)"}`);
+        if (dt.notIncluded) lines.push(`   NOT INCLUDED: ${dt.notIncluded}`);
+        if (dt.condition) lines.push(`   CONDITION: ${dt.condition}`);
         if (dt.cosmetic) lines.push(`   COSMETIC:  ${dt.cosmetic}`);
         if (dt.functional) lines.push(`   FUNCTIONAL: ${dt.functional}`);
       }
