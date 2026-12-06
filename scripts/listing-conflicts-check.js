@@ -151,5 +151,40 @@ console.log('\n== 9. Send To The Store (DM backfill) and the whole-card note =='
     ok(/\.\.\.\(f\.blanks \|\| \[\]\)\.map/.test(det) && /\.\.\.\(f\.cond \|\| \[\]\)\.map/.test(det) && /\.\.\.\(f\.relist \? \[/.test(det), 'a dismissed note lists the relist AND every other row that was dropped');
 }
 
+console.log('\n== 10. Broken in a title needs a Broken Condition (eBay 25019) ==');
+{
+    ok(/const condBroken = \/broken\|for\\s\+parts\/i\.test\(condText\)/.test(titles), 'analyse reads the listing\'s Condition row for Broken');
+    ok(/const restrictedTitle = condBroken \? withBrokenForBattery\(restricted\.title, restricted\.hits\) : restricted\.title;/.test(titles), 'the BATT -> Broken suggestion needs it too');
+    ok(/const oneClick = fits && condBroken;/.test(titles) && /fixable: oneClick/.test(titles), 'the facts rule is one click only when the Condition already says Broken');
+    ok(/eBay refuses a title that says Broken over a Condition that does not \(error 25019\)/.test(titles), 'and otherwise the finding says why and what to set in the POS');
+}
+
+console.log('\n== 11. Title, Condition row and ebay_condition metafield must agree ==');
+{
+    const a = titles.indexOf('  if (!isCheckoutSku(row.sku) && extra?.ebayCondition) {'), b = titles.indexOf("\n  // ⚠️ THE LISTING'S OWN FUNCTIONALITY TEXT AGAINST THE TITLE");
+    if (a < 0 || b < 0) throw new Error('could not slice the metafield rule');
+    const src = titles.slice(a, b).replace('const midLabel: Record<string, string> =', 'const midLabel =');
+    const rule = new Function('isCheckoutSku', 'BROKEN_WORD', 'row', 'extra', 'original', 'condBroken', 'condText',
+        'var findings = [];\n' + src + '\nreturn findings;');
+    const checkout = s => /[-_ ]check-?out$/i.test(String(s || '').trim());
+    const BW = /(?<![A-Za-z0-9])(?:broken|for\s+parts|parts|damaged)(?![A-Za-z0-9])/i;
+    const run = (title, cond, meta, sku) => rule(checkout, BW, { sku: sku || 'MO01-1' }, { ebayCondition: meta }, title, /broken|for\s+parts/i.test(cond), cond);
+    let f = run('Broken Apple iPhone 12 128GB', 'Broken', '5000');
+    ok(f.length === 1 && f[0].code === 'condition-metafield' && !f[0].fixable && /Good/.test(f[0].says) && /25019/.test(f[0].says) && /title and the Condition row/.test(f[0].says), 'Broken title + Broken Condition over an ebay_condition of 5000: reported, says which two agree', f[0] && f[0].says.slice(0, 90));
+    f = run('Broken Apple iPhone 12 128GB', 'Good', '5000');
+    ok(f.length === 1 && /\(the title\)/.test(f[0].says), 'Broken title only: names the title');
+    f = run('Apple iPhone 12 128GB', 'Broken', '3000');
+    ok(f.length === 1 && /\(the Condition row\)/.test(f[0].says), 'Broken Condition only: names the Condition row');
+    ok(run('Broken Apple iPhone 12 128GB', 'Broken', '7000').length === 0, 'all three agree: silent');
+    ok(run('Apple iPhone 12 128GB', 'Good', '5000').length === 0, 'a working listing with a working setting: silent');
+    ok(run('Broken Apple iPhone 12 128GB', 'Broken', null).length === 0 && run('Broken Apple iPhone 12 128GB', 'Broken', '').length === 0, 'no metafield: silent (ebay-sync reads the HTML then)');
+    f = run('Apple iPhone 12 128GB', 'Good', '7000');
+    ok(f.length === 1 && /7000/.test(f[0].says) && /neither the title nor the Condition row/.test(f[0].says), 'ebay_condition 7000 but nothing else says broken: reported the other way');
+    ok(run('Broken Apple iPhone 12 128GB', 'Broken', '5000', 'MO01-1-CheckOut').length === 0, 'a -CheckOut SKU is exempt');
+    ok(run('Apple Watch No Power', 'Good', '5000').length === 1, 'No Power in the title counts as broken');
+    ok(/"condition-metafield"\]\)/.test(titles.slice(titles.indexOf('const FACTS_BACKFILL_CODES'), titles.indexOf('const FACTS_BACKFILL_CODES') + 160)) || /FACTS_BACKFILL_CODES = new Set\(\[[^\]]*"condition-metafield"/.test(titles), 'the finding goes to the DM backfill like the other Listing Facts codes');
+    ok(/ebayCondition: mf\["ebay_condition"\]/.test(titles), 'the sweep reads the ebay_condition metafield');
+}
+
 console.log('\n' + (fails ? fails + ' FAILED' : 'ALL PASSED'));
 process.exit(fails ? 1 : 0);

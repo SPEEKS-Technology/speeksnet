@@ -244,7 +244,7 @@ async function shopifyGql(shop: string, token: string, query: string, variables?
 // of candidates instead of one request each.
 // `functionality`: the listing's Functionality condition text, for the Listing
 // Facts rules (docs/plans/listing-facts.md). Null when the section is missing.
-type Extra = { specs: Record<string, string>; included: string[]; tags: string[]; functionality?: string | null };
+type Extra = { specs: Record<string, string>; included: string[]; tags: string[]; functionality?: string | null; ebayCondition?: string | null };
 
 const stripTags = (s: string) =>
   s.replace(/<[^>]*>/g, " ")
@@ -350,6 +350,8 @@ async function extrasFor(shop: string, token: string, productIds: string[]): Pro
         // beside a channel tag like "eBay". See listerFrom.
         tags: Array.isArray(n.tags) ? n.tags.map((t: unknown) => String(t)) : [],
         functionality: functionalityText(html),
+        // PayMore's own eBay condition id (ebay-sync reads it BEFORE the Condition row): 7000 = for parts.
+        ebayCondition: mf["ebay_condition"] ? String(mf["ebay_condition"]).trim() : null,
       };
     }
   }
@@ -2726,7 +2728,7 @@ const RESTRICTED_BACKFILL_BEFORE = "2026-12-05T22:00:00Z";
 // listing made BEFORE the rule shipped is the DM's backfill, not the store's list;
 // a listing made after is a normal finding for the store. The cutoff is the moment
 // of deploy, set below.
-const FACTS_BACKFILL_CODES = new Set(["condition-missing", "condition-conflict"]);
+const FACTS_BACKFILL_CODES = new Set(["condition-missing", "condition-conflict", "condition-metafield"]);
 const FACTS_BACKFILL_BEFORE = "2026-12-05T23:32:37Z";
 
 function goesToBackfill(prior: any, codes: string[], listedAt: string | null | undefined): boolean {
@@ -3707,7 +3709,16 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
   const restricted = isCheckoutSku(row.sku)
     ? { title: "", hits: [] as typeof RESTRICTED_WORDS }
     : stripRestricted(title);
-  const restrictedTitle = withBrokenForBattery(restricted.title, restricted.hits);
+  // ⚠️ A TITLE THAT SAYS BROKEN NEEDS A CONDITION THAT SAYS BROKEN (Ethan, 2026-12-05:
+  // "we need to make sure the condition in the listing, both the HTML and the actual
+  // Shopify listing, are under broken conditions … it'll error on eBay if it doesn't
+  // line up"). ebay-sync's own note: eBay refuses it with 25019 — the title says broken,
+  // the condition says working. The Condition row of the description is what the catalog
+  // reads (and PayMore writes the ebay_condition metafield from the same grade), so a
+  // suggestion may put Broken in the title only when that row already says Broken.
+  const condText = String(extra?.specs?.["Condition"] || "").trim();
+  const condBroken = /broken|for\s+parts/i.test(condText);
+  const restrictedTitle = condBroken ? withBrokenForBattery(restricted.title, restricted.hits) : restricted.title;
   if (restricted.hits.length) {
     const said = restricted.hits.map(h => `"${h.label}"${h.to ? ` (use "${h.to}")` : ""}`).join(", ");
     const notes = [...new Set(restricted.hits.map(h => h.why))].join(" ");
@@ -3721,6 +3732,38 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
       severity: 3, fixable: restricted.title.length > 0,
     });
     if (restricted.title) { title = restrictedTitle; fixable = true; }
+  }
+
+  // ⚠️ THE THREE PLACES A LISTING SAYS "BROKEN" MUST AGREE (Ethan, 2026-12-05: "make sure that
+  // in Shopify, in the meta fields, the condition also changes to match the condition that's in
+  // the HTML [and] the title"). They are: the title, the Condition row of the description
+  // (what the catalog shows), and PayMore's `ebay_condition` metafield — eBay's own numeric id,
+  // and the one ebay-sync trusts FIRST, ahead of the HTML (conditionFrom). So a Broken title and
+  // a Broken Condition row over an ebay_condition of 5000 still goes to eBay as USED_GOOD and is
+  // refused (25019), and the reverse sends a working item out as For Parts (7000).
+  // This tool never writes a condition: PayMore's POS writes the row and the metafield together,
+  // and the Details tool deliberately never types one. So this only REPORTS, on the listing,
+  // exactly which of the three disagree, and the store fixes the condition in the POS. Silent
+  // when the metafield is absent (ebay-sync then reads the HTML) or the SKU is a -CheckOut.
+  if (!isCheckoutSku(row.sku) && extra?.ebayCondition) {
+    const mid = String(extra.ebayCondition).trim();
+    const midLabel: Record<string, string> = { "1000": "New", "1500": "New Other", "2000": "Refurbished", "3000": "Used", "4000": "Very Good", "5000": "Good", "6000": "Acceptable", "7000": "For Parts / Broken" };
+    const titleBroken = BROKEN_WORD.test(original) || /(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i.test(original);
+    const metaBroken = mid === "7000";
+    const says = [titleBroken ? "the title" : "", condBroken ? "the Condition row" : ""].filter(Boolean).join(" and ");
+    if ((titleBroken || condBroken) && !metaBroken) {
+      findings.push({
+        code: "condition-metafield",
+        says: `The listing says it is broken (${says}), but its eBay condition setting is ${mid}${midLabel[mid] ? ` (${midLabel[mid]})` : ""}. eBay uses that setting first, so it lists this as working and then refuses it (error 25019: the title says broken, the condition says working). Set the condition to Broken in the POS so the title, the Condition row and the eBay setting all say Broken.`,
+        severity: 3, fixable: false,
+      });
+    } else if (metaBroken && !titleBroken && !condBroken) {
+      findings.push({
+        code: "condition-metafield",
+        says: `The listing's eBay condition setting is 7000 (For Parts / Broken), so eBay will list it as broken, but neither the title nor the Condition row (${condText || "empty"}) says so. Check the item: if it is working, set the condition in the POS; if it is broken, add Broken to the title.`,
+        severity: 3, fixable: false,
+      });
+    }
   }
 
   // ⚠️ THE LISTING'S OWN FUNCTIONALITY TEXT AGAINST THE TITLE (Listing Facts,
@@ -3743,14 +3786,19 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     if (broke && !BROKEN_WORD.test(title) && !/(?<![A-Za-z0-9])no\s+power(?![A-Za-z0-9])/i.test(title)) {
       const next = `Broken ${title}`;
       const fits = next.length <= EBAY_TITLE_MAX;
+      // See condBroken above: Broken in the title with a working Condition is an eBay 25019.
+      // So the one-click is only offered when the Condition row already says Broken; otherwise
+      // the store sets the Condition in the POS first, and then the title.
+      const oneClick = fits && condBroken;
       findings.push({
         code: "condition-missing",
         says: `The Functionality condition says "${broke.evidence}", but the title does not say the item is broken.`
           + (broke.fact === "battery" ? " PayMore treats a bad battery as broken." : "")
+          + (condBroken ? "" : ` The listing's Condition says "${condText || "nothing"}", and eBay refuses a title that says Broken over a Condition that does not (error 25019), so both must change: set the Condition to Broken in the POS, then put Broken at the front of the title.`)
           + (fits ? "" : " It does not fit in 80 characters with Broken in front, so it needs editing by hand."),
-        severity: 2, fixable: fits,
+        severity: 2, fixable: oneClick,
       });
-      if (fits) { title = next; fixable = true; }
+      if (oneClick) { title = next; fixable = true; }
     }
     const okBatt = fx.find(f => f.fact === "battery" && f.value === "ok");
     if (okBatt && /(?<![A-Za-z0-9])(?:batt|bad\s+batt(?:ery)?)(?![A-Za-z0-9])/i.test(original)) {
@@ -5466,6 +5514,7 @@ const CODE_LABEL: Record<string, string> = {
   "restricted-word": "A word PayMore and eBay restrict",
   "condition-missing": "The Functionality text says it is broken, the title does not",
   "condition-conflict": "The title and the Functionality text disagree",
+  "condition-metafield": "The title, the Condition row and the eBay condition setting disagree",
   "incomplete-model": "Model number is unfinished (XXX)",
   "title-drift": "Shopify and eBay disagree",
   "ebay-not-synced": "eBay has not picked up our fix",

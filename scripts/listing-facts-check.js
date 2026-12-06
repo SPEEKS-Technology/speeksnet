@@ -86,10 +86,12 @@ const isCheckoutSku = new Function(between(titles, 'function isCheckoutSku', '\n
     .replace('(sku: string | null | undefined): boolean', '(sku)') + '\nreturn isCheckoutSku;')();
 const BROKEN_WORD = /(?<![A-Za-z0-9])(?:broken|for\s+parts|parts|damaged)(?![A-Za-z0-9])/i;
 const ruleSrc = between(titles, '  if (!isCheckoutSku(row.sku)) {\n    const fx', '\n  // ⚠️ A MODEL NUMBER WITH "XXX"');
-const rule = new Function('isCheckoutSku', 'BROKEN_WORD', 'functionalityFacts', 'EBAY_TITLE_MAX', 'row', 'extra', 'title', 'original',
+const rule = new Function('isCheckoutSku', 'BROKEN_WORD', 'functionalityFacts', 'EBAY_TITLE_MAX', 'row', 'extra', 'title', 'original', 'condBroken', 'condText',
     'var findings = [], fixable = false;\n' + ruleSrc + '\nreturn { findings: findings, title: title, fixable: fixable };')
     .bind(null, isCheckoutSku, BROKEN_WORD, X.functionalityFacts, 80);
-const run = (title, func, sku) => rule({ sku: sku || 'KS01-5457B-E3' }, { functionality: func }, title, title);
+// The listing's Condition row: Broken unless a case says otherwise (a title that says Broken over a
+// working Condition is an eBay 25019 — see condBroken in analyse).
+const run = (title, func, sku, cond) => { const c = cond === undefined ? 'Broken' : cond; return rule({ sku: sku || 'KS01-5457B-E3' }, { functionality: func }, title, title, /broken|for\s+parts/i.test(c), c); };
 
 {
     const r = run('Apple iPhone XS Max 256GB 18.1.1 A1921 BATT', 'Battery is bad. Face ID works.');
@@ -115,6 +117,16 @@ const run = (title, func, sku) => rule({ sku: sku || 'KS01-5457B-E3' }, { functi
     const r9 = run(long, 'Battery is bad.');
     ok(r9.findings.length === 1 && r9.fixable === false && r9.title === long && long.length + 7 > 80,
         'no room for Broken: reported, not rewritten', r9.title);
+    // ⚠️ THE CONDITION HAS TO SAY BROKEN TOO (Ethan, 2026-12-05): Broken in the title over a Condition that
+    // says Good or Fair is refused by eBay (25019), so the one-click is only offered when the Condition row
+    // already says Broken; otherwise the store fixes the Condition in the POS first.
+    const k1 = run('Apple iPhone 12 128GB Blue', 'Battery is bad.', undefined, 'Good');
+    ok(k1.findings.length === 1 && k1.fixable === false && k1.title === 'Apple iPhone 12 128GB Blue' && /Condition says "Good"/.test(k1.findings[0].says) && /25019/.test(k1.findings[0].says) && /POS/.test(k1.findings[0].says),
+        'Condition Good: no title rewrite, and the finding says to fix the Condition in the POS first', JSON.stringify([k1.fixable, k1.title]));
+    const k2 = run('Apple iPhone 12 128GB Blue', 'Battery is bad.', undefined, '');
+    ok(k2.fixable === false && /nothing/.test(k2.findings[0].says), 'no Condition row at all: same, reads "nothing"');
+    const k3 = run('Apple iPhone 12 128GB Blue', 'Battery is bad.', undefined, 'For Parts');
+    ok(k3.fixable === true && k3.title === 'Broken Apple iPhone 12 128GB Blue', 'Condition For Parts counts: one click');
     // The two reports: never a rewrite.
     const c1 = run('Apple iPhone XS Max 256GB BATT', 'Everything works. Battery is good.');
     ok(c1.findings.length === 1 && c1.findings[0].code === 'condition-conflict' && !c1.findings[0].fixable
