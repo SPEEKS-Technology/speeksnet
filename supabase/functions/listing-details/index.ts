@@ -689,6 +689,7 @@ const Answer = z.object({
   blanks: z.array(z.object({ field: z.string(), value: z.string(), has_none: z.boolean(), photo: z.number().int(), seen: z.string() })),
   included: z.array(z.object({ item: z.string(), change: z.enum(["remove", "add"]), photo: z.number().int(), seen: z.string() })),
   collection: z.object({ belongs: z.string(), why: z.string() }),
+  power: z.object({ runs_without_power: z.boolean(), photo: z.number().int(), seen: z.string() }),
 });
 
 const SYSTEM = () => `You check a used-electronics listing against the listing's own photos of the unit being sold. You answer four things.
@@ -705,10 +706,12 @@ const SYSTEM = () => `You check a used-electronics listing against the listing's
 
 4) collection — the ONE name from COLLECTIONS this item belongs in, copied exactly, and why in a few words. Pick the most specific name that fits (a Dell laptop is "Dell Laptop", not "Windows Laptops"); "General/Other" only when nothing closer fits. Its current collection is given; if it already fits, give that one.
 
+5) power — ONLY when the input has a FUNCTIONALITY CLAIM line (the listing says the unit needs a charger, must stay plugged in, or has a bad / dead / removed battery). runs_without_power = true only when ONE photo clearly shows THIS unit powered on (a lit screen, a booted desktop, a lit status light) AND you can see its ports or power inlet with nothing plugged into them. photo = that photo, seen = what you see in a few words ("screen on at the Windows desktop, no cable in the charging port"). Otherwise false, photo 0, seen "". A cable out of frame, a unit shown off, or a closed lid is false. This is only a report that the photos disagree with the claim — never a verdict on whether the unit works.
+
 Look for what the photos PROVE about this unit: printed or engraved text on THE ITEM ITSELF or its own box (a model or part number on a sticker, a caseback, a base label, a RAM stick, a drive label, a box label), or a settings / About / BIOS / system-information screen. Plain visual facts count only when unmistakable.
 
 Never report:
-  - the item's condition, wear, damage or whether it works — out of scope
+  - the item's condition, wear, damage or whether it works — out of scope (the one exception is question 5, and only when asked)
   - anything you cannot read clearly — a blurry or partly hidden digit is not a mismatch
   - in "wrong": serial numbers, dates, batch or lot codes, FCC / regulatory ids, barcode digits, or a retailer's or reseller's own sticker (an Amazon / ASIN / store SKU label)
   - the same value written differently (spaces, dashes, case, "GB" vs " GB")
@@ -732,7 +735,22 @@ function listingText(l: Listing) {
     + `\n\nBLANK ROWS (empty in the spec table):\n` + (blanks.length ? blanks.map(b => `- ${b}`).join("\n") : "(none)")
     + `\n\nITEMS INCLUDED: ${included(l).join(", ") || "(nothing besides the item itself)"}`
     + `\nNOT INCLUDED: ${notIncluded(l).join(", ") || "(not stated)"}`
-    + `\n\nCURRENT COLLECTION: ${coll || "(none)"}${sub ? " › " + sub : ""}`;
+    + `\n\nCURRENT COLLECTION: ${coll || "(none)"}${sub ? " › " + sub : ""}`
+    + (powerClaim(l) ? `\n\nFUNCTIONALITY CLAIM: ${powerClaim(l)}` : "");
+}
+// ⚠️ A POWER / BATTERY CLAIM THE PHOTOS CAN CONTRADICT (Ethan, 2026-12-05, WSP HP Envy x360
+// MO02-5478A-R2R2: the Functionality text said the battery was bad, so the unit had to stay
+// plugged in — and the photos showed it running with nothing plugged in. "That's a contradiction",
+// and a Broken title built on it would have marked a working laptop broken). The claim is put to
+// the photo question only when the text makes one, so most listings pay nothing extra.
+const PLUG_CLAIM = /\b(?:plugged\s*in|plug(?:ged)?\s+in|charger|ac\s+adapter|power\s+(?:cable|cord|adapter)|wall\s+power)\b/i;
+function powerClaim(l: Listing): string {
+  const t = String(condText(l.html, "Functionality") || "").replace(/\s+/g, " ").trim();
+  if (!t) return "";
+  const bat = functionalityFacts(t).find(f => f.fact === "battery" && f.value === "bad");
+  if (bat) return t.slice(0, 300);
+  const m = PLUG_CLAIM.exec(t);
+  return m ? t.slice(0, 300) : "";
 }
 const placeName = (w: string) => w === "spec" ? "spec table" : w;
 const blankRows = (l: Listing) => specCells(l.html).filter(c => !c.value && !BLANK_SKIP.test(c.key)).map(c => c.key);
@@ -878,6 +896,14 @@ function toFindings(l: Listing, a: z.infer<typeof Answer> | null, photosOk: bool
   // by code; it is a POS fix like a missing section, so it rides the same row and the same
   // re-check. The title tool stays silent on it and follows the store's answer.
   else { const clash = functionalityContradicts(fun); if (clash) out.cond.push("Functionality Condition contradicts itself: \"" + clash + "\""); }
+  // The photos against a power / battery claim (see powerClaim). Only a code-checked answer
+  // counts: a photo number that was loaded and a quoted sighting. It rides the same POS row;
+  // the re-check closes it once the Functionality text has been reworded (compared by hash).
+  const pw = a?.power, claim = powerClaim(l);
+  if (claim && pw?.runs_without_power && ok(pw.photo) && String(pw.seen || "").trim()) {
+    out.cond.push(`Functionality Condition contradicts the photos: \"${claim.slice(0, 160)}\" — but photo ${pw.photo} shows ${String(pw.seen).trim()}`);
+    out.claimHash = factsTextHash(String(fun || ""));
+  }
 
   // ITEMS — a removal must name something listed; an addition must not be.
   const inc = included(l), inList = (x: string) => inc.some(i => squash(i).includes(squash(x)) || squash(x).includes(squash(i)));
@@ -1175,7 +1201,8 @@ async function recheck() {
       if (!l) continue;   // gone: settle closes it
       const still = (r.findings?.cond || []).filter((c: string) => {
         const t = condText(l.html, /cosmetic/i.test(c) ? "Cosmetic" : "Functionality");
-        return !t || t.length <= 15 || (/contradicts itself/i.test(c) && !!functionalityContradicts(t));
+        return !t || t.length <= 15 || (/contradicts itself/i.test(c) && !!functionalityContradicts(t))
+          || (/contradicts the photos/i.test(c) && !!r.findings?.claimHash && factsTextHash(t) === r.findings.claimHash);
       });
       const at = new Date().toISOString();
       if (!still.length) {

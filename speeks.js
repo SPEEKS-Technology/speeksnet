@@ -71273,8 +71273,8 @@ function _fqDtHtml(c, l, store, ro) {
     // built in language to select from, so we should just inform it").
     // A contradicting Functionality text (2026-12-05) rides the same row: the store settles which
     // sentence is true, in the POS wording, and the re-check closes it once the text agrees.
-    if ((f.cond || []).length) secs += `<span class="dtk-sec">${f.cond.some(n => /contradicts itself/i.test(n)) ? 'The Description Needs Fixing — In The POS' : 'Missing From The Description — Fix In The POS'}</span><div class="dtk-rows">${f.cond.map(name => {
-        const clash = /contradicts itself/i.test(name);
+    if ((f.cond || []).length) secs += `<span class="dtk-sec">${f.cond.some(n => /contradicts/i.test(n)) ? 'The Description Needs Fixing — In The POS' : 'Missing From The Description — Fix In The POS'}</span><div class="dtk-rows">${f.cond.map(name => {
+        const clash = /contradicts/i.test(name);
         return clash ? `<div class="dtk-row"><div class="dtk-f">${_ecEsc(name.replace(/:.*$/, ''))}<span class="dtk-tag dtk-tag-miss">Contradicts</span></div>
           <span class="dtk-src dtk-src-warn">The Functionality text says: ${_ecEsc(name.replace(/^[^:]*:\s*/, '').replace(/^"|"$/g, ''))}. Both cannot be true — test the item, then correct the Functionality wording in PayMore’s POS. Then press ${posOnly ? 'I Fixed It' : 'Save'} — it is rechecked, and the title follows what it says then.</span></div>`
         : `<div class="dtk-row"><div class="dtk-f">${_ecEsc(name)}<span class="dtk-tag dtk-tag-miss">Missing</span></div>

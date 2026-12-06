@@ -3244,7 +3244,12 @@ function analyse(row: Row, extra: Extra | undefined, comps: any[] | null,
     // the same quoted span and goes through every guard the model's does.
     const rawShould = String(photo?.should_say || "").trim();
     const should = dropRegionSuffix(wrong, advertisedSize(rawShould));
+    // nameFixJunk applies to the photo's wording too (LEE Peavey MO01-6404A-E10, 2026-12-05:
+    // the photo "answer" was a note — "Item#03614480... label shows 03614480 with possible
+    // digit difference" — for a title that already said 03614480; it passed because only the
+    // model's own wording was screened).
     const photoFix = !!seen && photo?.answer === "other" && !!should && should !== wrong
+      && !nameFixJunk(wrong, rawShould)
       && !/[\[\]<>{}]|\b(actual|correct|real|proper|insert|unknown|tbd|xxx+)\b/i.test(should)
       ? should : "";
     const photoSaysOurs = !!seen && photo?.answer === "ours";
