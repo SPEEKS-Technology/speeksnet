@@ -1135,7 +1135,7 @@ async function check(store: string, ids: string[], opts: { test?: boolean; dry?:
           if (typeof plan !== "string" && (plan.html || plan.mf.length)) await writePlan(shop, token, l.id, plan);
         }
       }
-      results.push({ id: l.id, sku: l.sku, title: l.title, kind, rows: rowCount(f), auto: f.auto.length, cost: row.cost_usd, ...(opts.dry ? { findings: f } : {}) });
+      results.push({ id: l.id, sku: l.sku, title: l.title, kind, rows: rowCount(f), auto: f.auto.length, cost: row.cost_usd, ...(opts.dry ? { findings: f, power: answer?.power ?? null, claim: powerClaim(l) || null } : {}) });
     } catch (e) { results.push({ id, error: String((e as Error).message || e).slice(0, 300) }); }
   };
   for (let i = 0; i < ids.length; i += CONCURRENCY) await Promise.all(ids.slice(i, i + CONCURRENCY).map(one));
