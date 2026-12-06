@@ -7265,9 +7265,22 @@ async function handlePost(req: Request, scope: Scope) {
   // definition will be validated against it, and re-stating the type it already
   // has is the only way to be sure we are not proposing a new one.
   const mfById = new Map(mfList.map(f => [f.id, f]));
+  // ⚠️ A JSON METAFIELD TAKES JSON (Ethan, 2026-12-05, MPL Dell: "Value is invalid JSON:
+  // unexpected character: 'Broken'"). The Condition field correction found a json-typed
+  // metafield holding the condition and offered it the bare word Broken. Shopify refused it —
+  // and because metafieldsSet is ONE batch, it also refused the eBay setting (7000) sent beside
+  // it, which was fine. A value that is not already valid JSON is wrapped in the shape the field
+  // already has: a list type or an existing array gets [value], anything else gets "value".
+  const forType = (type: string, was: string, value: string): string => {
+    if (!/^json$|^list\./.test(type)) return value;
+    try { JSON.parse(value); return value; } catch { /* wrap below */ }
+    let arr = /^list\./.test(type);
+    if (!arr) { try { arr = Array.isArray(JSON.parse(was)); } catch { /* not an array */ } }
+    return JSON.stringify(arr ? [value] : value);
+  };
   const staleMetafields = [...mfChanged].map(([id, value]) => {
     const f = mfById.get(id);
-    return f ? { namespace: f.namespace, key: f.key, type: f.type, value } : null;
+    return f ? { namespace: f.namespace, key: f.key, type: f.type, value: forType(f.type, f.value, value) } : null;
   }).filter(Boolean) as { namespace: string; key: string; type: string; value: string }[];
 
   if (action === "preview" || action === "fields-preview") {
@@ -7368,8 +7381,21 @@ async function handlePost(req: Request, scope: Scope) {
       if (!ue.length) {
         metafieldsFixed = staleMetafields.length;
       } else {
-        metafieldsLeft = staleMetafields.length;
-        metafieldsWhy = ue.map((e: any) => e.message).join("; ").slice(0, 300);
+        // The batch is all-or-nothing, so one refused field refused them all. Try each on its
+        // own: the ones Shopify accepts land, and only the refused ones are reported.
+        const whys: string[] = [];
+        for (const m of staleMetafields) {
+          try {
+            const one = await shopifyGql(shop, token, `
+              mutation($mf: [MetafieldsSetInput!]!) {
+                metafieldsSet(metafields: $mf) { userErrors { field message } }
+              }`, { mf: [{ ownerId: productId, namespace: m.namespace, key: m.key, type: m.type, value: m.value }] });
+            const e1 = one?.metafieldsSet?.userErrors || [];
+            if (e1.length) { metafieldsLeft++; whys.push(`${m.key}: ${e1.map((e: any) => e.message).join("; ")}`); }
+            else metafieldsFixed++;
+          } catch (e) { metafieldsLeft++; whys.push(`${m.key}: ${String((e as Error)?.message || e)}`); }
+        }
+        metafieldsWhy = whys.join(" | ").slice(0, 300);
       }
     } catch (e) {
       metafieldsLeft = staleMetafields.length;
