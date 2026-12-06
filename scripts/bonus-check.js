@@ -357,3 +357,12 @@ t('Settings: every box is built in the same three slots so they line up', functi
     for (var i = 0; i < w.length; i++) if (w[i].querySelectorAll('i').length !== 2 || w[i].querySelectorAll('input').length !== 1) return 'box ' + i + ' is not prefix/box/unit';
     return w.length > 30 ? true : w.length + ' boxes';
 });
+
+t('What This Pays shows only hitting and beating the goal, and just the 100% scorecard assumption', function () {
+    load(payload(true, ['OVL']), 'OVL');
+    bonusPickTab('settings');
+    var x = document.getElementById('bn-ex').textContent;
+    if (/Misses it/.test(x)) return 'miss row still there';
+    if (/part-time/i.test(x)) return 'part-time note still there';
+    return /Hits the goal/.test(x) && /Beats it by 10%/.test(x) && /Assumes the scorecard is at 100%/.test(x) ? true : x;
+});

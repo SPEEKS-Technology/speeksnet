@@ -36531,12 +36531,12 @@ function _bnLadder(k, title, sub, l, r, step) {
 }
 function _bnExample() {
     const D = _bnDraft, goal = 50000;
-    const rows = [['Hits the goal ($50,000)', 50000], ['Beats it by 10% ($55,000)', 55000], ['Misses it by 3% ($48,500)', 48500]];
+    const rows = [['Hits the goal ($50,000)', 50000], ['Beats it by 10% ($55,000)', 55000]];   // a miss pays nothing, so it is not shown
     const amt = (rate, b) => '$' + Math.round(rate / 100 * b).toLocaleString();
     return '<table class="bn-tbl"><tr><th></th><th class="r">Manager</th><th class="r">ASM</th><th class="r">Buyer</th></tr>' + rows.map(x => {
         const b = bonusBase(x[1] / goal, goal, x[1], D);
         return '<tr><td>' + x[0] + '</td><td class="r">' + amt(D.mgr, b) + '</td><td class="r">' + amt(D.asm, b) + '</td><td class="r">' + amt(D.buy, b) + '</td></tr>';
-    }).join('') + '</table><p class="bn-muted bn-note">Scorecard at 100%, all gates passed. A part-time buyer gets ' + D.ptShare + '% of the buyer amount.</p>';
+    }).join('') + '</table><p class="bn-muted bn-note">Assumes the scorecard is at 100%.</p>';
 }
 function _bnLogHTML() {
     const log = (_bn && _bn.log) || [];
