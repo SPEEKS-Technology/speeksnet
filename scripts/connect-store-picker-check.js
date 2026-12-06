@@ -33,7 +33,10 @@ const ok = (c, label, got) => {
     await page.evaluateOnNewDocument(() => {
         sessionStorage.setItem('speeksUnlocked', 'true');
         sessionStorage.setItem('speeksUserName', 'Layout Harness');
-        sessionStorage.setItem('speeksUserRole', 'district manager');
+        // ⚠️ A MANAGER, NOT A DM (2026-12-06): a DM's SPEEKS Connect is the Today page (_lrDmPage),
+        // which hides the store picker by design (showSel in _ecSyncChrome). The picker is
+        // what a single-store role sees, so that is the role this asserts about.
+        sessionStorage.setItem('speeksUserRole', 'manager');
         sessionStorage.setItem('speeksUserStore', 'CORP');
     });
     await page.goto('file:///' + REPO + '/operations.html', { waitUntil: 'networkidle2' }).catch(() => {});

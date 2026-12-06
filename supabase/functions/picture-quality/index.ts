@@ -256,6 +256,7 @@ const parseList = (v: unknown): string => {
 };
 
 type Listing = {
+  qty?: number;   // Shopify totalInventory — 0 or less means sold (the notes tool clears those)
   id: string; title: string; handle: string; sku: string; price: number; collections: string[]; tags: string[]; createdAt?: string;
   condition: string; cosmetic: string; functional: string; included: string; notIncluded: string;
   // mediaId is what productReorderMedia moves; thumb is what the panel draws.
@@ -264,7 +265,7 @@ type Listing = {
 
 async function fetchListings(shop: string, token: string, ids: string[], px = PHOTO_PX): Promise<Listing[]> {
   const q = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product {
-      id title handle tags createdAt
+      id title handle tags createdAt totalInventory
       variants(first: 1) { nodes { sku price } }
       collections(first: 12) { nodes { handle } }
       condition: metafield(namespace: "custom", key: "condition") { value }
@@ -280,7 +281,8 @@ async function fetchListings(shop: string, token: string, ids: string[], px = PH
   } } }`;
   const data = await gql(shop, token, q, { ids });
   return (data.nodes || []).filter(Boolean).map((p: any) => ({
-    id: p.id, title: p.title, handle: p.handle || "", createdAt: p.createdAt || undefined, sku: p.variants?.nodes?.[0]?.sku || "",
+    id: p.id, title: p.title, handle: p.handle || "", createdAt: p.createdAt || undefined,
+    qty: typeof p.totalInventory === "number" ? p.totalInventory : undefined, sku: p.variants?.nodes?.[0]?.sku || "",
     price: Number(p.variants?.nodes?.[0]?.price || 0),
     collections: (p.collections?.nodes || []).map((c: any) => c.handle),
     tags: Array.isArray(p.tags) ? p.tags.map(String) : [],
@@ -394,8 +396,15 @@ type Shot = { label: string; cond: string | null; repeatable: boolean; note: str
 // the stamp a row was given before somebody edited the sheet.
 type Sheet = { slug: string; name: string; group: string | null; updated: string; versions: string[]; shots: Shot[] };
 
+// ⚠️ CHECK-ONLY SHEETS (Ethan, 2026-12-05, Mac Mini): graded against, but not live
+// in the guide. Every other reader of pg_categories (the guide editor, the Spot
+// Check ticks, the Guide Order strip) wants active = true, and an active sheet
+// shows in the editor with empty slots — Ethan has no Mac mini photos yet. So the
+// sheet stays inactive and THIS loader adds it by slug. Remove the slug from the
+// list when he uploads the photos and activates the sheet.
+const CHECK_ONLY_SHEETS = ["mac-minis"];
 async function loadSheets(): Promise<Sheet[]> {
-  const cats = await rows(`pg_categories?active=eq.true&select=id,slug,name,group_name,updated_at`);
+  const cats = await rows(`pg_categories?or=(active.eq.true,slug.in.(${CHECK_ONLY_SHEETS.join(",")}))&select=id,slug,name,group_name,updated_at`);
   const shots = await rows(`pg_shots?select=category_id,label,cond_label,repeatable,note,image_path,crucial,sort_order,updated_at&order=sort_order`);
   return cats.map((c: any) => {
     const mine = shots.filter((s: any) => s.category_id === c.id);
@@ -461,6 +470,9 @@ Rules:
 - A laptop is "windows-laptops" unless the title says Chromebook or MacBook (or it is a gaming laptop) — budget specs (Celeron, 4GB, 64GB) do not make it a Chromebook (OVL HP Stream 14, 2026-10-13: twice "no confident sheet match"). Answer with confidence "high" when this rule decides it.
 - Trading cards (Pokémon, Magic, Yu-Gi-Oh, sports cards, any TCG card) use "video-games-disk-cartridge-only" — a card is shot like a game with no case.
 - A NEW item still sealed in its retail packaging (the condition says new or sealed, or the title starts "New" and the condition does not say a used grade) uses "new-in-box" — small things on a card or blister pack too (a memory card, a cable) — except video games, which keep "video-games". "New" can be part of a product's NAME: the New Nintendo 2DS XL and New Nintendo 3DS are used consoles when the condition says Good, Fair or the like, and use their own sheet (MPL, 2026-12-01).
+- An Apple Mac mini (any year, M-series or Intel) uses "mac-minis", not "mini-pcs" — its best first photo is the top of the unit (Ethan, 2026-12-05).
+- A video capture card, or any add-in card (sound, network, PCIe, a card that plugs into a PC), is shot like a graphics card: "graphics-cards" (Ethan, 2026-12-05: relate the capture card to the GPU sheet).
+- An item that is new but opened — "open box" in the title or collections, or CONDITION Flawless with its box listed in INCLUDED — uses "new-open-box", not "small-medium-misc-items" (MPL Milwaukee M18 vacuum pump, 2026-12-05: "new open box", Flawless).
 - An item with no sheet of its own uses the CLOSEST similar sheet — a mirrorless or DSLR camera uses "point-and-shoot-cameras", a tablet-like device uses a tablet sheet. Use "small-medium-misc-items" only when nothing on the list is similar.
 - If you cannot tell what the item is, return null with confidence "low".`;
 
@@ -547,7 +559,7 @@ For each photo (numbered from 1, in listing order), report:
 missing_shots: the sheet's ALWAYS shots with no photo covering them (never an "only if" shot — those go in needed_missing). Info shots (serial, model, CPU, RAM, storage) count as covered if ANY photo or screen shows the information legibly, including a BIOS or settings screen. A round item turned 90° looks the same — do not list its near-identical rotations as missing. LENSES sheet: Front, Back, Side and Opposite Side are the four views round the BARREL, each a quarter turn apart — a lens is round, so they look alike; tell them apart by the markings, the focus window, the switches. Count the distinct barrel views across all the photos: a view shot with the lens LYING on its barrel still counts as that view (it is also "turned" — see framing), and a second photo of the same face (two fronts) counts once. Fewer than four distinct views means the rest are missing — the Opposite Side is the usual one (MPL Pentax 50 50mm and Pentax 22630: three views, Opposite Side missing; MPL Tamron 90mm: four views, two of them lying, so nothing missing). Top of Lens looks down at the front glass, Bottom at the mount; a cap beside it is fine.
 A shot of a feature THIS item does not have is never missing: an "(On)" shot for an item with no screen, display, lights or LED that would show it is on (BAL Audiosource AD1002 amplifier — "this isn't something that shows that it is on"; its plain front covers the On shot); internals "(Glass Off and On)" on a PC with no glass side panel (OVL Steam Machine); a keyboard on a tablet or 2-in-1 sold without one (OVL Surface Pro 11). BEFORE listing any shot as missing, look again at every photo you labelled Extra, and at every closeup — a serial label closeup is often there (OVL Surface Pro 11's was called missing): it is often a shot you did not name (a top edge, a side of a box). For a box, deduce each side from what is printed on it — and for a PLAIN box (an Apple box is plain on most faces), from its shape and orientation: the long thin faces are the top and bottom, the short ends are the sides. A shot is covered only when the photo shows the item set up as in the example: a watch sold WITH a band must be photographed with the band attached, as the guide's examples are — a bare watch face (band shown separately) does not cover those shots. A serial/model closeup is not missing when the serial is hidden behind something that must be removed (a battery cover) — only when it is printed on the outside.
 
-needed_missing: the sheet's "only if" shots that THIS listing calls for and no photo covers. A listing calls for one when it says the thing the shot is for: Everything Included when the INCLUDED field lists items; Extra Accessories when the listing names extras beyond the standard contents; Cosmetic Flaws when a cosmetic note marked [unit] describes a flaw on this unit (never for [standard] sentences); LCD Flaws when the functional notes describe a screen problem; any other "only if" shot when the listing states its condition (e.g. lamp hours, an active warranty). Use the sheet's exact shot names. Empty if none.
+needed_missing: the sheet's "only if" shots that THIS listing calls for and no photo covers. A listing calls for one when it says the thing the shot is for: Everything Included when the INCLUDED field lists ANYTHING beyond the item's own name — the listing program copies the title into INCLUDED when nothing else comes with the item, and only that (the INCLUDED field is just the title, or the same product named another way — a quantity in front of it, "Lot of 3x …", is still only the product) does not call for the shot; any other entry does, however ordinary it looks (a charger, a cable, "Box", a second item), because the shot is the proof it comes with it (Ethan, 2026-12-05); Extra Accessories when the listing names extras beyond the standard contents; Cosmetic Flaws when a cosmetic note marked [unit] describes a flaw on this unit (never for [standard] sentences); LCD Flaws when the functional notes describe a screen problem; any other "only if" shot when the listing states its condition (e.g. lamp hours, an active warranty). Use the sheet's exact shot names. Empty if none.
 
 flaw_views: the sheet's view shots (sides, back, top, bottom, corners) that a [unit] cosmetic note or the title puts a flaw ON — "dent on the back" makes the back view one. Exact shot names; empty if none.
 
@@ -1719,10 +1731,16 @@ async function pollBatches() {
 // so the queue Ethan reviewed did not show calls that no longer count. A
 // listing edited since its grade is left alone — its stamp no longer matches
 // and the next sweep re-grades it. The looks are kept as they were.
-async function redecide(store: string) {
+// &dry=1 (2026-12-05): the same re-decide, SAVING NOTHING — what each open row
+// would become under today's rules, so a rule change can be sorted (leave /
+// reorder / send back) before anything on the queue moves. Free: Shopify reads only.
+// &ids=a,b (2026-12-05): only these listings, not the store's whole open queue —
+// reopening a few denied reorders and refreshing just those.
+async function redecide(store: string, dry = false, only: string[] = []) {
   const { shop, token } = await shopFor(store);
   const saved: any[] = await rows(`picture_quality_reviews?store_code=eq.${store}&status=eq.open&stamp=like.${RECIPE}:*`
-    + `&select=product_id,sku,title,photo_count,model,verdict,reorder,report,sheet_slug,stamp&limit=2000`);
+    + (only.length ? `&product_id=in.(${quoteIds(only)})` : "")
+    + `&select=product_id,sku,title,photo_count,model,verdict,findings,reorder,report,sheet_slug,stamp&limit=2000`);
   const sheets = await loadSheets();
   const standard = new Map<string, number>();
   const live = new Map<string, Listing>();
@@ -1746,6 +1764,17 @@ async function redecide(store: string) {
     out.push({ store_code: store, product_id: l.id, sku: l.sku, title: l.title, photo_count: l.photos.length, model: r.model,
                ...row, report: { ...row.report, looks: r.report.looks, firstLook: r.report.firstLook,
                                  secondLook: r.report.secondLook, batch: r.report.batch, sample: r.report.sample, redecided: new Date().toISOString() } });
+  }
+  if (dry) {
+    const txt = (fs: any[]) => (fs || []).map((f: any) => String(f.text || f.code));
+    return { store, dry: true, open: saved.length, skipped, rows: out.map(o => {
+      const was = saved.find(s => s.product_id === o.product_id);
+      return { sku: o.sku, title: String(o.title || "").slice(0, 60), productId: o.product_id,
+        photos: (live.get(o.product_id)?.photos || []).map(p => p.thumb),
+        was: { verdict: was?.verdict, findings: txt(was?.findings), order: was?.reorder?.suggested || null },
+        now: { verdict: o.verdict, findings: txt(o.findings), order: o.reorder?.suggested || null, why: o.reorder?.why || [] },
+        stampSame: was?.stamp === o.stamp };
+    }) };
   }
   // Only rows whose stamp still matches the live listing are written.
   const fresh = out.filter(o => saved.find(s => s.product_id === o.product_id)?.stamp === o.stamp);
@@ -2430,6 +2459,18 @@ function splitNote(s: unknown) {
 // fields, the findings as the tool stated them, and the photo URLs, so the call
 // can be made by looking rather than by guessing (the same reason the title
 // feedback carries the spec fields).
+// HOW MANY PHOTO NOTES ARE WAITING (Ethan, 2026-12-05: the SPEEKS Connect feed
+// card "should show the total amount of notes from all of the categories
+// combined"). The same rows feedbackView lists in the Photos tab of Listing
+// Health Notes, counted without its Shopify read, for ?view=counts.
+async function notedCount(scope: Scope, days: number) {
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const all: any[] = await rows(`picture_quality_reviews?status=eq.dismissed&decided_note=not.is.null`
+    + `&feedback_triaged_at=is.null&store_code=in.(${scope.stores.join(",")})&decided_at=gte.${since}`
+    + `&select=decided_note&limit=200`);
+  return all.filter(r => splitNote(r.decided_note).note).length;
+}
+
 async function feedbackView(scope: Scope, days: number) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const all: any[] = await rows(`picture_quality_reviews?status=eq.dismissed&decided_note=not.is.null`
@@ -2465,7 +2506,9 @@ async function feedbackView(scope: Scope, days: number) {
   // DM can judge the note by looking, the same way Claude is asked to.
   const photosFor = new Map<string, string[]>();
   const thumbsFor = new Map<string, { thumb: string; url: string }[]>();
+  const detailsFor = new Map<string, { condition: string; included: string; notIncluded: string; cosmetic: string; functional: string; price: number }>();
   const gone = new Set<string>();
+  const outOfStock = new Set<string>();
   for (const st of [...new Set(open.map(r => r.store_code))]) {
     const { shop, token } = await shopFor(st);
     const ids = open.filter(r => r.store_code === st).map(r => r.product_id);
@@ -2474,6 +2517,12 @@ async function feedbackView(scope: Scope, days: number) {
       for (const l of got) {
         photosFor.set(l.id, l.photos.map(p => p.src));
         thumbsFor.set(l.id, l.photos.map(p => ({ thumb: p.thumb, url: p.url || p.src })));
+        // The listing's own fields, as the check read them. Ethan, 2026-12-05: "I
+        // would need to be able to view whole listing in the notes to check
+        // items included stuff."
+        if (l.qty !== undefined && l.qty <= 0) outOfStock.add(l.id);
+        detailsFor.set(l.id, { condition: l.condition, included: l.included, notIncluded: l.notIncluded,
+          cosmetic: l.cosmetic, functional: l.functional, price: l.price });
       }
       for (const id of ids.slice(i, i + 50)) if (!got.some(l => l.id === id)) gone.add(id);
     }
@@ -2506,6 +2555,14 @@ async function feedbackView(scope: Scope, days: number) {
       lines.push(`   NOTE:      "${r.note}"`);
       lines.push(`   LISTING:   ${r.title}`);
       lines.push(`   GUIDE:     ${r.sheet_name || "—"}`);
+      const dt = detailsFor.get(r.product_id);
+      if (dt) {
+        lines.push(`   INCLUDED:  ${dt.included || "(blank)"}`);
+        if (dt.notIncluded) lines.push(`   NOT INCLUDED: ${dt.notIncluded}`);
+        if (dt.condition) lines.push(`   CONDITION: ${dt.condition}`);
+        if (dt.cosmetic) lines.push(`   COSMETIC:  ${dt.cosmetic}`);
+        if (dt.functional) lines.push(`   FUNCTIONAL: ${dt.functional}`);
+      }
       for (const f of r.findings || []) lines.push(`   TOOL SAID: ${f.text}`);
       if (r.as === "reorder" && r.reorder?.suggested) lines.push(`   ORDER:     ${r.reorder.current.join(",")} -> ${r.reorder.suggested.join(",")} (${(r.reorder.why || []).join("; ")})`);
       (photosFor.get(r.product_id) || []).forEach((u, k) => lines.push(`   PHOTO ${k + 1}:   ${u}`));
@@ -2519,12 +2576,19 @@ async function feedbackView(scope: Scope, days: number) {
                              findings: (r.findings || []).map((f: any) => f.text), productId: r.product_id,
                              as: r.as || "fine", verdict: r.verdict, sheet: r.sheet_name || null,
                              photos: thumbsFor.get(r.product_id) || [], gone: gone.has(r.product_id),
+                             details: detailsFor.get(r.product_id) || null,
+                             sold: gone.has(r.product_id) || outOfStock.has(r.product_id),
                              guide: guideOf(r.sheet_slug, r.sheet_name),
                              missing: [...new Set((r.findings || []).filter((f: any) => f?.code === "missing_shot")
                                .map((f: any) => String(f.shot || String(f.text || "").replace(/^Missing:\s*/i, "").split(/\s+—\s+/)[0]).replace(/\.$/, "").trim()).filter(Boolean))],
                              order: r.reorder?.suggested ? { current: r.reorder.current || [], suggested: r.reorder.suggested, why: r.reorder.why || [] } : null,
                            })) })),
     keys: open.map(r => ({ store: r.store_code, productId: r.product_id })),
+    // Notes on listings that have since sold (gone from Shopify, or 0 in stock):
+    // nothing left to fix, so the tool offers to clear them in one press. A return
+    // is regraded by the quick check (status 'sold' rows) — this does not touch that.
+    soldKeys: open.filter(r => gone.has(r.product_id) || outOfStock.has(r.product_id))
+      .map(r => ({ store: r.store_code, productId: r.product_id })),
     done, stores: scope.stores, ask: lines.join("\n"),
   };
 }
@@ -2897,7 +2961,7 @@ Deno.serve(async (req: Request) => {
           + `&stamp=like.${RECIPE}:*&store_code=in.(${scope.stores.join(",")})&select=store_code,verdict&order=product_id`);
         const counts: Record<string, Record<string, number>> = {};
         for (const r of open) (counts[r.store_code] ||= {})[r.verdict] = ((counts[r.store_code] || {})[r.verdict] || 0) + 1;
-        return json({ scope, counts });
+        return json({ scope, counts, noted: await notedCount(scope, 30) });
       }
       if (view === "feedback") {
         const days = Math.min(Math.max(Number(url.searchParams.get("days") || 30), 1), 180);
@@ -2918,7 +2982,8 @@ Deno.serve(async (req: Request) => {
     if (url.searchParams.get("redecide") === "1") {
       const st = (url.searchParams.get("store") || "").toUpperCase();
       if (!STORES.includes(st)) return json({ error: "pass ?store=" }, 400);
-      return streamed(() => redecide(st));
+      const only = (url.searchParams.get("ids") || "").split(",").map(x => x.trim()).filter(Boolean).slice(0, 200);
+      return streamed(() => redecide(st, url.searchParams.get("dry") === "1", only));
     }
     // ?poll=1 — collect ended batches (every store at once). See pollBatches.
     if (url.searchParams.get("poll") === "1") return streamed(() => pollBatches());

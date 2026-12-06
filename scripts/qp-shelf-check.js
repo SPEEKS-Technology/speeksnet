@@ -370,7 +370,7 @@ t('the rail takes eight minis at most; the ninth add does nothing', function () 
 t('every widget is in a drawer category, and every mini can draw', function () {
     var bad = Object.keys(QP_WIDGETS).filter(function (id) { return _QP_LIB_SECTIONS.indexOf(QP_WIDGETS[id].section || 'Other') === -1 || !QP_WIDGETS[id].section; });
     if (bad.length) return 'no category: ' + bad.join(', ');
-    var mb = Object.keys(QP_MINIS).filter(function (id) { var m = QP_MINIS[id]; return !m.label || !m.sub || !m.icon || typeof m.draw !== 'function' || (['snap', 'page', 'cal', 'recycle', 'wkpi'].indexOf(m.src) === -1 && !/^w:(claims|callbacks|b2b|connect)$/.test(m.src)); });
+    var mb = Object.keys(QP_MINIS).filter(function (id) { var m = QP_MINIS[id]; return !m.label || !m.sub || !m.icon || typeof m.draw !== 'function' || (['snap', 'page', 'cal', 'recycle', 'wkpi', 'sched'].indexOf(m.src) === -1 && !/^w:(claims|callbacks|b2b|connect)$/.test(m.src)); });
     if (mb.length) return 'incomplete minis: ' + mb.join(', ');
     if (QP_MINIS.shoutouts || QP_WIDGETS.shoutouts) return 'Customer Shoutouts was dropped (Ethan)';
     return true;
@@ -422,5 +422,35 @@ t('Team Production: the latest report, most processed first, top producer run', 
     if (tm.team[0].name !== 'Bo Ray') return 'first ' + tm.team[0].name;
     if (tm.total !== 35) return 'total ' + tm.total;
     if (tm.topRun !== 3) return 'top producer run ' + tm.topRun;
+    return true;
+});
+
+// 2026-12-03 My Shifts mini: the person's own posted week, a popup on click.
+t('My Shifts: store-side manager / ASM / employee only, behind the Schedule switch', function () {
+    var keepF = window._jumpFeatureVisible;
+    try {
+        window._jumpFeatureVisible = function (k) { return k === 'nav-schedule'; };
+        var ok = ['manager', 'assistant manager', 'employee'].every(function (r) { return _asRole(r, function () { return QP_MINIS.mshifts.avail(); }); });
+        if (!ok) return 'a store-side role does not get it';
+        if (_asRole('district manager', function () { return QP_MINIS.mshifts.avail(); })) return 'the DM should not get it';
+        window._jumpFeatureVisible = function () { return false; };
+        if (_asRole('employee', function () { return QP_MINIS.mshifts.avail(); })) return 'Feature Access off should hide it';
+        return true;
+    } finally { window._jumpFeatureVisible = keepF; }
+});
+t('My Shifts: draw counts this week, names the next shift, and says when nothing is posted', function () {
+    var mon = _schMonday(_schToday());
+    var d = { weeks: [{ id: 7, week_start: mon }], shifts: [
+        { week_id: 7, day: _schAddDays(mon, 0), kind: 'shift', start_min: 570, end_min: 1155, break_min: 30 },
+        { week_id: 7, day: _schAddDays(mon, 5), kind: 'shift', start_min: 570, end_min: 975, break_min: 30 },
+        { week_id: 7, day: _schAddDays(mon, 2), kind: 'off', start_min: null, end_min: null, break_min: 0 }] };
+    var r = QP_MINIS.mshifts.draw(d);
+    if (r.v !== '2 Shifts') return 'v ' + r.v;
+    if (r.go !== 'openMyShifts()') return 'go ' + r.go;
+    var none = QP_MINIS.mshifts.draw({ weeks: [], shifts: [] });
+    if (none.s !== 'Not posted yet') return 'unposted: ' + none.s;
+    var w = _schMineWeek(d, mon);
+    if (w.shifts !== 2 || w.days.length !== 6) return 'week rows: ' + w.shifts + '/' + w.days.length;
+    if (!/Wed|Off/.test(_schMineWeekHtml('This Week', w))) return 'popup rows missing the day off';
     return true;
 });

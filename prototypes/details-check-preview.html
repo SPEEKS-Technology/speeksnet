@@ -262,7 +262,7 @@ function fixBox(c, ro) {
     go = 'Save';
   }
   var acts = ro ? '' : '<div class="lr-acts"><button type="button" class="lr-btn lr-btn-go" onclick="pvSave(\'' + c.sku + '\')">' + go + '</button>'
-    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="alert(\'Not Wrong… asks why, the same as the title and photo boxes. The note comes to Listing Health Notes.\')">Not Wrong…</button></div>';
+    + '<button type="button" class="lr-btn lr-btn-ghost" onclick="alert(\'System Is Wrong… asks why, the same as the title and photo boxes. The note comes to Listing Health Notes.\')">System Is Wrong…</button></div>';
   // No "Checked And Right" here (Ethan, 2026-11-30): the store only needs what
   // to fix. That list is the DM's audit and lives in Full Listing Review.
   var done = saved[c.sku] ? '<div class="pv-saved"><b>Preview only — nothing was saved.</b> In the app this would:<ul>' + saved[c.sku] + '</ul>Then it comes off the list, and the next listing opens.</div>' : '';
@@ -343,12 +343,12 @@ function ask(o) {
   return new Promise(function (resolve) {
     var el = document.createElement('div'); el.className = 'lt-ask-ov open';
     el.innerHTML = '<div class="lt-ask-card" role="dialog" aria-modal="true"><div class="lt-ask-head"><span class="lt-ask-ico lta-warn"><svg viewBox="0 0 24 24">' + ASK_X + '</svg></span>'
-      + '<div class="lt-ask-titles"><span class="lt-ask-eyebrow">Not Wrong</span><span class="lt-ask-title">' + esc(o.title) + '</span></div>'
+      + '<div class="lt-ask-titles"><span class="lt-ask-eyebrow">System Is Wrong</span><span class="lt-ask-title">' + esc(o.title) + '</span></div>'
       + '<button type="button" class="lt-ask-close" aria-label="Close">&times;</button></div>'
       + '<div class="lt-ask-body">' + o.body + '<div class="lt-ask-note"><label for="pvAskNote">Why Is It Right?</label>'
       + '<input id="pvAskNote" class="lt-ask-input" type="text" maxlength="300" autocomplete="off" placeholder="' + esc(o.placeholder) + '">'
       + '<span class="lt-ask-hint">Required — it goes to Listing Health Notes, and it is how a wrong rule gets fixed.</span></div></div>'
-      + '<div class="lt-ask-acts"><button type="button" class="lt-ask-cancel">Cancel</button><button type="button" class="lt-ask-go lta-warn" disabled>Not Wrong</button></div></div>';
+      + '<div class="lt-ask-acts"><button type="button" class="lt-ask-cancel">Cancel</button><button type="button" class="lt-ask-go lta-warn" disabled>System Is Wrong</button></div></div>';
     document.body.appendChild(el);
     var box = el.querySelector('#pvAskNote'), go = el.querySelector('.lt-ask-go');
     function done(v) { el.remove(); resolve(v); }
@@ -381,7 +381,7 @@ async function pvSave(sku) {
         body: '<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">Listing Says</span><span class="lt-cur">' + esc(r.was) + '</span></div>'
           + '<div class="lt-now" style="margin-top:6px"><span class="lt-lab">The Photo Check Said</span><span class="lt-cur">' + esc(r.now) + ' (photo ' + r.photo + ')</span></div></div>' });
       if (note === null) return;
-      notes.push('<li><b>Not Wrong — ' + esc(r.field) + '</b>: “' + esc(note) + '” → Listing Health Notes. ' + esc(r.field) + ' stays as it is.</li>');
+      notes.push('<li><b>System Is Wrong — ' + esc(r.field) + '</b>: “' + esc(note) + '” → Listing Health Notes. ' + esc(r.field) + ' stays as it is.</li>');
     }
     c.rows.forEach(function (r, i) { if (skip[sku + i]) return; lines.push('<li>Save <b>' + esc(r.field) + '</b> = “' + esc(vals[i]) + '” in ' + places(r.where).join(', ') + '</li>'); });
     var nt = titleNow(c);
@@ -397,7 +397,7 @@ async function pvSave(sku) {
       var nn = await ask({ title: it.move === 'off' ? 'Is ' + it.name + ' Included After All?' : 'Is ' + it.name + ' Really Not Included?', placeholder: 'e.g. the manual is in the case, photo 3 just doesn’t show it',
         body: '<div class="lt-ask-pair"><div class="lt-now"><span class="lt-lab">The Photo Check Said</span><span class="lt-cur">' + esc(it.seen) + ' (photo ' + it.photo + ')</span></div></div>' });
       if (nn === null) return;
-      itNotes.push('<li><b>Not Wrong — ' + esc(it.name) + '</b>: “' + esc(nn) + '” → Listing Health Notes. ' + (it.move === 'off' ? 'It stays on Items Included.' : 'It stays off Items Included.') + '</li>');
+      itNotes.push('<li><b>System Is Wrong — ' + esc(it.name) + '</b>: “' + esc(nn) + '” → Listing Health Notes. ' + (it.move === 'off' ? 'It stays on Items Included.' : 'It stays off Items Included.') + '</li>');
     }
     lines.unshift('<li>Write the <b>Functionality Condition</b> into the description (and its field): “' + esc(ta) + '”</li>');
     lines = lines.concat(itNotes);

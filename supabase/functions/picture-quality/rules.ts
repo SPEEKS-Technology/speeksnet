@@ -115,7 +115,13 @@ const LOCATED = /\bgouge[ds]?\b|\b(dent|ding|scratch|scuff|mark|nick|scrape)\b[^
 // before SEVERE looks. A damage word outside such a clause still counts, and
 // the clause ends at ", and" / ", but" — "No manual, and the case is cracked"
 // is still a crack.
-const NOT_A_CLAIM = /\b(no|not any|without|free of|free from|(may|might|could)\s+(include|have|show)|including\s+(some\s+)?(small|minor|light|slight|possible|occasional)|(such as|like)\s+(some\s+)?(small|minor|light|slight|possible|occasional))\b[^.;]*?(?=,\s*(and|but)\b|[.;]|$)/gi;
+// "there may be small stains and/or noticeable scuffs" is the same hedge (Ethan,
+// 2026-12-05, LEE Meta Quest 3: PayMore's Good line for a headset — "The headband
+// remains in good condition with light to moderate wear, and there may be small
+// stains and/or noticeable scuffs from use" — asked for a Cosmetic Flaws photo of
+// a headset with no flaws). "May be" counts only before a hedging size word, so
+// "there may be a crack" is still a crack.
+const NOT_A_CLAIM = /\b(no|not any|without|free of|free from|(may|might|could)\s+(include|have|show)|(may|might|could)\s+(also\s+)?be\s+(some\s+)?(small|minor|light|slight|possible|occasional|noticeable)|including\s+(some\s+)?(small|minor|light|slight|possible|occasional)|(such as|like)\s+(some\s+)?(small|minor|light|slight|possible|occasional))\b[^.;]*?(?=,\s*(and|but)\b|[.;]|$)/gi;
 // The SHRINK-WRAP gone is not a flaw on the item (Ethan, 2026-10-15, LEE Payday
 // 2: "It is missing the plastic due to heavy wear" asked for a Cosmetic Flaws
 // photo — "I didn't see any cosmetic flaws"). There is nothing to photograph.
@@ -745,6 +751,14 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
     // not asked to lift it out to shoot its underside.
     .filter(s => !(sheet.slug === "new-open-box" && /^bottom of device$/i.test(s.label.trim())
       && r.photos.some(p => p.shots.some(x => /^(top of device|everything included)$/i.test(x.trim())))))
+    // ⚠️ NEW OPEN BOX OWES THREE SHOTS AND SIX PHOTOS (Ethan, 2026-12-05, MPL
+    // Milwaukee M18 vacuum pump: "new open box is weird and will be different for a
+    // lot of items, but I want to hit at least 6 photos with it"). What an open box
+    // shows varies too much to ask for every face, so only the shots that identify
+    // the item and prove what comes with it are required — Front of Box, Everything
+    // Included, Top of Device. The box's other faces and the device's underside
+    // are welcome, never required; the six-photo floor is checked below.
+    .filter(s => !(sheet.slug === "new-open-box" && !/^(front of box|everything included|top of device)$/i.test(s.label.trim())))
     .filter(s => !(bigBoxPc && /opened case/i.test(s.label)))
     // A SEALED game cannot show its disc either (LEE PSVR Demo Disc 2.0, factory
     // sealed: "no possible way to get a picture of the disc").
@@ -782,7 +796,12 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
   const sidesCovered = r.all_sides_shown === true && !BOX_SHEETS.has(sheet.slug);
   const missingRequired = [...new Set(r.missing_shots.map(m => m.trim()))]
     .filter(m => requiredShots.some(s => s.label.toLowerCase() === m.toLowerCase()))
-    .filter(m => !(sidesCovered && /\b(side|corner)\b/i.test(m)));
+    .filter(m => !(sidesCovered && /\b(side|corner)\b/i.test(m)))
+    // ⚠️ A RECEIVER'S FRONT ON / OFF PAIR (Ethan, 2026-12-05, WSP Pioneer CT-F9191 cassette deck
+    // MO02-5287C: "the system got it wrong on both pictures"). A vintage deck lights nothing, so
+    // its one front photo is both; an Off front already shown answers "Front of Receiver (On)".
+    .filter(m => !(/^front of receiver \(on\)$/i.test(m)
+      && r.photos.some(p => p.shots.some(s => /^front of receiver \(off\)$/i.test(s.trim())))));
   // 40%, and at least three: Ethan is testing this line (blue on the card).
   const retake = requiredShots.length > 0 && missingRequired.length >= 3
     && missingRequired.length / requiredShots.length >= RETAKE_SHARE;
@@ -842,9 +861,21 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
   // serial picture" — WSP PowerSpec and LEE CyberPower; the sheet never asked for
   // one). Nor through a static bag (bagged, above).
   const serialWanted = sheet.slug !== "gaming-pcs" && !bagged;
-  if (serialWanted && (r.serial !== "shown" || closeupOnlyWhole)) {
+  // ⚠️ A PHOTO LABELLED THE SERIAL CLOSEUP, with nothing wrong with it, IS the serial (Ethan,
+  // 2026-12-05, WSP Pioneer CT-F9191 photo 3 and MPL HP 15-dw1083wm photo 15: both closeups
+  // were there and readable, but the model's separate "serial: not_shown" answer called the
+  // listing short). The label the grader gave the photo wins over that second answer.
+  const labelledCloseup = !!serialShot && r.photos.some(p => !p.whole_item && (p.issues || []).length === 0
+    && p.shots.some(s => s.trim().toLowerCase() === serialShot.label.toLowerCase()));
+  if (serialWanted && ((r.serial !== "shown" && !labelledCloseup) || closeupOnlyWhole)) {
     if (screen) core.push(serialShot ? serialShot.label : "Serial Number (in settings or a closeup)");
     else if (serialShot) missing.push({ code: "missing_shot", tier: "serial", shot: serialShot.label, text: `Missing: ${serialShot.label}.` });
+  }
+  // …and the six-photo floor (see the New Open Box filter above).
+  if (sheet.slug === "new-open-box" && r.photos.length < 6) {
+    const more = 6 - r.photos.length;
+    missing.push({ code: "missing_shot", tier: "view", shot: "More Photos",
+      text: `Add ${more} more photo${more === 1 ? "" : "s"} — a New Open Box listing needs at least 6 (the box's other sides, or the item).` });
   }
   // An item with its own screen, on a sheet that never asks for it on (Ethan,
   // 2026-10-15, WSP XP-PEN Artist 12 on Misc). A view, not a settings page.
@@ -1036,6 +1067,17 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
         const lab = p.shots.map(s => s.trim()).find(s => !/^extra$/i.test(s) && shotIx(s) >= 0);
         if (lab) return (late(lab) ?? ixOf(lab)) + 0.0005;
       }
+      // ⚠️ SIDE PHOTOS STAY TOGETHER, EXTRAS INCLUDED (Ethan, 2026-12-05, the
+      // Gaming PC reorders: stores shoot the sides in a row, some of them technically
+      // extras, and the suggestion pushed the extras behind Top of PC and scattered
+      // the rest — "all side photos near each other even if some are technically
+      // extra"). A second whole view of a SIDE or CORNER slot sits beside the first;
+      // the Beats Studio Pro rule above (a second FRONT goes after the sheet's
+      // shots) is unchanged for every other view.
+      if (!p.shots.some(cushion)) {
+        const lab = p.shots.map(s => s.trim()).find(s => !/^extra$/i.test(s) && shotIx(s) >= 0 && /\b(side|corner)\b/i.test(s));
+        if (lab) return (late(lab) ?? ixOf(lab)) + 0.0005;
+      }
       return p.shots.some(cushion) ? 1499 : 1000;
     }
     const ixs = p.shots.filter(s => shotIx(s) >= 0 && !/^extra accessor/i.test(s.trim())).map(s => late(s) ?? ixOf(s));
@@ -1112,6 +1154,19 @@ export function decide(l: ListingR, sheet: SheetR, r0: ReportR, faults?: Map<num
     // kept refusing on a box whose labelled end was shot first (OVL Galaxy S26 FE,
     // LEE Apple TV 4K) — right by the guide, not worth a card.
     if (BOX_SHEETS.has(sheet.slug)) keep(p => p.shots.length > 0 && p.shots.every(s => /^(top|bottom)( side)? of (the )?box\b/i.test(s.trim())));
+    // ⚠️ NEW IN BOX: ALL SIX SHOTS, AND THE ITEM'S MAIN PICTURE FIRST — NOTHING ELSE
+    // ABOUT THE ORDER (Ethan, 2026-12-05, BAL DeWalt DCK530P1: the check wanted
+    // photos 5 and 6 first, the store said the order was right). A sealed box's six
+    // faces have no order a buyer cares about. The store's photo 1 stays first when
+    // it shows what the item is; only when it does not does the guide's first shot
+    // lead. The other photos keep the store's order. Missing shots are still caught
+    // by the missing-shot rule — this is only the order.
+    if (sheet.slug === "new-in-box" || sheet.slug === "new-open-box") {
+      const first = r.lead_ok ? 1 : (lead ? lead.n : order[0]);
+      const gone = order.filter(x => repeatSet.has(x));
+      order = [first, ...byN.map(p => p.n).filter(x => x !== first && !repeatSet.has(x)), ...gone.filter(x => x !== first)];
+      leadMoved = first !== 1;
+    }
   }
   // Among the photos that STAY: sending a deleted one to the end is not a
   // reorder of its own.

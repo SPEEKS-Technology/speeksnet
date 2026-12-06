@@ -60,6 +60,20 @@ const KEY = [
   ["OVL", "15228973383782", "HP 902XL ink", "flag", "5 and 6 repeat 1 and 2 — use them for top and bottom of box"],
   ["OVL", "15228971024486", "HP 952XL ink", "flag", "5 and 6 repeat 1 and 2 — use them for top and bottom of box"],
   ["OVL", "15228968894566", "Galaxy S26 Cobalt Violet", "flag", "missing Storage and Software Information — perfect"],
+  // EVERYTHING INCLUDED vs the INCLUDED field (Ethan, 2026-12-05). The only
+  // INCLUDED that does not call for the shot is the title copied into it; any other
+  // entry does, even a typo — the store then fixes the field and the re-check passes.
+  // LEE Galaxy S26 Ultra: INCLUDED listed a pen the store says was never there
+  // ("I don't know why it had it in there"). With the entry still on the listing
+  // the shot IS needed, so this must stay a flag until the field is corrected.
+  ["LEE", "15506640601261", "Galaxy S26 Ultra (pen listed in INCLUDED)", "flag", "INCLUDED names a pen no photo shows — flag until the field is fixed"],
+  // Five more the stores dismissed with "nothing else is included". Ethan checked
+  // each INCLUDED: all five list more than the title, so the shot IS needed.
+  ["LEE", "15491512565933", "Galaxy Watch4 GPS", "flag", "INCLUDED lists more than the watch — Everything Included needed"],
+  ["LEE", "15491577577645", "MSi 970 Gaming motherboard", "flag", "INCLUDED lists more than the board — Everything Included needed"],
+  ["LEE", "15491694231725", "Asus Z97-E motherboard", "flag", "Everything Included needed; ALSO a CPU/motherboard combo not shown in the best way — another check's job"],
+  ["LEE", "15491487301805", "Asus Prime Z390-A motherboard", "flag", "INCLUDED lists more than the board — Everything Included needed"],
+  ["BAL", "10486071623971", "Galaxy S23 Ultra 512GB", "flag", "INCLUDED lists more than the phone — Everything Included needed"],
 ];
 
 const asFlag = v => ["retake", "fix"].includes(v) ? "flag" : v === "reorder" ? "pass" : v;

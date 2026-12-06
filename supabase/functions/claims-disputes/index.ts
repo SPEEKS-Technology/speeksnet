@@ -226,7 +226,9 @@ const FIRST_SHOW_DAYS = 1;
 //                  is nothing due from us.
 //   payment     3  only reachable once the card can no longer be charged, when
 //                  the manager is chasing the customer another way.
-const CHECKIN_DAYS: Record<string, number> = { mismatch: 3, ebay_case: 2, dispute: 3, payment: 3 };
+//   label       2  "Called the carrier" (0229): USPS/UPS usually answer a trace
+//                  inside two days; no scan by then and it is due again.
+const CHECKIN_DAYS: Record<string, number> = { mismatch: 3, ebay_case: 2, dispute: 3, payment: 3, label: 2 };
 // PAYMENTS RUN ON THE CARD'S CLOCK (0119). An authorized order shows this many
 // Chicago days before its authorization runs out — day 5 of Shopify's 7 — so a
 // manager has two mornings to fulfil it or cancel it. Earlier than that it is
@@ -956,6 +958,80 @@ async function checkPartialRefund(it: any, shopRow: any): Promise<{ outcome: str
   }
 }
 
+// ---------------------------------------------------------------------------
+// DOES EBAY SHOW THE TRACKING WE ACTUALLY SHIPPED ON? (0227 — Ethan,
+// 2026-12-04: "if we ever print a shipping label for an item and void that
+// label and then make a new one, eBay does not grab the new label. It grabs the
+// original voided one, which then shows the customers that it's never even
+// been shipped".) So on every OPEN INR we compare the tracking on eBay's
+// request with the Shopify order's live fulfillments. Cancelled fulfillments —
+// which is what a voided Shopify label leaves — are left out of "live", and an
+// eBay number found among THEM is said so in words: that is the voided label.
+//   match     eBay's number is on a live Shopify fulfillment
+//   mismatch  it isn't (or eBay has none and Shopify does) — give eBay the
+//             live tracking on the request today (baseState, note tracking_mismatch)
+//   unknown   nothing to compare: no Shopify order, no Shopify tracking yet
+// Read-only, like the rest. A read that FAILS returns null and decides nothing;
+// the next sweep tries again. Shopify hides orders over ~60 days old from our
+// tokens (shopify-60-day-order-window), which an INR almost never is.
+// ---------------------------------------------------------------------------
+const SHOPIFY_TRACKING_FOR_EBAY_QL = `query ($q: String!) {
+  orders(first: 5, query: $q) {
+    edges { node {
+      name sourceIdentifier tags
+      customAttributes { key value }
+      fulfillments(first: 10) { status trackingInfo(first: 5) { number company } }
+    } }
+  }
+}`;
+const normTrack = (s: unknown) => String(s ?? "").replace(/[^0-9A-Z]/gi, "").toUpperCase();
+// USPS numbers are sometimes written with the 420+ZIP routing prefix in front,
+// so a long number that ends with the other counts as the same parcel.
+const sameTrack = (a: string, b: string) => !!a && !!b &&
+  (a === b || (Math.min(a.length, b.length) >= 12 && (a.endsWith(b) || b.endsWith(a))));
+const DEAD_FULFILLMENT = /CANCEL|ERROR|FAIL/i;
+async function checkInrTracking(it: any, shopRow: any): Promise<{ tracking_check: string; tracking_check_detail: string; shopify_tracking: string | null } | null> {
+  const order = String(it.order_no || "");
+  const unknown = (why: string) => ({ tracking_check: "unknown", tracking_check_detail: why, shopify_tracking: null });
+  if (!EBAY_ORDER_NO.test(order)) return unknown("no eBay order number to find the Shopify order");
+  if (!shopRow?.access_token) return null;
+  try {
+    const d = await shopifyRead(shopRow.shop, shopRow.access_token, SHOPIFY_TRACKING_FOR_EBAY_QL, { q: order });
+    // Shopify's search is fuzzy — only an order that really carries this eBay number counts.
+    const nodes = ((d?.orders?.edges || []) as any[]).map((e) => e.node).filter((n: any) =>
+      String(n.sourceIdentifier || "") === order
+      || (n.tags || []).some((t: string) => String(t).includes(order))
+      || (n.customAttributes || []).some((a: any) => String(a.value || "").includes(order)));
+    if (!nodes.length) return unknown("couldn't find the Shopify order");
+    const live: { number: string; company: string }[] = [];
+    const dead: string[] = [];
+    for (const n of nodes) for (const f of n.fulfillments || []) {
+      for (const t of f.trackingInfo || []) {
+        if (!t?.number) continue;
+        if (DEAD_FULFILLMENT.test(String(f.status || ""))) dead.push(normTrack(t.number));
+        else live.push({ number: String(t.number), company: String(t.company || "") });
+      }
+    }
+    const names = nodes.map((n: any) => n.name).join(", ");
+    const shopList = live.map((t) => `${t.company ? t.company + " " : ""}${t.number}`).join(", ");
+    if (!live.length) return unknown(`Shopify (${names}) has no tracking on it yet`);
+    const ebay = normTrack(it.tracking_number);
+    const ebayWords = ebay ? `${it.tracking_carrier ? it.tracking_carrier + " " : ""}${it.tracking_number}` : "";
+    if (!ebay) {
+      return { tracking_check: "mismatch", shopify_tracking: shopList,
+        tracking_check_detail: `eBay shows no tracking on this order; Shopify (${names}) shipped it on ${shopList}` };
+    }
+    if (live.some((t) => sameTrack(ebay, normTrack(t.number)))) {
+      return { tracking_check: "match", shopify_tracking: shopList, tracking_check_detail: `eBay and Shopify (${names}) both show ${ebayWords}` };
+    }
+    const voided = dead.some((x) => sameTrack(ebay, x));
+    return { tracking_check: "mismatch", shopify_tracking: shopList,
+      tracking_check_detail: `eBay shows ${ebayWords}${voided ? " — a label that was voided in Shopify" : ""}; Shopify (${names}) shipped it on ${shopList}` };
+  } catch {
+    return null;
+  }
+}
+
 async function credsFor(sb: any, store: string) {
   const [{ data: e }, { data: shops }] = await Promise.all([
     sb.from("ebay_stores").select("store_code,refresh_token,scopes,environment").eq("store_code", store).maybeSingle(),
@@ -1332,6 +1408,147 @@ async function sweepPayments(sb: any, store: string, shopRow: any) {
   }
 }
 
+// ===========================================================================
+// NOT SCANNED (0229 — Ethan, 2026-12-05). A shipping label the carrier never
+// scanned. OVL shipped an order USPS never scanned; the buyer, seeing a label
+// with no movement, decided we never sent it and left bad reviews. Shopify
+// follows the carrier on every Shopify Shipping label: `inTransitAt` at the
+// first scan, `deliveredAt` at delivery. Neither, 24 hours after the label
+// (Sundays not counted — scanDueAt), is a parcel to ask the carrier about.
+//
+// Read-only. Recent orders are read for late unscanned labels; a label already
+// on the list is re-read BY ID every sweep, however old, until the carrier scans
+// it or the label is voided — the search window must never be what closes one.
+// Only carriers Shopify tracks: a hand-typed "Other" number never gets a scan,
+// and listing it would be a row nobody can clear.
+// ===========================================================================
+const LABEL_WINDOW_DAYS = 14;      // labels this new are looked for; older open ones are re-read by id
+const LABEL_PAGES = 10;            // 100 orders a page; OVL ships ~30 a day
+const LABEL_CARRIER = /USPS|UPS|FEDEX|DHL/i;
+const LABEL_FIELDS = `
+  legacyResourceId name createdAt cancelledAt
+  totalPriceSet { shopMoney { amount currencyCode } }
+  lineItems(first: 1) { nodes { title } }
+  fulfillments(first: 10) {
+    id legacyResourceId status displayStatus createdAt inTransitAt deliveredAt
+    trackingInfo(first: 1) { company number url }
+  }`;
+const LABEL_QL = `query ($after: String, $q: String!) {
+  orders(first: 100, after: $after, sortKey: CREATED_AT, reverse: true, query: $q) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ${LABEL_FIELDS} }
+  }
+}`;
+const LABEL_BY_ID_QL = `query ($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on Fulfillment {
+    id legacyResourceId status displayStatus inTransitAt deliveredAt
+    trackingInfo(first: 1) { company number url }
+  } }
+}`;
+// 24 hours from the label, Chicago Sundays not counted (Ethan's pick: USPS
+// doesn't collect Sunday, so a Saturday label is late Monday afternoon).
+// Walked in 15-minute steps — exact enough, and only run on unscanned labels.
+const CHI_WEEKDAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short" });
+function scanDueAt(labelIso: string): string {
+  let t = Date.parse(labelIso);
+  let left = 24 * 60;
+  while (left > 0) {
+    if (CHI_WEEKDAY.format(new Date(t)) !== "Sun") left -= 15;
+    t += 15 * 60_000;
+  }
+  return new Date(t).toISOString();
+}
+const isLiveLabel = (f: any) => !!f && String(f.status || "") === "SUCCESS"
+  && !!f.trackingInfo?.[0]?.number && LABEL_CARRIER.test(String(f.trackingInfo?.[0]?.company || ""));
+function mapLabel(o: any, f: any, store: string) {
+  const t = f.trackingInfo?.[0] || {};
+  return {
+    label_key: `${store}:${f.legacyResourceId}`, store_code: store,
+    order_id: String(o.legacyResourceId), order_name: o.name ?? null, fulfillment_id: f.id,
+    item_title: o.lineItems?.nodes?.[0]?.title ?? null,
+    amount: num(o.totalPriceSet?.shopMoney?.amount), currency: o.totalPriceSet?.shopMoney?.currencyCode ?? null,
+    carrier: t.company ? String(t.company).replace(/®/g, "") : null,
+    tracking_number: t.number ?? null, tracking_url: t.url ?? null,
+    label_at: f.createdAt, due_at: scanDueAt(f.createdAt),
+    display_status: f.displayStatus ?? null,
+    first_scan_at: f.inTransitAt ?? null, delivered_at: f.deliveredAt ?? null,
+  };
+}
+
+async function sweepLabels(sb: any, store: string, shopRow: any) {
+  const nowIso = new Date().toISOString();
+  const now = Date.now();
+  const done = async (ok: boolean, detail: string, count = 0) => {
+    await sb.from("unscanned_label_sync").upsert(
+      { store_code: store, synced_at: nowIso, ok, detail }, { onConflict: "store_code" });
+    return { ok, count, detail };
+  };
+  try {
+    if (!shopRow?.access_token) throw new Error("no Shopify credentials");
+    // Orders a week older than the label window: an order can wait days to ship.
+    const since = new Date(now - (LABEL_WINDOW_DAYS + 7) * 86_400_000).toISOString().slice(0, 10);
+    const q = `created_at:>=${since} AND (fulfillment_status:shipped OR fulfillment_status:partial) AND -status:cancelled`;
+    const labelFrom = now - LABEL_WINDOW_DAYS * 86_400_000;
+    const late: any[] = [];
+    let after: string | null = null, labels = 0;
+    for (let page = 0; page < LABEL_PAGES; page++) {
+      const d = await shopifyRead(shopRow.shop, shopRow.access_token, LABEL_QL, { after, q });
+      for (const o of d?.orders?.nodes || []) {
+        if (!o?.legacyResourceId || o.cancelledAt) continue;
+        for (const f of o.fulfillments || []) {
+          if (!isLiveLabel(f) || Date.parse(f.createdAt) < labelFrom) continue;
+          labels++;
+          if (f.inTransitAt || f.deliveredAt) continue;
+          const row = mapLabel(o, f, store);
+          if (Date.parse(row.due_at) <= now) late.push(row);
+        }
+      }
+      if (!d?.orders?.pageInfo?.hasNextPage) break;
+      after = d.orders.pageInfo.endCursor;
+    }
+
+    const keys = late.map((r) => r.label_key);
+    if (late.length) {
+      const { data: prior } = await sb.from("unscanned_labels").select("label_key,first_seen").in("label_key", keys);
+      const seenBy: Record<string, string> = Object.fromEntries((prior || []).map((p: any) => [p.label_key, p.first_seen]));
+      const { error } = await sb.from("unscanned_labels").upsert(late.map((r) => ({
+        ...r, is_open: true, closed_at: null, outcome: null,
+        first_seen: seenBy[r.label_key] || nowIso, last_synced: nowIso })), { onConflict: "label_key" });
+      if (error) return await done(false, `save: ${error.message}`, late.length);
+    }
+
+    // Every open one the search did not just re-find, read by id: scanned,
+    // delivered or voided closes it; still nothing keeps it open, however old.
+    let closed = 0;
+    const { data: open } = await sb.from("unscanned_labels").select("label_key,fulfillment_id")
+      .eq("store_code", store).eq("is_open", true);
+    const recheck = (open || []).filter((r: any) => !keys.includes(r.label_key));
+    for (let i = 0; i < recheck.length; i += 50) {
+      const batch = recheck.slice(i, i + 50);
+      const d = await shopifyRead(shopRow.shop, shopRow.access_token, LABEL_BY_ID_QL, { ids: batch.map((r: any) => r.fulfillment_id) });
+      const nodes = (d?.nodes || []).filter(Boolean);
+      for (const r of batch) {
+        const f = nodes.find((n: any) => n.id === r.fulfillment_id);
+        const outcome = !f ? "gone"
+          : String(f.status || "") !== "SUCCESS" ? "voided"
+          : f.deliveredAt ? "delivered" : f.inTransitAt ? "scanned" : null;
+        if (!outcome) {
+          await sb.from("unscanned_labels").update({ display_status: f.displayStatus ?? null, last_synced: nowIso }).eq("label_key", r.label_key);
+          continue;
+        }
+        await sb.from("unscanned_labels").update({
+          is_open: false, closed_at: nowIso, outcome, last_synced: nowIso,
+          ...(f ? { display_status: f.displayStatus ?? null, first_scan_at: f.inTransitAt ?? null, delivered_at: f.deliveredAt ?? null } : {}),
+        }).eq("label_key", r.label_key);
+        closed++;
+      }
+    }
+    return await done(true, `${labels} labels read, ${late.length} not scanned${closed ? `, ${closed} scanned since` : ""}`, late.length);
+  } catch (e) {
+    return await done(false, String((e as any)?.message ?? e).slice(0, 200));
+  }
+}
+
 async function sweepStore(sb: any, ebayRow: any) {
   const store = ebayRow.store_code;
   const host = EBAY_HOSTS[ebayRow.environment as string] || EBAY_HOSTS.production;
@@ -1494,6 +1711,29 @@ async function sweepStore(sb: any, ebayRow: any) {
     notes.push(`partial refunds ${matched}/${partials.length} match Shopify${unsaved ? `; ${unsaved} not saved` : ""}`);
   }
 
+  // Tracking on open INRs (0227, checkInrTracking). After the detail pass, so
+  // eBay's tracking is today's. Re-read every sweep until it matches: a manager
+  // who gives eBay the new tracking clears the card on the next read. One
+  // eBay already calls delivered can't be on a voided label, so it is skipped.
+  const { data: openInrs } = await sb.from("ebay_cases")
+    .select("case_key,kind,case_type,order_no,tracking_number,tracking_carrier,tracking_status")
+    .eq("store_code", store).eq("is_open", true).in("kind", ["inquiry", "case"])
+    .or("tracking_check.is.null,tracking_check.neq.match")
+    .limit(DETAIL_PER_SWEEP);
+  const toTrack = (openInrs || []).filter((c: any) => isInr(c) && !isDelivered(c) && !isEbayIntl(c));
+  if (toTrack.length) {
+    const { shopRow } = await credsFor(sb, store);
+    let off = 0, unread = 0;
+    for (const c of toTrack) {
+      const r = await checkInrTracking(c, shopRow);
+      if (!r) { unread++; continue; }
+      const { error } = await sb.from("ebay_cases").update({ ...r, tracking_checked_at: nowIso }).eq("case_key", c.case_key);
+      if (error) { unread++; continue; }
+      if (r.tracking_check === "mismatch") off++;
+    }
+    notes.push(`INR tracking ${toTrack.length - unread} checked, ${off} don't match Shopify${unread ? `; ${unread} unread` : ""}`);
+  }
+
   const detail = notes.join("; ");
   await sb.from("ebay_case_sync").upsert(
     { store_code: store, synced_at: nowIso, ok: !failed, detail }, { onConflict: "store_code" });
@@ -1520,9 +1760,13 @@ async function sync(sb: any, stores: string[], force: boolean) {
   const { data: lastP } = await sb.from("unpaid_order_sync").select("*").in("store_code", stores);
   const pBy: Record<string, any> = Object.fromEntries((lastP || []).map((r: any) => [r.store_code, r]));
   const dueP = stores.filter((s) => isDue(pBy[s]));
+  // Not Scanned (0229): Shopify-only too, on its own clock for the same reason.
+  const { data: lastL } = await sb.from("unscanned_label_sync").select("*").in("store_code", stores);
+  const lBy: Record<string, any> = Object.fromEntries((lastL || []).map((r: any) => [r.store_code, r]));
+  const dueL = stores.filter((s) => isDue(lBy[s]));
 
   const out: Record<string, any> = {};
-  const touched = [...new Set([...due, ...dueD, ...dueP])];
+  const touched = [...new Set([...due, ...dueD, ...dueP, ...dueL])];
   if (!touched.length) return { swept: out, skipped: stores };
 
   const { data: ebayRows } = await sb.from("ebay_stores")
@@ -1558,6 +1802,7 @@ async function sync(sb: any, stores: string[], force: boolean) {
     }
     // Records its own state and never throws, like the dispute read.
     if (dueP.includes(s)) out[s] = { ...(out[s] || {}), payments: await sweepPayments(sb, s, shopFor(s)) };
+    if (dueL.includes(s)) out[s] = { ...(out[s] || {}), labels: await sweepLabels(sb, s, shopFor(s)) };
   }));
   return { swept: out, skipped: stores.filter((s) => !touched.includes(s)) };
 }
@@ -1672,6 +1917,13 @@ function factCheckRaw(type: string, it: any, review: any): { ok: boolean; why: s
     return { ok: false, why: missedWindow(type, it)
       ? `${site} still shows no response from us, and the window to send one has closed`
       : `${site} still shows no response from us` };
+  }
+  // A label resolved while the carrier still shows no scan (found it in the
+  // store, re-shipped on a new label) has nothing on Shopify to back it: the DM's.
+  if (type === "label") {
+    if (!it.is_open) return ok;
+    return { ok: false, kind: "unverifiable",
+      why: `${it.carrier || "The carrier"} still hasn't scanned this label, so nothing shows it left the store` };
   }
   if (type === "payment") {
     if (!it.is_open || !(Number(it.amount) > 0)) return ok;
@@ -1800,6 +2052,8 @@ function stateOf(type: string, it: any, review: any, ctx: any): StateOut {
 function hushOf(type: string, it: any, s: StateOut, ctx: any): string | null {
   if (!NEED_STATES.includes(s.state)) return null;
   if (s.dm && s.dm.kind === "not_done") return null;
+  // Wrong tracking on eBay is ours to fix even when our last word is eBay's latest (0227).
+  if (s.note === "tracking_mismatch") return null;
   if (s.note === "missed_window" && type !== "payment") return "missed_window";
   if (type === "ebay_case" && it.is_open && it.kind !== "return" && !ctx.awaiting(it) && it.seller_replied_at) {
     if (it.kind === "case") return "replied";
@@ -1848,6 +2102,7 @@ function urgencyOf(type: string, it: any, s: StateOut, hush: string | null, ctx:
   const today = ctx.today;
   const every = { urgency: "today" as const, due_day: today };
   if (s.state === "needs_claim" || REFUND_ROUTE_NOTES.includes(s.note || "")) return every;
+  if (s.note === "tracking_mismatch") return every;   // 0227: today, whatever eBay's date says
   if (s.dm && (s.dm.status === "denied" || s.dm.kind === "not_done")) return every;
   const by = (day: string, lead = 0) => day
     ? { urgency: (day <= addDays(today, lead) ? "today" : "open") as "today" | "open", due_day: day }
@@ -1932,6 +2187,22 @@ function baseState(type: string, it: any, review: any, ctx: any): StateOut {
     }
     return { state: "due", due_on: today, note: "missed_window" };
   }
+  // A LABEL THE CARRIER NEVER SCANNED (0229). It is late the moment it is on
+  // the list (sweepLabels only adds one past scanDueAt), so there is no "too new
+  // to show" wait: due today, every day, until the carrier scans it — which
+  // clears it by itself — or a manager calls the carrier. "Called the carrier"
+  // is the check-in (note required, enforced on the POST): quiet for
+  // CHECKIN_DAYS.label, then due again if there is still no scan. A resolution
+  // only gets here once the DM confirmed it (factCheckRaw sends it there).
+  if (type === "label") {
+    if (!it.is_open) return { state: "settled", due_on: null, note: it.outcome || undefined };
+    if (review?.status === "resolved") return { state: "resolved", due_on: null };
+    if (review?.status === "still_open") {
+      const back = addDays(chicagoDay(review.updated_at), CHECKIN_DAYS.label);
+      if (today < back) return { state: "checked", due_on: back, note: "carrier_called" };
+    }
+    return { state: "due", due_on: today, note: "not_scanned" };
+  }
   if (type === "ebay_case" && isEbayIntl(it)) return { state: "settled", due_on: null, note: "ebay_international" };
   const claim = ctx.claimFor(type, it);
   if (type === "ebay_case" && isInr(it)) {
@@ -1944,6 +2215,15 @@ function baseState(type: string, it: any, review: any, ctx: any): StateOut {
     // and we never paid out, so no money is anywhere but with us.
     if (it.outcome !== "refunded" && isDelivered(it)) {
       return { state: "settled", due_on: null, note: "delivered before the refund was due" };
+    }
+    // EBAY IS SHOWING THE WRONG TRACKING (0227, checkInrTracking). Usually a
+    // voided label eBay kept, so the buyer sees a parcel that never shipped.
+    // Today's job the moment the INR opens, every day until eBay has the live
+    // tracking (the next read matches) or eBay closes it. Ahead of the quiet
+    // rule and of "needs a reply": giving eBay the tracking IS the reply, and no
+    // check-in can snooze it — this returns before the check-in logic below.
+    if (it.is_open && it.outcome !== "refunded" && it.tracking_check === "mismatch") {
+      return { state: "due", due_on: today, note: "tracking_mismatch" };
     }
     if (it.outcome === "refunded") {
       // A resolution only gets this far once the fact check agreed with it or
@@ -2082,13 +2362,13 @@ function baseState(type: string, it: any, review: any, ctx: any): StateOut {
 
 async function list(sb: any, stores: string[], opts: { includeWaiting?: boolean } = {}) {
   const recent = daysAgoIso(RECENT_DAYS);
-  const [mm, cs, rv, ev, sy, ln, cl, dp, el, ds, up, us] = await Promise.all([
+  const [mm, cs, rv, ev, sy, ln, cl, dp, el, ds, up, us, ul, uls] = await Promise.all([
     sb.from("refund_mismatch_state").select("*").in("store_code", stores)
       .or(`resolved_at.is.null,resolved_at.gte.${recent}`),
     // A refunded INR stays in the read however old it is: until it has a claim
     // it is money we have not chased.
     sb.from("ebay_cases")
-      .select("case_key,store_code,kind,case_type,return_id,ebay_id,order_id,order_no,item_id,item_title,buyer,reason,ebay_status,is_open,amount,currency,opened_at,respond_by,closed_at,outcome,outcome_detail,tracking_number,tracking_carrier,tracking_status,tracking_at,seller_replied_at,buyer_acted_at,first_seen,last_synced")
+      .select("case_key,store_code,kind,case_type,return_id,ebay_id,order_id,order_no,item_id,item_title,buyer,reason,ebay_status,is_open,amount,currency,opened_at,respond_by,closed_at,outcome,outcome_detail,tracking_number,tracking_carrier,tracking_status,tracking_at,tracking_check,tracking_check_detail,shopify_tracking,tracking_checked_at,seller_replied_at,buyer_acted_at,first_seen,last_synced")
       .in("store_code", stores).or(`is_open.eq.true,closed_at.gte.${recent},outcome.eq.refunded`),
     sb.from("hold_reviews").select("*").in("store_code", stores),
     sb.from("hold_review_events").select("*").in("store_code", stores)
@@ -2116,8 +2396,13 @@ async function list(sb: any, stores: string[], opts: { includeWaiting?: boolean 
       .select("order_key,store_code,order_id,order_name,source_name,item_title,unfulfilled_items,total,outstanding,capturable,capturable_amount,received,amount,currency,financial_status,fulfillment_status,ordered_at,auth_expires_at,is_open,closed_at,outcome,first_seen,last_synced")
       .in("store_code", stores).or(`is_open.eq.true,closed_at.gte.${recent}`),
     sb.from("unpaid_order_sync").select("*").in("store_code", stores),
+    // Not Scanned (0229): open however old — a parcel with no scan does not stop
+    // being lost because it has been ignored — plus recently cleared ones.
+    sb.from("unscanned_labels").select("*")
+      .in("store_code", stores).or(`is_open.eq.true,closed_at.gte.${recent}`),
+    sb.from("unscanned_label_sync").select("*").in("store_code", stores),
   ]);
-  for (const r of [mm, cs, rv, ev, sy, ln, cl, dp, el, ds, up, us]) if (r.error) throw new Error(r.error.message);
+  for (const r of [mm, cs, rv, ev, sy, ln, cl, dp, el, ds, up, us, ul, uls]) if (r.error) throw new Error(r.error.message);
   const emailedKeys = new Set((el.data || []).map((r: any) => `${r.item_type}|${r.item_key}`));
   // First day each item went out on a 4pm mail — see DUE_ALERT_DONE.
   const nudgedOn: Record<string, string> = {};
@@ -2221,7 +2506,7 @@ async function list(sb: any, stores: string[], opts: { includeWaiting?: boolean 
   }
   const caseRows = (cs.data || []).filter((c: any) => !folded.has(c.case_key));
 
-  const waiting: Record<string, number> = { mismatch: 0, ebay_case: 0, dispute: 0, payment: 0 };
+  const waiting: Record<string, number> = { mismatch: 0, ebay_case: 0, dispute: 0, payment: 0, label: 0 };
   const build = (type: string, it: any, key: string) => {
     // A check-in made on the return before it escalated carries onto the case
     // until someone acts on the case itself.
@@ -2318,6 +2603,12 @@ async function list(sb: any, stores: string[], opts: { includeWaiting?: boolean 
       (b.capturable ? 1 : 0) - (a.capturable ? 1 : 0)
       || String(a.capturable ? a.auth_expires_at || "9999" : a.ordered_at || "")
            .localeCompare(String(b.capturable ? b.auth_expires_at || "9999" : b.ordered_at || "")));
+  // Oldest label first: the longer a parcel has gone unscanned, the likelier it
+  // is lost, and the likelier the buyer has started to wonder.
+  const labels = (ul.data || [])
+    .map((l: any) => build("label", l, l.label_key)).filter(keep("label"))
+    .sort((a: any, b: any) => (b.is_open ? 1 : 0) - (a.is_open ? 1 : 0)
+      || String(a.label_at || "").localeCompare(String(b.label_at || "")));
   const cases = caseRows
     .filter((c: any) => !(isInr(c) && String(c.opened_at || "") < INR_FROM))   // see INR_FROM
     .map((c: any) => build("ebay_case", c, c.case_key)).filter(keep("ebay_case"));
@@ -2413,6 +2704,9 @@ async function list(sb: any, stores: string[], opts: { includeWaiting?: boolean 
   queueFrom("ebay_case", cases, (x) => x.case_key);
   queueFrom("payment", payments, (x) => x.order_key);
   queueFrom("mismatch", mismatches, (x) => x.issue_key);
+  // Not on the feed card (alertFrom) — Ethan chose the two mails for these —
+  // but a resolution with no scan behind it still needs the DM.
+  queueFrom("label", labels, (x) => x.label_key);
   // RETURNED BUT NOT BACK IN STOCK (Ethan, 2026-11-14: "any resolutions to
   // confirm on the returns not in stock report also just go in the need confirm
   // on claims and disputes"). A manager's Never Came Back mark (0179) is the same
@@ -2442,8 +2736,8 @@ async function list(sb: any, stores: string[], opts: { includeWaiting?: boolean 
   return {
     dueAlerts, dmQueue,
     rollout: ROLLOUT_STORES, stores, today: ctx.today, monthEnd: ctx.monthEnd,
-    mismatches, cases, claims, disputes, payments, waiting,
-    sync: sy.data || [], disputeSync: ds.data || [], paymentSync: us.data || [],
+    mismatches, cases, claims, disputes, payments, labels, waiting,
+    sync: sy.data || [], disputeSync: ds.data || [], paymentSync: us.data || [], labelSync: uls.data || [],
     timers: CHECKIN_DAYS, firstShowDays: FIRST_SHOW_DAYS, minReason: MIN_REASON,
     resolutionGraceDays: RESOLUTION_GRACE_DAYS, claimAgeDays: CLAIM_AGE_DAYS,
     paymentWarnDays: PAYMENT_WARN_DAYS,
@@ -2454,7 +2748,8 @@ async function itemStore(sb: any, type: string, key: string): Promise<string | n
   const [table, col] = type === "mismatch" ? ["refund_mismatch_state", "issue_key"]
     : type === "ebay_case" ? ["ebay_cases", "case_key"]
     : type === "dispute" ? ["payment_disputes", "dispute_key"]
-    : type === "payment" ? ["unpaid_orders", "order_key"] : ["", ""];
+    : type === "payment" ? ["unpaid_orders", "order_key"]
+    : type === "label" ? ["unscanned_labels", "label_key"] : ["", ""];
   if (!table) return null;
   const { data } = await sb.from(table).select("store_code").eq(col, key).maybeSingle();
   return data?.store_code ?? null;
@@ -2522,7 +2817,7 @@ Deno.serve(async (req) => {
       if (!asked.length) return json({ success: false, error: "pass ?stores=OVL,LEE" }, 400);
       const preview = ops && url.searchParams.get("preview") === "1";
       const stores = preview ? asked : rolledOut(asked);
-      if (!stores.length) return json({ success: true, rollout: ROLLOUT_STORES, stores: [], mismatches: [], cases: [], claims: [], payments: [], waiting: {}, sync: [], dueAlerts: [] });
+      if (!stores.length) return json({ success: true, rollout: ROLLOUT_STORES, stores: [], mismatches: [], cases: [], claims: [], payments: [], labels: [], waiting: {}, sync: [], dueAlerts: [] });
       // The feed card's poll: the same read, without the lists it never draws.
       if (action === "alerts") {
         const l = await list(sb, stores);
@@ -2612,6 +2907,12 @@ Deno.serve(async (req) => {
       }
       if (status === "resolved" && (note || "").length < MIN_REASON) {
         return json({ success: false, error: `Say why it's resolved (at least ${MIN_REASON} characters).` }, 400);
+      }
+      // "Called the carrier" (0229) is the check-in, and what they were told is
+      // the whole point of it — the next person to pick it up needs the claim
+      // number or the answer, not just that somebody rang.
+      if (status === "still_open" && type === "label" && (note || "").length < MIN_REASON) {
+        return json({ success: false, error: `Say what the carrier told you (at least ${MIN_REASON} characters).` }, 400);
       }
       // A REFUNDED INR USED TO BE CLOSABLE ONLY BY A CLAIM. Since 0164 a note
       // is accepted — the device came back, eBay paid it back, it never left

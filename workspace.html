@@ -9,7 +9,7 @@
        styles.css (loaded next) restores their display:flex + off-canvas positioning. */
     .goals-side-panel, .checklist-side-panel { display: none; }
   </style>
-  <link rel="stylesheet" href="styles.css?v=20261203z">
+  <link rel="stylesheet" href="styles.css?v=20261205f">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <!-- Home-screen app + phone alerts (Alerts Hub, 2026-11-20). iOS reads the apple-* tags, Android the manifest. -->
   <link rel="manifest" href="manifest.json">
@@ -23,7 +23,7 @@
   <!-- SheetJS: parses the DM's variance-report Excel upload client-side.
        Vendored locally — the CDN copy kept getting blocked on some networks. -->
   <script src="xlsx.full.min.js?v=0.18.5"></script>
-  <script src="speeks.js?v=20261203z" defer></script>
+  <script src="speeks.js?v=20261206a" defer></script>
 </head>
 <body class="preload">
 
@@ -624,6 +624,14 @@
                   </div>
               </div>
               <div class="ws-head-controls">
+                  <!-- The status line ("Replies due…", "All replies in"…) sits LEFT of
+                       the pickers on purpose: its width changes with every period,
+                       and on the right it shoved both dropdowns sideways each time
+                       you switched reports (Ethan, 2026-12-05). The row packs to the
+                       right, so whatever is left of the pickers can grow or shrink
+                       without moving them. -->
+                  <span id="vr-subtitle" class="ws-head-meta"></span>
+                  <select id="vr-year-select" class="kpi-select" onchange="vrOnYearChange()" style="display:none;" aria-label="Year"></select>
                   <select id="vr-period-select" class="kpi-select" onchange="vrOnPeriodChange()" style="display:none;"></select>
                   <select id="vr-store-select" class="kpi-select dynamic-module-block role-district-manager" onchange="vrOnStoreChange()" style="display:none;">
                       <option value="OVL">OVL</option>
@@ -632,7 +640,6 @@
                       <option value="MPL">MPL</option>
                       <option value="BAL">BAL</option>
                   </select>
-                  <span id="vr-subtitle" class="ws-head-meta"></span>
                   <button id="vr-edit-btn" class="kpi-update-trigger-btn" style="display:none;" onclick="vrStartEdit()">✏️ Edit</button>
                   <button id="vr-save-btn" class="kpi-save-section-btn" style="display:none;" onclick="vrSaveEdits(this)">Save</button>
                   <button id="vr-edit-cancel-btn" class="kpi-cancel-btn" style="display:none;" onclick="vrCancelEdit()">Cancel</button>
@@ -700,6 +707,7 @@
                       <button id="claims-tab-returns" class="tab-btn" onclick="switchClaimsTab('returns')">Returns<span id="hold-mgr-badge-returns" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                       <button id="claims-tab-cases" class="tab-btn" onclick="switchClaimsTab('cases')">Cases &amp; Disputes<span id="hold-mgr-badge-cases" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                       <button id="claims-tab-payments" class="tab-btn" onclick="switchClaimsTab('payments')">Payments<span id="hold-mgr-badge-payments" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
+                      <button id="claims-tab-scans" class="tab-btn" onclick="switchClaimsTab('scans')">Not Scanned<span id="hold-mgr-badge-scans" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                   </div>
               </div>
 
@@ -787,6 +795,10 @@
                       <div style="font-size:12px; color:#64748b; margin-bottom:10px;">Shopify orders we haven't been paid for: a card about to run out before the order ships, or one that already has. Charge or cancel it on Shopify; if the card can't be charged any more, collect another way and say what happened here.</div>
                       <div id="hold-mgr-payments"></div>
                   </div>
+                  <div id="claims-panel-scans" style="display:none;">
+                      <div style="font-size:12px; color:#64748b; margin-bottom:10px;">Parcels the carrier hasn't scanned 24 hours after the label was made (Sundays don't count). The buyer sees a label that never shipped. Call USPS or UPS with the tracking number, then check it in with what they said. A carrier scan clears it by itself.</div>
+                      <div id="hold-mgr-scans"></div>
+                  </div>
               </div>
 
               <div class="manage-footer" id="claimsFooter" style="display:none;">
@@ -803,6 +815,7 @@
                       <button id="ov-tab-returns" class="tab-btn" onclick="switchOversightTab('returns')">Returns<span id="hold-ov-badge-returns" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                       <button id="ov-tab-cases" class="tab-btn" onclick="switchOversightTab('cases')">Cases &amp; Disputes<span id="hold-ov-badge-cases" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                       <button id="ov-tab-payments" class="tab-btn" onclick="switchOversightTab('payments')">Payments<span id="hold-ov-badge-payments" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
+                      <button id="ov-tab-scans" class="tab-btn" onclick="switchOversightTab('scans')">Not Scanned<span id="hold-ov-badge-scans" style="display:none; margin-left:5px; min-width:16px; padding:1px 5px; border-radius:999px; background:var(--red-alert); color:#fff; font-size:10px; font-weight:900; line-height:14px; text-align:center;"></span></button>
                   </div>
               </div>
               <div class="manage-content">
@@ -812,6 +825,7 @@
                   <div id="ov-panel-returns" style="display:none;"><div id="hold-ov-returns"></div></div>
                   <div id="ov-panel-cases" style="display:none;"><div id="hold-ov-cases"></div></div>
                   <div id="ov-panel-payments" style="display:none;"><div id="hold-ov-payments"></div></div>
+                  <div id="ov-panel-scans" style="display:none;"><div style="font-size:12px; color:#64748b; margin-bottom:10px;">Parcels the carrier hasn't scanned 24 hours after the label was made (Sundays don't count), across every store. The store calls USPS or UPS and checks it in with what they said; a carrier scan clears it by itself.</div><div id="hold-ov-scans"></div></div>
               </div>
             </div>
           </div>
@@ -1296,8 +1310,8 @@
         <span class="tool-head-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></span>
         <div class="tool-head-titles">
           <span class="tool-head-eyebrow">SPEEKS Tools</span>
-          <span class="tool-head-title">Recycle Inventory</span>
-          <span class="tool-head-sub">Log recycled units for pickup and review.</span>
+          <span class="tool-head-title">Shrinkage Report</span>
+          <span class="tool-head-sub">Log inventory shrinkage for review.</span>
         </div>
       </div>
       <button class="modal-close-btn" onclick="closeAllModals()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
@@ -1343,7 +1357,7 @@
                 placeholder="What is the item, and why is it being recycled out of inventory?"></textarea>
             <div class="box-order-disclaimer">
                 This request is logged under your store and reconciled by SPEEKS at the end of the month.
-                Make sure the SKU, cost, and quantity match what is actually recycled out of inventory.
+                Make sure the SKU, cost, and quantity match what is actually lost to shrinkage.
             </div>
         </div>
 
@@ -1620,7 +1634,7 @@
     <div class="tools-group dynamic-module-block role-district-manager role-ceo role-manager role-owner-manager role-assistant-manager">
       <div class="tools-group-label">Orders</div>
       <a class="tools-item dynamic-module-flex role-district-manager role-ceo role-manager role-owner-manager" data-feature="tool-box-order" onclick="_closeToolsPanel(); toggleBoxOrder();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></span>Box Order</a>
-      <a class="tools-item dynamic-module-flex role-district-manager role-ceo role-manager role-owner-manager role-assistant-manager" data-feature="tool-recycle-inventory" onclick="_closeToolsPanel(); toggleRecycleInventory();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></span>Recycle Inventory</a>
+      <a class="tools-item dynamic-module-flex role-district-manager role-ceo role-manager role-owner-manager role-assistant-manager" data-feature="tool-recycle-inventory" onclick="_closeToolsPanel(); toggleRecycleInventory();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></span>Shrinkage Report</a>
       <a class="tools-item dynamic-module-flex role-district-manager role-manager role-assistant-manager" data-mobile="hide" data-tablet="show" data-feature="tool-preferred-request" onclick="_closeToolsPanel(); togglePreferredPurchases();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V6a3 3 0 0 1 6 0v5"/><path d="M4 11h16l-1.2 9.2A2 2 0 0 1 16.8 22H7.2a2 2 0 0 1-2-1.8z"/></svg></span><span class="pl-tool-label">Preferred Purchases</span></a>
       <a class="tools-item dynamic-module-flex role-owner-manager" data-mobile="hide" data-tablet="show" data-feature="tool-preferred-approve" onclick="_closeToolsPanel(); openPreferredOwner();"><span class="tools-item-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V6a3 3 0 0 1 6 0v5"/><path d="M4 11h16l-1.2 9.2A2 2 0 0 1 16.8 22H7.2a2 2 0 0 1-2-1.8z"/><polyline points="9 15 11 17 15 13"/></svg></span><span class="pl-tool-label">Preferred Purchases</span></a>
     </div>

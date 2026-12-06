@@ -71,7 +71,10 @@ const helpers = strip([
     between('const tokens = ', '\n\n'),
     between('const IDENTITY_FIELDS = [', '\n\ntype NameVerdict'),
     between('function listingSaysItself', '\n\n// How many notes nobody has carried'),
-    between('function fieldBacksCorrection', '\n\n// ⚠️ EVERY FAILED DESIGN'),
+    between('function fieldBacksCorrection', '\n\n// ⚠️ A PART-NUMBER FAMILY'),
+    // KNOWN_FAMILIES (2026-12-05): the one declaration with a typed array.
+    between('const KNOWN_FAMILIES', '\n\n// ⚠️ EVERY FAILED DESIGN')
+        .replace(/const KNOWN_FAMILIES:[^=]*=/, 'const KNOWN_FAMILIES ='),
     // labelAlone (2026-11-23) asks whether the disputed text is a part code.
     between('function hasPartCode', '\n\n// The label answer'),
 ].join('\n\n'));
@@ -602,6 +605,75 @@ console.log('\n== 11. Denials of 2026-11-25/12-01: a label prefix, a short model
     // A real colour error still reports.
     const blue = run('Apple iPhone 13 128GB Blue', { verdict: 'wrong', wrong_text: 'Blue', correct_text: 'Midnight', why: 'photo shows black' }, {});
     ok(blue.findings.length === 1, 'a real colour error still reports', JSON.stringify(blue.findings.map(f => f.code)));
+}
+
+console.log('\n== 12. Denials 2026-12-05: a part-number family that names its own type is one click ==');
+{
+    // Ethan: "I agree with the change, but why wasn't there a click fix". The only
+    // thing against each listing was the model's knowledge, so each was withheld.
+    // KNOWN_FAMILIES is a literal table: MX = Meraki appliance, TN = Brother toner,
+    // A2352 = Watch SE 1st gen. Anything outside it stays a recommendation.
+    const cases = [
+        { what: 'Meraki MX80', title: 'Cisco Meraki MX80 Network Switch',
+          v: { verdict: 'wrong', wrong_text: 'Network Switch', correct_text: 'Security Appliance / Router', why: 'MX is the security appliance line' },
+          specs: { Brand: 'Cisco', Model: 'Meraki MX80', MPN: 'N/A', Type: 'Network Switch' },
+          want: 'Cisco Meraki MX80 Security Appliance / Router' },
+        { what: 'Brother TN433M', title: 'New Brother TN433M Magenta Ink Cartridge',
+          v: { verdict: 'wrong', wrong_text: 'Ink Cartridge', correct_text: 'Toner Cartridge', why: 'TN433M is a laser toner cartridge' },
+          specs: { Brand: 'Brother', Model: 'TN433M', MPN: 'N/A', Type: 'Ink Cartridge' },
+          want: 'New Brother TN433M Magenta Toner Cartridge' },
+        { what: 'Watch SE A2352', title: 'GPS Only Apple Watch SE 2nd Gen 44MM Gold Aluminum Pink Sport Band A2352',
+          v: { verdict: 'wrong', wrong_text: 'Watch SE 2nd Gen', correct_text: 'Watch SE 1st Gen', why: 'A2352 is the 44mm SE 1st gen' },
+          specs: { Brand: 'Apple', Model: 'Watch SE 2nd Gen', MPN: 'A2352' },
+          want: 'GPS Only Apple Watch SE 1st Gen 44MM Gold Aluminum Pink Sport Band A2352' },
+    ];
+    for (const c of cases) {
+        const r = run(c.title, c.v, c.specs);
+        ok(r.fixable === true && r.title === c.want, c.what + ': one click, title rewritten', r.title);
+        ok(/part-number family/.test((r.findings[0] || {}).warn || ''), c.what + ': says what settled it');
+    }
+    // THE FAMILY IN THE TITLE ALONE (after the first sweep, 2026-12-05): the real
+    // WSP cartridges, the LEE Meraki and the MPL Watch had no part number in any
+    // spec field, so the field loop found nothing and all five stayed disputed.
+    for (const c of cases) {
+        const bare = { Brand: c.specs.Brand, Model: 'N/A', MPN: 'N/A', Type: c.specs.Type, 'Model Number': 'N/A' };
+        if (c.what === 'Watch SE A2352') bare.Model = 'Watch SE 2nd Gen';
+        const r = run(c.title, c.v, bare);
+        ok(r.fixable === true && r.title === c.want, c.what + ' with the code only in the title: one click', JSON.stringify([r.fixable, r.title, (r.findings[0] || {}).code]));
+        ok(/Title \(/.test(JSON.stringify(r.findings[0] || {})) || /listing's own Title/.test((r.findings[0] || {}).says || (r.findings[0] || {}).warn || ''), c.what + ': says the code was read from the title');
+    }
+    ok((run('Broken Sony PlayStation 4 Pro 500GB Console CUH-1115A',
+        { verdict: 'wrong', wrong_text: 'PlayStation 4 Pro', correct_text: 'PlayStation 4', why: 'x' },
+        { Brand: 'Sony', Model: 'PlayStation 4 Pro PS4', MPN: 'N/A' }).findings[0] || {}).code === 'name-disputed', 'a code in the title that is not in the table stays disputed');
+    // The cartridge's Collection says Ink: approving does not move it, so it says so.
+    const tn = run(cases[1].title, cases[1].v, Object.assign({ Collection: 'Ink', Color: 'Magenta' }, cases[1].specs));
+    ok(/Collection still says "Ink"; it belongs in Toner/.test((tn.findings[0] || {}).warn || '') && /Re-List/.test((tn.findings[0] || {}).warn || ''),
+        'TN433M: the finding says the Collection still reads Ink and who moves it', (tn.findings[0] || {}).warn);
+    const tn2 = run(cases[1].title, cases[1].v, Object.assign({ Collection: 'Toner' }, cases[1].specs));
+    ok(!/Collection still says/.test((tn2.findings[0] || {}).warn || ''), 'and says nothing when the Collection already agrees');
+    // Not in the table -> still a recommendation with no button. This is the PS4:
+    // CUH-1115A is not a family we vouch for, so the dispute stands.
+    const ps = run('Broken Sony PlayStation 4 Pro 500GB Console CUH-1115A',
+        { verdict: 'wrong', wrong_text: 'PlayStation 4 Pro', correct_text: 'PlayStation 4', why: 'CUH-1115A is the original' },
+        { Brand: 'Sony', Model: 'PlayStation 4 Pro PS4', MPN: 'CUH-1115A' });
+    ok((ps.findings[0] || {}).code === 'name-disputed' && ps.fixable === false, 'PS4: an unknown family stays disputed', (ps.findings[0] || {}).code);
+    // The SanDisk case again, now that a table exists: its part number is not in it.
+    const sd = run(CASES[2].title, CASES[2].v, CASES[2].specs);
+    ok((sd.findings[0] || {}).code === 'name-disputed', 'SanDisk microSD is still disputed', (sd.findings[0] || {}).code);
+}
+
+console.log('\n== 13. A system screen shows usable memory, not what was fitted (Steam Deck) ==');
+{
+    const DECK = 'Valve Steam Deck 7" AMD 7nm Ryzen APU 16GB RAM 512GB Black 1010';
+    // The label check reads the system screen, so the verdict is source: 'label'.
+    const r = run(DECK, { source: 'label', verdict: 'wrong', wrong_text: '16GB', correct_text: '14GB', why: 'x',
+        photo: { answer: 'ours', photo: 5, seen: 'System info shows RAM Size: 14 GB' } },
+        { Brand: 'Valve', Model: 'Steam Deck', MPN: '1010', RAM: '16GB RAM' });
+    ok(r.findings.length === 0 && r.title === DECK, '16GB -> 14GB read off a system screen is dropped', JSON.stringify(r.findings.map(f => f.code)));
+    // A genuinely different size is not caught by the guard (8 vs 16 is not usable-memory).
+    const r2 = run('Dell XPS 13 16GB RAM 512GB', { source: 'label', verdict: 'wrong', wrong_text: '16GB', correct_text: '8GB', why: 'x',
+        photo: { answer: 'ours', photo: 2, seen: 'RAM: 8 GB' } }, {});
+    ok(r2.findings.length === 1, 'a real size change still reports', JSON.stringify(r2.findings.map(f => f.code)));
 }
 
 console.log('\n' + (fails ? fails + ' FAILED' : 'all passed') + '\n');

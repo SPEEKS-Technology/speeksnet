@@ -9,7 +9,7 @@ const corsHeaders = {
 
 // Every email list the DM can manage from the Email Recipients tool. Anything
 // not in this set is rejected so a typo'd key can't create an orphan list.
-// - recycle_report:    DM month-end recycle report (mailto To:)
+// - recycle_report:    DM month-end shrinkage report (mailto To:)
 // - box_order_<STORE>: supplier address(es) box orders go to, per store
 // - weekly_leadership: Monday weekly report, leadership copy (DM/CEO)
 // - weekly_store_<STORE>: Monday weekly report, per-store manager copy
@@ -90,6 +90,15 @@ const LIST_KEYS = new Set([
   // 0196, 2026-11-21) — a key/secret/token is within 60 days of expiring.
   // Empty, it falls back to Ethan.
   "credential_expiry",
+  // lister_returns_CORP / _<STORE>: the Monday Returns By Lister mail
+  // (lister-returns, 0232, 2026-12-05) — the district, and each store's copy
+  // for its manager. No fallback: an empty list gets nothing.
+  "lister_returns_CORP",
+  ...STORES.map((s) => `lister_returns_${s}`),
+  // ship_check_CORP: the 8:20am Shipping Check mail (ship-check, 0233, 2026-12-05) —
+  // sent only on mornings a store missed the 3am ship rule or an older order is
+  // still unshipped. No fallback: an empty list gets nothing.
+  "ship_check_CORP",
 ]);
 
 // Only these roles may add/remove recipients (frontend hides the tool for
