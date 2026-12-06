@@ -423,7 +423,22 @@ async function savePhotoReads(store: string, pid: string, rows: ReturnType<typeo
     if (!rows.length) return;
     await sb("listing_facts", { method: "POST", headers: { Prefer: "return=minimal" },
       body: JSON.stringify(rows.map(r => ({ store_code: store, product_id: pid, confidence: "stated", ...r }))) });
+    await reaskOpenDispute(store, pid);
   } catch (e) { console.error("listing_facts photo write failed (the check itself is fine):", String(e)); }
+}
+// ⚠️ A NEW PHOTO READ RE-OPENS THE TITLE TOOL'S DISPUTE ON THE SAME LISTING (2026-12-06).
+// The title tool uses a stored read (photoAnswerFromFacts) only for titles it has not asked
+// about yet. A row already open as name-disputed keeps its asked_title stamp, so a read
+// written AFTER the dispute — which is every listing the backfill checks — was never seen:
+// the listing carried a Details card ("the box reads Prime B560M-A") and a title card
+// ("nothing here settles it") for the same fact. Clearing the stamp makes the next name
+// pass ask again (a small text call, only for rows that are an open dispute), and that
+// pass now finds the read and turns the dispute into the one-click fix. Rows that are not
+// an open dispute are untouched: their findings do not depend on a photo.
+async function reaskOpenDispute(store: string, pid: string) {
+  await sb(`listing_title_reviews?store_code=eq.${encodeURIComponent(store)}&product_id=eq.${encodeURIComponent(pid)}`
+    + `&status=eq.open&findings=cs.${encodeURIComponent('[{"code":"name-disputed"}]')}`,
+    { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ asked_title: null }) });
 }
 const collOf = (l: Listing) => {
   const c = specCells(l.html);

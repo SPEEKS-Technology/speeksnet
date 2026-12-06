@@ -538,7 +538,9 @@ t('the category picker always opens downward, and the list says it is sorted', f
     _fqData.shelves = [{ handle: 'a', title: 'A' }];
     var h = _fqHtml(false);
     if (h.indexOf('class="lr-shelf" data-dd-down') < 0) return 'picker not marked to open downward';
-    return h.indexOf('Sorted By Price, Highest First') >= 0 || 'sort wording not changed';
+    // The sort moved to a Newest / Oldest / Most Valuable / Least Valuable control on 2026-12-05;
+    // Most Valuable (price, highest first) is still the default.
+    return /Most Valuable/.test(h) || 'the sort control is not in the list';
 });
 
 t('missing tiles show the shot name with no +, and the whole guide sits underneath', function () {
