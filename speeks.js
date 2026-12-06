@@ -71973,11 +71973,20 @@ async function fqSetBroken(store, pid) {
         body: '<p class="lt-ask-say">Four changes on the Shopify product: the Condition row becomes <b>Broken</b>, the eBay condition setting becomes <b>Broken</b>, the <b>Online Store</b> sales channel is turned off, and the tag <b>no</b> is added (off PayMore’s Megastore). A Broken item then stays on <b>eBay only</b>.</p>',
         go: 'Set To Broken', cancel: 'Cancel' });
     if (!said) return;
+    let out = null;
     await _fqRun(pid, async () => {
         const r = await _ltPost({ action: 'fields', store, productId: pid, resolve: settingOnly ? 'condition-metafield' : 'condition-broken', fields: [{ field: 'Condition', value: 'Broken' }] });
+        out = r.body;
         if (r.ok && !settingOnly) await _ltPost({ action: 'recheck', store, productId: pid }).catch(() => null);
         return r;
     }, false, l.kind);
+    // ⚠️ A PARTIAL SAVE IS SAID OUT LOUD (2026-12-05, the Dell: the eBay condition setting stayed at
+    // 3000 and the screen said nothing, because the request itself succeeded). Shopify refusing
+    // the metafield comes back as metafieldsLeft + metafieldsWhy.
+    if (out && out.ok && out.metafieldsLeft) await _ltTell('The eBay Condition Setting Was Not Changed',
+        `The Condition row and the sales channel were updated, but Shopify would not change the eBay condition setting: ${out.metafieldsWhy || 'no reason given'}. Set it to For Parts / Broken in the POS or in the product’s metafields.`, 'warn', 'Listing Fixes');
+    else if (out && out.ok && !out.metafieldsFixed) await _ltTell('The eBay Condition Setting Was Not Found',
+        'The Condition row and the sales channel were updated, but this product had no eBay condition setting the tool could change (or it already said 7000). Check the product’s metafields.', 'warn', 'Listing Fixes');
 }
 window.fqSetBroken = fqSetBroken;
 // THE TITLE IS RIGHT / THE SPEC TABLE IS RIGHT (Ethan, 2026-12-02): a title
